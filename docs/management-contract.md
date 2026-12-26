@@ -1,25 +1,14 @@
 # 本机管理接口
 
-页面从入口 URL 的 #token=... 取得会话令牌，存入 sessionStorage，及时清掉片段。所有请求都带 X-Ajie-Token，同源且禁止跨域。GET /api/state 返回下列 State。POST /api/action 的请求体是 {action:"...",...}，成功直接返回结果对象 {message?:string,...}。失败以 4xx/5xx 返回 {error:string}。请求成功后前端刷新 state，每 5 秒增量轮询状态，注意保留正在编辑的表单。轮询错误时显示离线，避免循环弹窗。无需 WebSocket。不要加载外部字体或外部脚本。
+管理台由本机服务提供。完整的请求字段、枚举、状态和返回值见 [gui/src/api.ts](../gui/src/api.ts)，执行入口见 [ajie/management.py](../ajie/management.py)。增加功能时同步改这两处和交互测试。
 
-```ts
-type Field = {key:string,label:string,type:'bool'|'text'|'number'|'select'|'secret'|'textarea'|'list'|'path'|'json',group?:string,help?:string,apply:'live'|'reload'|'restart',min?:number,max?:number,step?:number,options?:string[],default?:unknown}
-type Plugin = {name:string,title:string,description:string,version:string,source:'builtin'|'local',category:string,enabled:boolean,active:boolean,state:string,error:string,missing:string[],requires:string[],handled:number,dropped:number,errors:number,fields:Field[],settings:Record<string,unknown>,include_rooms:string[],exclude_rooms:string[]}
-type Task = {id:string,time:string,stage:string,status:string,duration_ms:number|null,room:string,summary:string,model?:string}
-type State = {
-  profile:number,plugin_version:number,log_version:number,
-  version:string,configured:boolean,revision:string, running:boolean,connected:boolean,mode:'wechat'|'offline',
-  theme:'system'|'light'|'dark',
-  account:string,started_at:string|null, error:string,avatar:string, data_dir:string,
-  config:Record<string,unknown>,fields:Field[], groups:{id:string,name:string,enabled:boolean,members:number}[],
-  plugins:Plugin[], tasks:Task[], logs:{time:string,level:string,message:string}[],
-  metrics:{messages:number,replies:number,tokens:number,p50_ms:number|null,trend:{time:string,messages:number,replies:number}[]},
-  learning:{enabled:boolean,pending:number|null,last_success:string,error:string}, backups:{id:string,time:string,size:number}[],
-  restart_required:boolean
-}
-```
+## 会话与状态
 
-config 与 settings 均为平铺键，内容示例是 {"wechat.account":"wxid_demo","wechat.owner":"wxid_owner","llm.model":"agy-tui/gemini-helium","llm.api_key":true,"persona.name":"A 姐"}。密钥只返回是否配置。list 为字符串数组，json 为对象或数组，number 为数，bool 为布尔。avatar 为可直接用在 img 的内联图片或空串。field.group 用于分区，可选值 微信、模型、人格、聊天、记忆、定时、媒体、系统、日志。界面覆盖全部，不要丢弃不熟悉的键。版本为字符串，时间是带时区 ISO 字符串，空值用空串。
+桌面端打开带临时令牌的地址。前端读取 `#token`，存入当前标签页的 `sessionStorage` 并清空地址片段。API 请求同源，使用 `X-Ajie-Token`。不要把管理地址或令牌发给别人。字体和脚本随安装包提供。
+
+`GET /api/state` 提供当前实例的运行情况、设置、群、插件、预设、学习进度、指标和任务。`config` 中的设置按完整键名排列。比如 `wechat.account` 是微信账号，`llm.api_key` 是是否已配置密钥的布尔值。`fields` 声明控件类型、范围、应用方式和按群覆盖能力。`avatar` 是本机头像或空串。
+
+`POST /api/action` 接收含 `action` 的 JSON 对象。成功返回操作结果，失败返回 4xx 或 5xx 和 `error` 字段。配置和预设写入带上读取时的 `revision`。群人格、记忆分别使用本条记录的版本。冲突时保留草稿，让用户先核对更新。密钥输入留空沿用原值，显式传 `null` 才清除。
 
 ## 增量刷新
 
@@ -35,20 +24,25 @@ config 与 settings 均为平铺键，内容示例是 {"wechat.account":"wxid_de
 | rooms、memory | 群成员数及学习进度 |
 | plugins | 运行中插件的计数 |
 | backups | 当前备份清单 |
+| media | 语音识别运行状态、可用群数和失败原因 |
 
 切换视图后丢弃仍在途的旧视图响应。发现版本变化时保留用户手中未保存的输入，提交前需解决冲突。
 
-## 操作
+## 启动和配置
 
-- theme {theme}。保存管理台配色，不改变配置版本。
-- start / stop / restart / reconnect。离线试聊使用 chat，不启动微信。默认停止，需用户点击才真实连接。
-- save {revision,changes:Record<string,unknown>,groups?:{id,name,enabled}[]}。首次配置也用此接口。核心键 wechat.account、wechat.owner、llm.base_url、llm.model、llm.api_key、persona.name、persona.prompt、members.history_enabled。密钥空输入保持原值，显式 null 清除。group id 格式为数字@chatroom。导入修改前确认。test_model {} 返回 {message,model,latency_ms}，只使用已保存配置。
-- plugin {name,op:'enable'|'disable'|'reload'|'save'|'remove',settings?,include_rooms?,exclude_rooms?,revision?}。install {path:string} 使用本机可信路径。settings 为变更项。
-- chat {text:string,history:{role:'user'|'assistant',content:string}[]} 返回 {reply:string,model:string,latency_ms:number}，试聊不写群。
-- memories {room:string,query?:string,limit?:number} 返回 {items:{id:number,name:string,content:string,kind:string,updated_at:string,status:string}[]}。edit_memory {room,id:number,content:string} / forget_memory {room,id}。learn {}。
-- people {room:string,query?:string} 返回 {items:{id:number,name:string,aliases:string[],wxid:string,relation:string}[]}。person {room,op:'bind'|'unbind'|'rename'|'alias'|'creator'|'friend'|'clear_creator'|'clear_friend',id?:number,wxid?:string,name?:string,alias?:string}。别名以 + 或 - 开始。绑定传 wxid 和 name。改名和关系操作用 id。
-- task {id:string} 返回 {task:Task,events:{time:string,stage:string,message:string,duration_ms?:number}[]}。cancel {id} 仅支持仍运行且可取消的任务，Task.cancellable 可选。
-- media {} 返回 {items:{name:string,type:string,path:string,available:boolean,size:number}[]}。文件位置用媒体分组保存。avatar {data:string} 传 data URL，空串清除。
-- backup {} / restore {id} / migrate {path:string,preview:boolean} 旧 helper 已有配置目录，本机只读来源，预览返回 {message,details:string[]}，需停机应用。应用后显示新返回的 message、details 和迁移前备份编号 rollback，核对复用的媒体路径及缺失项。export_diagnostics {} 返回 {message,path}。
-- persona_export {} 返回 {persona:object}，前端保存为 JSON。persona_import {persona:object,revision:string}。前端需确认。
-- 桌面端由我负责托盘与关窗。正式 UI 允许窄屏、深浅色、仅键盘操作。所有删除、恢复、迁移、安装和密钥清除应有中文上下文确认，正常保存不需要多次确认。
+- `start`、`stop`、`restart` 控制机器人。`reconnect` 请求运行线程重新连接微信，连接状态随后刷新。桌面关闭窗口后留驻托盘。`theme` 单独保存主题。
+- `save` 只提交改动的字段。提供 `groups` 时传完整列表，保留每个群的启用状态和图片权限。即时、重载、重启和停机修改分别由 `live`、`reload`、`restart`、`stop` 标明。
+- `plugin` 启停、重载、保存参数或移除本地插件。允许群与排除群独立于 `room_overrides`，分群参数清空后继承全局值。`enabled` 表示配置，`active` 表示当前运行情况。`install` 需要本机路径及 `trusted: true`，只用于用户已审查并明确选择的代码。
+
+## 试聊和群人格
+
+- `test_model` 测试已保存的模型连接。`chat` 接收 `text`、`history` 和可选的 `persona`。带草稿时使用该草稿，否则读取已保存的全局人格。只带最近 30 条试聊上下文，不写入群聊。页面切换人格后开启新的试聊。
+- `persona_import` 在页面上用 `preview: true` 校验并装入草稿。`persona_export` 只返回已生效的全局昵称、设定和默认音色。`change_preset` 保存或删除本机预设，载入预设后还要保存才会启用。
+- `room_persona` 读取群补充和历史版本。`preview_room_persona` 由学习模型生成草稿。`change_room_persona` 保存、启用历史版本或回退。`room_voice` 和 `change_room_voice` 管理群音色，传 `null` 恢复全局值。
+
+## 记录、任务与迁移
+
+- `people` 查询群成员。`person` 处理绑定、解绑、改名、别名和关系。别名前用 `+` 或 `-` 指定添加或移除。`memories` 可查看生效或停用的记忆，`memory_detail` 分页返回证据和修订。修改、停用、恢复分别用 `edit_memory`、`forget_memory`、`restore_memory`。`learn` 让已启动的学习插件处理积压。
+- `task` 返回事件、分段用时、模型、工具和用量。群筛选按 `room` 的 ID 区分同名群。检查 `incomplete`、`pending_write` 和 `truncated` 确认证据完整程度。仅 `cancellable` 的任务可以尝试 `cancel`。`export_diagnostics` 返回本机导出位置。
+- `media` 检查本机资源。`avatar` 接收内联图片，传空串清除。素材所在目录由 `save` 修改。
+- `backup` 创建实例备份。`restore` 需要备份编号。`migrate` 需要旧目录 `path` 和布尔值 `preview`。预览会核对账号和数据库快照，并可能返回原曲库所在的 `song_folder`。用户勾选后才把它传给应用请求。恢复和应用导入都要先停止机器人。应用时重新核对来源，结果显示本次的 `details` 和迁移前备份编号 `rollback`。
