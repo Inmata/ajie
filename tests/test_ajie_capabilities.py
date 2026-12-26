@@ -13,6 +13,7 @@ import test_ajie_live_changes as live
 import test_image_generation as images
 import test_proactive_chat as proactive
 from test_ajie_management import BOT, FRIEND, OFF, OWNER, ROOM
+from test_framework import wait_for
 from wxbot_framework.messaging.message import Message
 
 
@@ -70,16 +71,29 @@ class OfficialPlugins(TestCase):
         self.assertFalse(record.thread.is_alive())
         self.assertNotIn(record.module_name, sys.modules)
 
+    def change_when_idle(self, name, op, **options):
+        # 学习插件启用和换群后会立即跑首批任务，期间管理接口按约定拒绝变更。
+        def apply():
+            try:
+                self.plugin(name, op, **options)
+            except ValueError as error:
+                if str(error) != f"插件 {name} 正在处理消息或提供服务，请稍后重试":
+                    raise
+                return False
+            return True
+
+        wait_for(apply)
+
     def test_official_plugins_switch_reload_release_and_follow_room_permissions(self):
         self.start()
         self.assertEqual(set(self.rows()), set(OFFICIAL))
         for name, feature in OFFICIAL.items():
             with self.subTest(enable=name):
                 if not self.manager.is_active(name):
-                    self.plugin(name, "enable")
-                self.plugin(name, "save", include_rooms=[ROOM])
+                    self.change_when_idle(name, "enable")
+                self.change_when_idle(name, "save", include_rooms=[ROOM])
                 old = self.manager.records[name]
-                self.plugin(name, "reload")
+                self.change_when_idle(name, "reload")
                 self.assert_released(old)
                 self.assertTrue(self.manager.is_active(name))
                 if feature:
@@ -113,7 +127,7 @@ class OfficialPlugins(TestCase):
             with self.subTest(disable=name):
                 old = self.manager.records[name]
                 self.assertEqual(old.errors, 0, old.last_error)
-                self.plugin(name, "disable")
+                self.change_when_idle(name, "disable")
                 self.assert_released(old)
                 if feature:
                     self.assertFalse(self.manager.has_feature(feature, room=ROOM))
