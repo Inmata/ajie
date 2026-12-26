@@ -113,6 +113,14 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(self.rec.sync())
         self.assertFalse(absent.exists())
 
+    def test_malformed_number_is_rejected_before_the_reader_lease(self):
+        self.record()
+        with reader.read_slot() as acquired:
+            self.assertTrue(acquired)
+            for invalid in ("0", "123\n4", str(2**64)):
+                self.assertEqual("invalid", self.search(native_number=invalid)["status"])
+            self.assertEqual("busy", self.search(native_number=NUMBER)["status"])
+
     def test_cli_no_implicit_scope_and_exact_number_not_in_output(self):
         self.record()
         # 多次启动独立 CLI 只校验授权和编号脱敏，使用已封存记录避开后台每秒的维护写入。

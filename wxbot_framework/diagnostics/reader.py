@@ -226,6 +226,11 @@ def query(directory, *, view="find", root=None, scope=None, subject=None, parent
                 or type(phrase) is not str or not 0 < len(phrase) <= 128 or not phrase.strip()
                 or any((root, subject, parent))):
             return _blank("invalid", now)
+    if native_number is not None and view != "health":
+        from ..conversation.outbound import native_key
+        number = native_key(native_number)
+        if not number or subject is not None:
+            return _blank("invalid", now)
     try:
         with read_slot() as acquired:
             if not acquired:
@@ -255,9 +260,7 @@ def query(directory, *, view="find", root=None, scope=None, subject=None, parent
                 elif account is not None or room is not None:
                     return _blank("forbidden", now)
                 if native_number is not None:
-                    from ..conversation.outbound import native_key
-                    number = native_key(native_number)
-                    if not scope or not number or subject is not None:
+                    if not scope:
                         return _blank("invalid", now)
                     native_refs = [token(key, "ref", f"native:{scope}:{number}")]
             if phrase is not None:
