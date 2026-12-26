@@ -208,6 +208,12 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual([ROOM], [r for r,t in self.receiver.messages])
         self.assertIn("六个", self.receiver.messages[0][1])
         self.assertEqual(1,len(self.target.inputs))
+        # 收件端记录发生在发送回调内部。热更新须等这一轮从插件队列和回调退出。
+        record = self.m.runtime.app.plugins.records["mention_chat"]
+        deadline = time.monotonic() + 5
+        while record.busy():
+            self.assertLess(time.monotonic(), deadline, "首答已发出，艾特任务未收尾")
+            time.sleep(.005)
         self.save({"persona.name":"兔子","llm.chat_max_tokens":617})
         self.assertTrue(self.m.runtime.connected)
         self.assertEqual(1,self.receiver.starts)

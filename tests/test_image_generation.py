@@ -242,7 +242,7 @@ class ImageGenerationTests(unittest.TestCase):
         return message
 
     def wait_done(self):
-        self.wait_for(lambda: not (self.plugin.has_pending_callbacks() or self.drawing.busy()))
+        self.wait_for(lambda: not (self.drawing.busy() or self.plugin.has_pending_callbacks()))
 
     def wait_for(self, done):
         deadline = time.monotonic() + 5

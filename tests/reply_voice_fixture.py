@@ -221,9 +221,9 @@ class VoiceRuntime(unittest.TestCase):
 
     def drain(self):
         deadline = time.monotonic() + 5
-        while (self.plugin.has_pending_callbacks() or self.drawing.busy()) and time.monotonic() < deadline:
+        while (self.drawing.busy() or self.plugin.has_pending_callbacks()) and time.monotonic() < deadline:
             time.sleep(.008)
-        self.assertFalse(self.plugin.has_pending_callbacks() or self.drawing.busy(), "offline fixture did not settle")
+        self.assertFalse(self.drawing.busy() or self.plugin.has_pending_callbacks(), "offline fixture did not settle")
 
     def ask(self, prompt="测试"):
         self.models.needs_input.add(prompt)

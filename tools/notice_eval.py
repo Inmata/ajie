@@ -334,7 +334,8 @@ class Replay:
             data["is_at_self"] = True
         self.started = monotonic()
         self.input(("@A姐\u2005" if direct else "") + turn.question, USER, **data)
-        while self.plugin.has_pending_callbacks() or self.drawing.busy():
+        # 每一步都可能在退出前交给下一步。按产生任务的顺序检查，以免漏掉送图后的交代。
+        while self.plugin._slow.busy() or self.drawing.busy() or self.plugin._status.busy():
             if monotonic() - self.started > 10:
                 raise TimeoutError("离线消息未在时限内收尾")
             sleep(.005)
