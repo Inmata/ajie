@@ -134,7 +134,7 @@ class LifecycleTests(unittest.TestCase):
         app.members.initialize()
         app.plugins.reload()
         app._disconnect = lambda: False
-        with self.assertRaisesRegex(RuntimeError, "recover_bridge.py"):
+        with self.assertRaisesRegex(RuntimeError, "原生连接未能清理"):
             release(app)
         self.assertFalse(app.members.database.closed)
         self.assertTrue(blocker_thread_alive())

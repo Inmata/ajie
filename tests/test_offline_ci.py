@@ -28,3 +28,19 @@ class TestOfflineCI(TestCase):
                     self.assertIn("完整回归 2 项，跳过 1 项", result.stdout)
                     if not success:
                         self.assertIn(f"未通过门槛：test_trial.Sample.test_{name}", result.stdout)
+
+    def test_failure_outside_mandatory_suite_is_visible_in_summary(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / "test_outside.py").write_text(
+                "from unittest import TestCase\nclass Trial(TestCase):\n"
+                "    def test_must(self): pass\n    def test_new(self): self.fail('new')\n", encoding="utf8")
+            required = folder / "mandatory.txt"
+            required.write_text("test_outside.Trial.test_must\n", encoding="utf8")
+            result = subprocess.run(
+                [sys.executable, "-B", "-X", "utf8", "-m", "tools.offline_ci",
+                 "--start-directory", temp, "--required", str(required)],
+                capture_output=True, encoding="utf8", timeout=30)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("失败 1 项，总结果未通过", result.stdout)
+            self.assertIn("必跑用例通过 1/1", result.stdout)

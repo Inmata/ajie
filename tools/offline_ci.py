@@ -57,6 +57,7 @@ def run_module(name):
         peak = GetProcessMemoryInfo(GetCurrentProcess())["PeakWorkingSetSize"]
     return dict(name=name, pid=os.getpid(), worker_peak_bytes=peak, tests=result.testsRun, passed=result.passed,
                 skipped=[(t.id(), reason) for t, reason in result.skipped],
+                failures=len(result.failures) + len(result.errors) + len(result.unexpectedSuccesses),
                 ok=result.wasSuccessful(), errors=stream.getvalue() if not result.wasSuccessful() else "",
                 seconds=round(time.perf_counter() - start, 3), cpu=round(time.process_time() - cpu, 3),
                 timing=result.timing)
@@ -125,7 +126,9 @@ def main(argv=None):
         print(f"必跑用例未通过门槛：{name}（收集 {found[name]}，通过 {passed[name]}）")
     failed = [row["name"] for row in results if not row["ok"]]
     label = "快速检查" if args.quick else "完整回归"
-    print(f"{label} {ran.total()} 项，跳过 {skipped} 项，耗时 {elapsed:.2f} 秒。"
+    status = "未通过" if invalid or failed else "通过"
+    failures = sum(row["failures"] for row in results)
+    print(f"{label} {ran.total()} 项，跳过 {skipped} 项，失败 {failures} 项，总结果{status}，耗时 {elapsed:.2f} 秒。"
           f"必跑用例通过 {len(required) - len(invalid)}/{len(required)}")
     print("耗时最长", "、".join(f"{r['name']} {r['seconds']:.1f} 秒"
                              for r in sorted(results, key=lambda r: -r["seconds"])[:5]))

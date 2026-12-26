@@ -16,6 +16,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from threading import Lock
 from time import monotonic_ns, sleep
 from types import ModuleType
@@ -264,8 +265,18 @@ class Receiver:
     def send_text(self, room, text):
         if self.before_confirm is not None:
             self.before_confirm(room, text)
-        self.events.delivery(CASE.get(), room, text, "text")
-        return True
+        key = CASE.get()
+        delivery = self.events.delivery(key, room, text, "text")
+        if self.events.cases[key].get("cohort") != "synthetic":
+            return True
+        # 收件成功后走宿主的文字回执入口。换人接话也应读到前一轮确认送达的正文。
+        from wxbot_framework.messaging.text_receipts import PendingText
+        receipt = self.receipts / (delivery + ".json")
+        write_json(receipt, dict(local_id=int(delivery), server_id=str(10**15 + int(delivery))))
+        result = PendingText(room, text, (), monotonic_ns() / 1e9, confirmed=True, submitted_on_return=True,
+                             server_ack_path=str(receipt), local_id=int(delivery), preserve_server_ack=True)
+        result.check_report()
+        return result
 
     def send_at_text(self, room, text, members):
         from wxbot_framework.messaging.mentions import strip_at_labels
@@ -397,7 +408,7 @@ def observe_speech(stack, events, anchors, module):
                 events.emit(key, "speech", body=text, planned=list(plan.parts), sent=sent,
                             missing=len(plan.parts) - len(sent), dropped=result.dropped,
                             failed=result.failed, error=error, stage=budget.stage if budget else None)
-            elif events.cases[key].get("expectation") == "text_reply":
+            if events.cases[key].get("expectation") == "text_reply":
                 events.planned[key].extend(plan.parts)
                 if result.failed or error or list(sent) != list(plan.parts):
                     events.block(key, "未能完整提交计划中的文字")
@@ -554,7 +565,18 @@ def install_adapters(stack, events, anchors, recorded, local_voice, song_assets,
         yield from original_wait(wait, turn, budget)
 
     stack.enter_context(patch.object(ReplyWait, "wrap", measured_wait))
-    original_reply = Dialogue.reply
+    reply = Dialogue.reply
+
+    @wraps(reply)
+    def original_reply(dialogue, snapshot, *args, **kwargs):
+        key = anchors.get(snapshot.anchor_id)
+        if key is not None and events.cases[key]["cohort"] == "synthetic":
+            moment = timestamp(events.cases[key]["arrived_at"])
+            dialogue.clock = lambda: moment
+            dialogue.display_timezone = "Asia/Shanghai"
+        return reply(dialogue, snapshot, *args, **kwargs)
+
+    stack.enter_context(patch.object(Dialogue, "reply", original_reply))
 
     @wraps(original_reply)
     def dialogue_reply(dialogue, snapshot, *args, **kwargs):
@@ -671,6 +693,7 @@ def replay(args, source, cases, events, home, *, echo_first=False):
     by_room = set()
     next_history = 100_000
     with ExitStack() as stack:
+        receiver.receipts = Path(stack.enter_context(TemporaryDirectory()))
         stack.enter_context(patch.dict(sys.modules, {lore.__name__: lore}))
         voice_available = install_adapters(stack, events, anchors, args.recorded_response, args.local_voice, song_assets,
                                            args.gateway_config, route=args.route)
@@ -718,8 +741,16 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                         events.emit(key, "echo_before_confirm", reply_to=rows[0]["reply_to"])
 
                 receiver.before_confirm = receive_echo
+            from wxbot_framework.integrations.reply_budget import CURRENT
             original_clock = app.members._clock
-            app.members._clock = lambda: HISTORICAL_CLOCK.get() or original_clock()
+            times = {case["case_id"]: timestamp(case["arrived_at"]) for case in cases if case["cohort"] == "synthetic"}
+
+            def event_time():
+                budget = CURRENT.get()
+                key = CASE.get() or anchors.get(budget.source_id if budget else None)
+                return HISTORICAL_CLOCK.get() or times.get(key) or original_clock()
+
+            app.members._clock = event_time
             record = app.members.record
 
             def attach_anchor(message):
