@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import base64
-import json
 import sys
-from pathlib import Path
+
+from .config import read_config
 
 
 def protect(value):
@@ -31,7 +31,7 @@ def reveal(value):
 
 
 def model_settings(path):
-    config = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    config = read_config(path)
     if not isinstance(config, dict) or "ajie_version" not in config:
         return config
     llm = config["llm"]

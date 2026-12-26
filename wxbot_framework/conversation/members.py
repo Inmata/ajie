@@ -15,7 +15,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from ..account import validate_account
-from ..config import validate_name
+from ..config import read_config, validate_name
 from ..messaging.text import validate_mentions
 from ..storage.database import Database
 from ..storage.migrations import initialize_base_schema
@@ -155,7 +155,7 @@ class MemberStore:
     def __init__(self, config_file, account, *, now=None):
         self.account = validate_account(account)
         self.config_file = Path(config_file).resolve()
-        options = json.loads(self.config_file.read_text(encoding="utf-8-sig"))
+        options = read_config(self.config_file)
         if not isinstance(options, dict) or not isinstance(options.get("groups"), dict):
             raise MemberError("成员配置应包含 groups 对象")
         database = options.get("database_file", ".runtime/member_data.sqlite3")

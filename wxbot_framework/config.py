@@ -18,14 +18,23 @@ def validate_name(name):
     return name
 
 
+# Windows 不允许替换仍有读句柄的文件。成员、模型和插件都从同一份实例配置读取。
+_file_access = threading.Lock()
+
+
+def read_config(path):
+    with _file_access:
+        text = Path(path).read_text(encoding="utf-8-sig")
+    return json.loads(text)
+
+
 class ConfigStore:
     def __init__(self, path):
         self.path = Path(path).resolve()
         self._write_lock = threading.RLock()
 
     def load(self):
-        data = json.loads(self.path.read_text(encoding="utf-8-sig"))
-        return self.validate(data)
+        return self.validate(read_config(self.path))
 
     def validate(self, data):
         if not isinstance(data, dict):
@@ -110,7 +119,8 @@ class ConfigStore:
                 output.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
                 output.flush()
                 os.fsync(output.fileno())
-            os.replace(temporary, self.path)
+            with _file_access:
+                os.replace(temporary, self.path)
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)

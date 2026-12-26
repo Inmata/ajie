@@ -1,10 +1,15 @@
 """从管理台保存参数，核对真实插件和运行中的设置。接收器与模型接口均为本机替身。"""
+from concurrent.futures import ThreadPoolExecutor, wait
+from pathlib import Path
+from threading import Event
 import unittest
+from unittest.mock import patch
 
 import test_ajie_live_changes as live
 import test_ajie_management as fixture
 from ajie.fields import checked
 from wxbot_framework.commands import IMAGE_COMMAND
+from wxbot_framework.settings_file import model_settings
 from wxbot_framework.messaging.message import Message
 
 
@@ -16,6 +21,30 @@ class SettingsContracts(unittest.TestCase):
 
     def row(self, name):
         return next(item for item in self.m.state()["plugins"] if item["name"] == name)
+
+    def test_plugin_save_while_model_configuration_is_open(self):
+        store = self.m.store
+        before = store.load()
+        opened, release = Event(), Event()
+        original_open = Path.open
+
+        def hold_reader(path, *args, **kwargs):
+            stream = original_open(path, *args, **kwargs)
+            if path == store.path and not opened.is_set():
+                opened.set()
+                release.wait(4)
+            return stream
+
+        with ThreadPoolExecutor(max_workers=2) as pool, patch.object(Path, "open", hold_reader):
+            reader = pool.submit(model_settings, store.path)
+            self.assertTrue(opened.wait(3))
+            writer = pool.submit(store.set_plugin_options, "proactive_chat", {"limit": 3})
+            wait([writer], timeout=0.15)
+            release.set()
+            self.assertEqual(reader.result()["model"], before["llm"]["model"])
+            saved = writer.result(timeout=3)
+        self.assertEqual(store.load()["revision"], saved["revision"])
+        self.assertEqual(store.load()["plugins"]["proactive_chat"]["limit"], 3)
 
     def test_contextual_routing_requires_explicit_in_scope_rooms_and_can_be_disabled(self):
         request = {"contextual_routing": True}
