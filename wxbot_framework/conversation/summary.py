@@ -76,9 +76,10 @@ def summary_attribution(rows):
     return ordinary, cards, repeats, direct
 
 
-def conversation_rows(snapshot):
-    # 功能指令仍保存在数据库，但不当作聊天观点交给模型。
-    return [row for row in snapshot.messages if effective_text(row["text"])]
+def conversation_rows(snapshot, *, before_id=None):
+    """保留发起总结之前的有效发言，排除功能指令和排队期间的新消息。"""
+    return tuple(row for row in snapshot.messages
+                 if (before_id is None or row["id"] < before_id) and effective_text(row["text"]))
 
 
 def split_text(text, *, byte_limit=1023):

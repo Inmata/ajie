@@ -1,11 +1,11 @@
 ﻿"""按指定条数或今天的范围总结，默认跨天最近200条。"""
 from dataclasses import replace
 from wxbot_framework import diagnostics as diag
-from wxbot_framework.commands import command_text, effective_text
+from wxbot_framework.commands import command_text
 from wxbot_framework.integrations.llm import LLMError
 from wxbot_framework.conversation.members import MemberError, SnapshotExpired
 from wxbot_framework.conversation.reply_voice import reply_in_voice
-from wxbot_framework.conversation.summary import ChatSummarizer, split_text
+from wxbot_framework.conversation.summary import ChatSummarizer, conversation_rows, split_text
 from wxbot_framework.timeutil import format_local
 
 USAGE = "用法：/总结群聊 [1—5000条或今天]；/总结 昵称 [1—5000条或今天]"
@@ -61,8 +61,7 @@ class Plugin:
             if scope == "today":
                 snapshot = (self.members.today_group_snapshot(message.chat_id) if group else
                             self.members.today_snapshot(name, message.chat_id))
-                snapshot = replace(snapshot, anchor_id=anchor, messages=tuple(row for row in snapshot.messages
-                    if row["id"] < anchor and effective_text(row["text"])))
+                snapshot = replace(snapshot, anchor_id=anchor, messages=conversation_rows(snapshot, before_id=anchor))
             else:
                 snapshot = self.members.recent_snapshot(message.chat_id, name=name, limit=count, before_id=anchor)
         except MemberError as error:

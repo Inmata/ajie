@@ -88,16 +88,6 @@ def split_sentences(text):
     return merged
 
 
-def chat_parts(text):
-    """闲聊拆分：总长 ≤40 且恰好 2—3 句、每句 ≤20 字时返回各句，否则返回 None。
-
-    分句后去掉每句结尾的句号（群友不会在每条短消息后加句号），其他标点和字原样保留。
-    模型常用逗号把两三句连成一句：只有一句时退而在逗号处切，切出的每段同样要满足上述条件。
-    """
-    parts = chat_split(text)
-    return parts[0] if parts else None
-
-
 def chat_split(text):
     """闲聊拆分，返回 ``(各句, 是否只按逗号切)``；不拆分时返回 None。
 

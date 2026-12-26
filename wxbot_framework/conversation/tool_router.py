@@ -49,16 +49,6 @@ SEARCH_QUESTION = {
              "提到品牌、国家或模型来调侃群友，不因这些词就查；本轮确实要核实相关公开事实时才查。"
              "只问配件分开买还是凑单、去健身是不是自律、对已知结论怎么看，不因前文提到商品或赛事就查。",
 }
-ANSWER_QUESTION = {
-    "instructions": "核对拟发送回答里的具体公开事实有没有得到本轮搜索资料支持；不把用户原话或机器人的前文当证据。"
-                    "识图结果可以支持对图片的描述，不单凭图片核实现实中是否兑现或发生。",
-    "true": "回答中的具体事实得到资料支持，时间、对象、版本或场次一致；允许口语、玩笑和基于资料的解释。"
-            "没有新增事实断言、只询问缺失的比较口径或条件时也算 true，不要求每个口语表达都有出处。",
-    "false": "混入资料未支持的具体事实，串用另一年的结果或其他对象；"
-             "即使主答案正确，顺带报了未核实的其他比赛、日期、规则、金额或现状也算 false。",
-}
-
-
 @dataclass(frozen=True)
 class ToolDecision:
     """一次工具判断。
@@ -145,8 +135,10 @@ class JevToolRouter:
             state["补充语境"] = _summary(context)
         return self._decide(VISION, state, VISION_QUESTION, self.vision_threshold, timeout)
 
-    def reply_action(self, question, *, context=None, previous_prompt="", timeout=2):
+    def reply_action(self, question, *, context=None, previous_prompt="", timeout=2, images=True, songs=True):
         """同一批次判断本轮交付动作、是否指定歌曲及图片参考关系；判不出或 Jev 不可用时按普通回复。"""
+        if not (images or songs):
+            return ActionDecision("text")
         if self.jev is None:
             return ActionDecision("text", error="not-configured")
         questions = [
@@ -177,6 +169,10 @@ class JevToolRouter:
                  "true": "问曲库里有哪些歌、能点哪些、想看看歌单。",
                  "false": "要求现在唱歌、问某首是谁唱的，或谈别人的歌单。"},
             ))
+            if not images:
+                questions = questions[-3:]
+            elif not songs:
+                questions = questions[:-3]
             values = self.jev.noul(state, questions, timeout=timeout)
         except Exception as error:
             return ActionDecision("text", error=type(error).__name__)
@@ -184,8 +180,8 @@ class JevToolRouter:
                 or any(type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1
                        for value in values)):
             return ActionDecision("text", error="invalid-probability")
-        image = values[0]
-        sing, any_song, list_songs = values[-3:]
+        image = values[0] if images else 0
+        sing, any_song, list_songs = values[-3:] if songs else (0, 0, 0)
         if max(sing, list_songs) >= 0.8 and image < 0.5:
             if list_songs > sing:
                 return ActionDecision("song_list", probability=list_songs)
@@ -206,13 +202,6 @@ class JevToolRouter:
         if group_context:
             state["群内语境"] = group_context
         return self._decide(SEARCH, state, SEARCH_QUESTION, self.search_threshold, timeout)
-
-    def verify_answer(self, *, question, context, evidence, answer, vision=""):
-        state = {"提问": question, "补充语境": context[:600],
-                 "本轮搜索资料": evidence[:6000], "拟发送的回答": answer[:1500]}
-        if vision:
-            state["看图结果"] = vision[:800]
-        return self._decide("evidence", state, ANSWER_QUESTION, 0.65, 2)
 
     def _decide(self, tool, state, question, threshold, timeout=None):
         """``timeout`` 为本轮剩余时间；只在给出时传给 Jev，兼容不认识该参数的客户端。"""

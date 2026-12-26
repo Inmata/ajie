@@ -93,13 +93,15 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(self.store.history("新朋友", ROOM)[0]["text"], "没绑定也能存")
         self.assertTrue(self.store.connection().execute("SELECT first_seen FROM room_members WHERE wxid='wxid_new'").fetchone()[0])
 
-    def test_binding_reminder_seven_day_cooldown_and_binding_stops_it(self):
-        self.assertTrue(self.store.binding_reminder_due(ROOM, "wxid_new"))
-        self.assertFalse(self.store.binding_reminder_due(ROOM, "wxid_new"))
-        self.now += timedelta(days=8)
-        self.assertTrue(self.store.binding_reminder_due(ROOM, "wxid_new"))
-        self.store.register("新朋友", ROOM, "wxid_new")
-        self.assertFalse(self.store.binding_reminder_due(ROOM, "wxid_new"))
+    def test_initialization_preserves_existing_binding_history_without_creating_it(self):
+        with self.store.transaction() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='binding_reminders'").fetchone())
+            db.execute("""CREATE TABLE binding_reminders (account TEXT, room TEXT, wxid TEXT,
+                        reminded_at TEXT, PRIMARY KEY(account,room,wxid))""")
+            db.execute("INSERT INTO binding_reminders VALUES (?,?,?,?)", (ROBOT, ROOM, CAT, "2026-10-01"))
+        reopened = self.new_store()
+        self.assertEqual(reopened.connection().execute("SELECT reminded_at FROM binding_reminders").fetchone()[0],
+                         "2026-10-01")
 
     def test_human_correction_and_forget_cannot_be_overwritten(self):
         kb = self.kb()
@@ -556,19 +558,16 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(client.complete_json.call_count, 1)
 
     def test_help_and_edit_permissions_use_real_sender(self):
+        from support.commands import command
         kb = self.kb()
-        plugin = KnowledgePlugin()
-        plugin.on_load(self.ctx)
-        self.addCleanup(plugin.on_unload, self.ctx)
-        plugin.on_message(self.record("@机器人\u2005/help"), self.ctx)
+        command(self.record("@机器人\u2005/help"), kb, self.service)
         self.assertIn("/记忆", "".join(row[1] for row in self.backend.sent))
+        self.assertIn("/管理", "".join(row[1] for row in self.backend.sent))
 
     def test_help_hides_admin_commands_from_ordinary_members(self):
+        from support.commands import command
         kb = self.kb()
-        plugin = KnowledgePlugin()
-        plugin.on_load(self.ctx)
-        self.addCleanup(plugin.on_unload, self.ctx)
-        plugin.on_message(self.record("@机器人\u2005/help", sender=OTHER), self.ctx)
+        command(self.record("@机器人\u2005/help", sender=OTHER), kb, self.service)
         text = "".join(row[1] for row in self.backend.sent)
         self.assertIn("/记忆", text)
         self.assertNotIn("/绑定", text)

@@ -122,10 +122,6 @@ def plan_delivery(message,ctx,words,*,has_live=False,directed=False,separate_unc
     return "new",("".join(kept)+tail).strip()
 
 
-def delivery_intent(message,ctx,words,*,has_live=False,directed=False):
-    return plan_delivery(message,ctx,words,has_live=has_live,directed=directed)[0]
-
-
 def _route(message,ctx,w,bare,roles,*,has_live,directed):
     action, prior, missing = (bool(r.search(bare)) for r in (_DELIVER,_PREVIOUS,_MISSING))
     obj = names_old_output(bare)

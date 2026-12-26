@@ -1,8 +1,15 @@
 """角色生成与内部任务隔离；样稿质量由真实模型回放另行验收。"""
+import json
+import logging
 import unittest
+from contextlib import nullcontext
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import Mock
 
-from wxbot_framework.conversation.dialogue import CHAT_STYLE_PROMPT, Dialogue, SYSTEM
+from wxbot_framework.conversation.answer_material import gather_answer_material
+from wxbot_framework.conversation.dialogue import CHAT_STYLE_PROMPT, SYSTEM
+from wxbot_framework.conversation.mention_tools import ToolResult
 from wxbot_framework.conversation.personality import (Creator, REPLY_TAIL,
     PersonalityExpired, PersonalityLLM, PersonalityState, system_with_personality)
 
@@ -73,8 +80,20 @@ class PersonalityGenerationTests(unittest.TestCase):
 
     def test_search_followup_stays_an_internal_task(self):
         client = Mock()
-        client.complete_text.return_value = "官方 展览 时间"
+        client.complete_json.side_effect = [
+            {"工具调用": [{"名称": "search_public", "参数": {"query": "展览 时间"}}]},
+            {"工具调用": [{"名称": "search_public", "参数": {"query": "官方 展览 时间"}}]},
+            {"依据": ["E2"]},
+        ]
         model = PersonalityLLM(client, PersonalityState("room"), current=lambda: True)
-        query = Dialogue(model).search_followup("时间？", context="展览", evidence="", answer="周六")
-        self.assertEqual(query, "官方 展览 时间")
-        self.assertNotIn(REPLY_TAIL, client.complete_text.call_args.args[1])
+        members = SimpleNamespace(now=lambda: datetime(2026, 10, 1, tzinfo=timezone.utc))
+        snapshot = SimpleNamespace(room="room", history=[], anchor_id=1)
+        search = Mock(side_effect=[ToolResult("search", True, "去年的展期"),
+                                   ToolResult("search", True, "官网确认本期周日开放")])
+        result = gather_answer_material(model, members, None, None, snapshot, "展览时间？", None,
+                                        current=True, search=search, guard=nullcontext, logger=logging.getLogger())
+        self.assertEqual([c.args[0].splitlines()[0] for c in search.call_args_list], ["展览 时间", "官方 展览 时间"])
+        self.assertEqual([r["内容"] for r in result.public], ["官网确认本期周日开放"])
+        followup = client.complete_json.call_args_list[1].args[1]
+        self.assertNotIn(REPLY_TAIL, followup)
+        self.assertIn("去年的展期", str(json.loads(followup)["取材记录"]))

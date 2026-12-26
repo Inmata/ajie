@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 
-from plugins.chat_records import Plugin as ClearPlugin
+from support.commands import command
 from plugins.chat_summary import Plugin as SummaryPlugin
 from wxbot_framework.config import ConfigStore
 from wxbot_framework.integrations.llm import LLMError
@@ -68,8 +68,6 @@ class DailySummaryTests(unittest.TestCase):
         self.ctx._llm = Mock(complete_json=self.model, complete_text=Mock(side_effect=DailySummaryTests.voice_model))
         self.plugin = SummaryPlugin()
         self.plugin.on_load(self.ctx)
-        self.clear_plugin = ClearPlugin()
-        self.clear_plugin.on_load(self.ctx)
 
     def tearDown(self):
         self.service.close()
@@ -172,6 +170,20 @@ class DailySummaryTests(unittest.TestCase):
         self.assertNotIn(CAT, json.dumps(data))
         self.assertIn("1条", self.backend.sent[-1][1])
 
+    def test_summary_excludes_its_own_command_and_messages_received_while_waiting(self):
+        self.store.record(self.message("今天聊了跑步", sequence=1))
+        self.store.record(self.message("/help", sequence=2))
+        commands = [self.message(text, sequence=i) for i, text in enumerate(
+            ("/总结群聊 今天", "/总结 测试成员 今天", "/总结群聊", "/总结 测试成员"), 3)]
+        for message in commands:
+            self.store.record(message)
+        self.store.record(self.message("排队期间补充的话", sequence=7))
+        for message in commands:
+            with self.subTest(command=message.text):
+                self.calls.clear()
+                self.plugin.on_message(message, self.ctx)
+                self.assertEqual([r["text"] for call in self.calls for r in call["data"]], ["今天聊了跑步"])
+
     def test_unknown_member_and_no_chat_do_not_call_model(self):
         self.plugin.on_message(self.message("/总结 未绑定"), self.ctx)
         self.assertIn("得让管理员看一下", self.backend.sent[-1][1])
@@ -182,16 +194,16 @@ class DailySummaryTests(unittest.TestCase):
     def test_summary_and_clear_validate_commands_and_ignore_private_chats(self):
         self.plugin.on_message(self.message("/总结"), self.ctx)
         self.assertIn("用法", self.backend.sent[-1][1])
-        self.clear_plugin.on_message(self.message("/清空 别人"), self.ctx)
+        command(self.message("/清空 别人"), self.knowledge, self.service)
         self.assertEqual(self.backend.sent[-1][1], "用法：/清空")
         count = len(self.backend.sent)
         self.plugin.on_message(Message("/总结 测试成员", CAT), self.ctx)
-        self.clear_plugin.on_message(Message("/清空", CAT), self.ctx)
+        command(Message("/清空", CAT), self.knowledge, self.service)
         self.assertEqual(len(self.backend.sent), count)
 
     def test_manual_clear_command_keeps_member_registration(self):
         self.store.record(self.message("可清空的记录"))
-        self.clear_plugin.on_message(self.message("/清空"), self.ctx)
+        command(self.message("/清空"), self.knowledge, self.service)
         self.assertEqual(len(self.snapshot().messages), 1)
         self.assertIn("原文和长期知识仍保留", self.backend.sent[-1][1])
         self.assertEqual(self.store.resolve("测试成员", ROOM).wxid, CAT)
@@ -212,7 +224,7 @@ class DailySummaryTests(unittest.TestCase):
     def test_clear_during_llm_call_cancels_result(self):
         self.store.record(self.message("不能清空后再发"))
         def clear_during_request(system, user):
-            self.clear_plugin.on_message(self.message("/清空"), self.ctx)
+            command(self.message("/清空"), self.knowledge, self.service)
             return {"summary": "旧总结"}
         self.ctx._llm = Mock(complete_json=clear_during_request)
         self.plugin.on_load(self.ctx)
@@ -358,7 +370,7 @@ class DailySummaryTests(unittest.TestCase):
     def test_group_clear_during_request_cancels_result(self):
         self.store.record(self.message("今天一起吃饭"))
         def clear_during_request(system, user):
-            self.clear_plugin.on_message(self.message("/清空"), self.ctx)
+            command(self.message("/清空"), self.knowledge, self.service)
             return {"summary": "已被清空的全群聊天"}
         self.ctx._llm = Mock(complete_json=clear_during_request)
         self.plugin.on_load(self.ctx)

@@ -175,6 +175,7 @@ class MemberStore:
             if self.owner_wxid == self.account:
                 raise MemberError("维护者必须是独立于机器人本号的微信账号")
         self.groups = set(options["groups"])
+        self.persona = options.get("persona", {})
         self.profiles = []
         for room, profiles in options["groups"].items():
             validate_mentions(room, [self.account])
@@ -367,12 +368,9 @@ class MemberStore:
     def recent_rows(self, room, **options):
         return self.transcript.recent_rows(room, **options)
 
-    def record_sent_image(self, room, path, md5, source_id=0):
-        # 兼容旧调用：只保留文件属于哪次本地请求；同一文件可被两个请求分别提交。
-        attempt = self.outbound.prepare(room, "image", str(path), source_id)
-        self.outbound.finish(attempt, True)
-
     def record_received_image(self, message):
+        if not self.outbound.enabled(message.chat_id):
+            return
         from ..recent_images import GROUP_IMAGES_PER_ROOM
         from .outbound import native_key
         native_id = native_key(message.data.get("native_message_id"))
@@ -432,7 +430,7 @@ class MemberStore:
 
     def personality(self, room):
         """群习惯与创造关系取自同一份群快照。"""
-        from .personality import PersonalityState, room_voice
+        from .personality import PersonalityState, SELF_NAME, room_voice
         with self.database.lock:
             db = self.connection()
             voice = room_voice(self.room_state, room)
@@ -444,6 +442,7 @@ class MemberStore:
             text = _persona_text(row[2]) if row and row[2] else ""
             text = text.removeprefix("年龄二十多岁，职业不明。").removesuffix("以上可偶尔自然带出，不必每句都用，不冒充任何群友。").strip()
             return PersonalityState(room, generation=row[0] if text else 0, supplement=text,
+                                    name=self.persona.get("name", SELF_NAME), prompt=self.persona.get("prompt", ""),
                                     revision=row[1] if row else 0, voice=voice, creator=self._creator(room),
                                     close_friend=self._close_friend(room))
 
@@ -905,20 +904,6 @@ class MemberStore:
                         VALUES(?,?,?,?,?,?,1)""", (self.account, room, key, name, name, wxid))
                 db.execute("INSERT OR IGNORE INTO aliases VALUES(?,?,?,?)", (self.account, room, alias, key))
             return self._member(self._row(name, room))
-
-    def binding_reminder_due(self, room, wxid):
-        """未绑定成员七天只提醒一次；已绑定成员不再提醒。"""
-        if self.find_by_wxid(wxid, room) is not None:
-            return False
-        with self.transaction() as db:
-            now = parse_utc(self.now())
-            row = db.execute("SELECT reminded_at FROM binding_reminders WHERE account=? AND room=? AND wxid=?",
-                             (self.account, room, wxid)).fetchone()
-            if row and now - parse_utc(row[0]) < timedelta(days=7):
-                return False
-            db.execute("INSERT OR REPLACE INTO binding_reminders VALUES(?,?,?,?)",
-                       (self.account, room, wxid, iso_utc(now)))
-            return True
 
     def is_admin(self, wxid):
         from ..authorization import LOCAL_EDITOR

@@ -17,7 +17,7 @@ from wxbot_framework.memory.worker import MemoryWorker
 from wxbot_framework.app.runtime import BotApplication
 from wxbot_framework.sdk import Message
 from wxbot_framework.app.announcements import (
-    AnnouncementQueue, StartupGreeting, StartupNotice, send_startup_messages)
+    AnnouncementQueue, StartupGreeting, send_startup_messages)
 from wxbot_framework.app.bootstrap import open_knowledge
 from wxbot_framework.app.upgrades import apply_upgrade
 from wxbot_framework.plugin_engine.manifest import announcement_contributions
@@ -205,85 +205,6 @@ class MaintenanceTests(unittest.TestCase):
         self.assertNotEqual(new_item, item)
         self.assertTrue(k.connection().execute("SELECT 1 FROM knowledge_entity_edits WHERE action='restore-archive'").fetchone())
 
-    def test_startup_notice_sent_once_across_recreated_service(self):
-        k = self.kb()
-        options = {"id": "test-version", "room": ROOM, "text": "机器人更新完成，大家好。"}
-        notice = StartupNotice(k, self.service, options)
-        self.assertTrue(notice.send())
-        self.assertFalse(StartupNotice(k, self.service, options).send())
-        self.assertEqual(notice.status(), "sent")
-        self.assertEqual(len(self.backend.sent), 1)
-
-    def test_startup_notice_reannounces_after_text_changes(self):
-        k = self.kb()
-        cases = ((ROOM, "第一版更新说明。", "第二版更新说明，这次修好了成语接龙。"),
-                 (OTHER_ROOM, "更新完成。", "更新完成！"))
-        for room, before, after in cases:
-            with self.subTest(room=room):
-                self.backend.sent.clear()
-                options = {"id": "test-version", "room": room, "text": before}
-                self.assertTrue(StartupNotice(k, self.service, options).send())
-                self.assertFalse(StartupNotice(k, self.service, options).send())
-                changed = {**options, "text": after}
-                self.assertEqual(StartupNotice(k, self.service, changed).status(), "pending")
-                self.assertTrue(StartupNotice(k, self.service, changed).send())
-                self.assertFalse(StartupNotice(k, self.service, changed).send())
-                self.assertEqual(self.backend.sent, [(room, before), (room, after)])
-
-    def test_notice_status_and_retry_use_the_text_version_key(self):
-        k = self.kb()
-        options = {"id": "test-version", "room": ROOM, "text": "第一版更新说明。"}
-        notice = StartupNotice(k, self.service, options)
-        self.assertEqual(notice.status(), "pending")
-        self.assertTrue(notice.send())
-        self.assertEqual(notice.status(), "sent")
-        notice.retry()
-        self.assertEqual(notice.status(), "pending")
-        self.assertTrue(notice.send())
-        self.assertEqual(len(self.backend.sent), 2)
-
-    def test_notice_unknown_result_does_not_repeat_within_one_run(self):
-        k = self.kb()
-        options = {"id": "uncertain", "room": ROOM, "text": "更新完成。"}
-        facade = Mock(session_id="test", send_text=Mock(side_effect=RuntimeError("断线")))
-        notice = StartupNotice(k, facade, options)
-        self.assertFalse(notice.send())
-        self.assertEqual(notice.status(), "unknown")
-        self.assertFalse(notice.send())
-        self.assertEqual(facade.send_text.call_count, 1)
-        facade.send_text = Mock(return_value=True)
-        notice.retry()
-        self.assertTrue(notice.send())
-        self.assertEqual(notice.status(), "sent")
-
-    def test_notice_retries_unconfirmed_result_on_next_start(self):
-        k = self.kb()
-        for room, outcome in ((ROOM, RuntimeError("断线")), (OTHER_ROOM, False)):
-            with self.subTest(room=room):
-                self.backend.sent.clear()
-                options = {"id": "uncertain", "room": room, "text": "更新完成。"}
-                broken = Mock(session_id="test", send_text=Mock(side_effect=[outcome]))
-                notice = StartupNotice(k, broken, options)
-                self.assertFalse(notice.send())
-                self.assertEqual(notice.status(), "unknown")
-                self.assertFalse(notice.send())
-                self.assertEqual(broken.send_text.call_count, 1)
-                self.assertTrue(StartupNotice(k, self.service, options).send())
-                self.assertEqual(StartupNotice(k, self.service, options).status(), "sent")
-                self.assertEqual(self.backend.sent, [(room, options["text"])])
-
-    def test_notice_waits_for_connection_without_spending_the_attempt(self):
-        k = self.kb()
-        options = {"id": "waiting", "room": ROOM, "text": "更新完成。"}
-        offline = Mock(session_id=None)
-        notice = StartupNotice(k, offline, options)
-        self.assertFalse(notice.send())
-        self.assertEqual(notice.status(), "pending")
-        notice.service = self.service
-        self.assertTrue(notice.send())
-        self.assertEqual(notice.status(), "sent")
-        self.assertEqual(len(self.backend.sent), 1)
-
     def test_announcement_queue_appends_contributors_in_declared_order(self):
         k = self.kb()
         notices = [
@@ -358,24 +279,31 @@ class MaintenanceTests(unittest.TestCase):
                 notice = {"id": f"once-{index}", "room": room, "text": "只发一次", "plugins": []}
                 first = AnnouncementQueue(k, self.service, [notice], run_id="run-1")
                 self.assertTrue(first.send())
-                second = AnnouncementQueue(k, self.service, [notice], run_id="run-2")
+                revised = {**notice, "text": "修订后的内容"}
+                second = AnnouncementQueue(k, self.service, [revised], run_id="run-2")
                 self.assertFalse(second.send())
                 expected = (room, notice["text"] + "\n")
                 self.assertEqual(self.backend.sent, [expected])
+                self.assertEqual(second.status()["last_attempt"]["status"], "sent")
                 self.assertTrue(second.resend(notice["id"]))
-                self.assertEqual(self.backend.sent, [expected, expected])
+                self.assertEqual(self.backend.sent, [expected, (room, revised["text"] + "\n")])
+                self.assertEqual(second.status()["status"], "sent")
 
     def test_announcement_unknown_result_pauses_on_next_run_until_manual_resend(self):
         k = self.kb()
-        notice = {"id": "retry", "room": ROOM, "text": "需要重试", "plugins": []}
-        facade = Mock(session_id="test", send_text=Mock(side_effect=[False, True]))
-        first = AnnouncementQueue(k, facade, [notice], run_id="run-1")
-        self.assertFalse(first.send())
-        second = AnnouncementQueue(k, facade, [notice], run_id="run-2")
-        self.assertFalse(second.send())
-        self.assertEqual(facade.send_text.call_count, 1)
-        self.assertTrue(second.resend("retry"))
-        self.assertEqual(facade.send_text.call_count, 2)
+        for result in (False, RuntimeError("断线")):
+            with self.subTest(result=result):
+                notice = {"id": type(result).__name__, "room": ROOM, "text": "需要核实", "plugins": []}
+                facade = Mock(session_id="test", send_text=Mock(side_effect=[result, True]))
+                first = AnnouncementQueue(k, facade, [notice], run_id="run-1")
+                self.assertFalse(first.send())
+                self.assertEqual(first.status()["status"], "unknown")
+                self.assertFalse(first.send())
+                second = AnnouncementQueue(k, facade, [notice], run_id="run-2")
+                self.assertFalse(second.send())
+                self.assertEqual(facade.send_text.call_count, 1)
+                self.assertTrue(second.resend(notice["id"]))
+                self.assertEqual(facade.send_text.call_count, 2)
 
     def test_late_notice_confirmation_updates_only_its_attempt_and_restores_greeting(self):
         from time import monotonic
@@ -448,6 +376,11 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(queue.status("waiting")["status"], "waiting")
         attempts = k.connection().execute("SELECT COUNT(*) FROM startup_notice_attempts").fetchone()[0]
         self.assertEqual(attempts, 0)
+        queue.service = self.service
+        self.assertTrue(queue.send())
+        self.assertEqual(queue.status()["status"], "sent")
+        self.assertFalse(queue.send())
+        self.assertEqual(len(self.backend.sent), 1)
 
     def test_startup_greeting_sends_once_when_no_announcement(self):
         k = self.kb()

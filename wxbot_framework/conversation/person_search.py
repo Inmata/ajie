@@ -304,32 +304,3 @@ def requested_history(evidence, question, previous=None, *, request=None):
         for item in results:
             item["承接的问题"] = request.question[:400]
     return results
-
-
-def search_reply(results):
-    """消歧、无命中及写作不可用时，直接采用程序核实的查询结果。"""
-    lines = []
-    for result in results:
-        name, state = result["对象"], result["状态"]
-        if state == "需要消歧":
-            lines.append(f"「{name}」还对应不同的身份线索。请 @ 我并引用他自己发过的一条消息，也可以同时 @ 我和他。")
-        elif state == "未找到人物":
-            subject = f"「{name}」" if name else "你说的那个人"
-            lines.append(f"我还没从本群记录里确认{subject}是哪个账号。能补一下微信昵称，或 @ 我并引用他自己发过的一条消息吗？")
-        elif state == "没有本人原话":
-            lines.append(f"找到了{name}的账号，{result['范围']}里没有查到他的发言。")
-        elif state == "关键词未命中":
-            lines.append(f"{result['范围']}里有{name}的发言，没搜到含「{'、'.join(result['关键词'])}」的原话。")
-        elif result.get("工具") in ("read_profile", "read_memory") and result.get("资料"):
-            for row in result["资料"][:2]:
-                lines.append(f"{name}的档案里有一条「{row['类别']}」：{row['内容'][:140]}")
-        elif result.get("工具") == "summarize_person" and result.get("资料"):
-            lines.append(f"{name}的聊天总结（{result['范围']}，实际{result['覆盖条数']}条）：{result['资料'][0]['内容']}")
-        elif state == "总结暂不可用" and result["消息"]:
-            lines.append(f"{name}在{result['范围']}的所选记录有{result['覆盖条数']}条。这次没生成完整总结，原话中有一句「{result['消息'][-1]['内容'][:130]}」。")
-        elif result["消息"]:
-            sample = next((r for r in reversed(result["消息"]) if len(r["内容"]) >= 5), result["消息"][-1])
-            lines.append(f"{result['范围']}里查到了{name}自己的发言。比如这句：\n「{sample['内容'][:130]}」")
-        else:
-            lines.append(f"{name}：{state}。" if not result.get("范围") else f"{name}（{result['范围']}）：{state}。")
-    return "\n".join(dict.fromkeys(lines))

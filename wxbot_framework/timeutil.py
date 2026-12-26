@@ -89,7 +89,3 @@ def describe_local(value=None, timezone_name=None):
     zone = display_timezone(timezone_name)
     moment = (parse_utc(value) if value is not None else now_utc()).astimezone(zone)
     return f"{moment.strftime('%m-%d %H:%M')}（{time_period(moment.hour)}）"
-
-
-def beijing_day(value=None):
-    return parse_utc(value).astimezone(BEIJING).date().isoformat()

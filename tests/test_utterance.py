@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 from wxbot_framework.conversation.utterance import (
-    CHAT, DETAIL, QA, InterjectionGate, Interjected, SpeakResult, classify_tier, chat_parts,
+    CHAT, DETAIL, QA, InterjectionGate, Interjected, SpeakResult, classify_tier,
     interjection_probe, plan_utterance, speak, split_sentences)
 
 
@@ -44,42 +44,29 @@ class TierTests(unittest.TestCase):
 
 
 class SplitTests(unittest.TestCase):
-    def test_short_banter_splits_into_two_or_three(self):
-        self.assertEqual(chat_parts("行吧。那我先睡了。"), ["行吧", "那我先睡了"])
-        self.assertEqual(chat_parts("哈哈！真的假的？我不信。"), ["哈哈！", "真的假的？", "我不信"])
+    def test_chat_plan_keeps_punctuation_and_only_interrupts_between_complete_sentences(self):
+        for text, expected, gated in (
+                ("行吧。那我先睡了。", ("行吧", "那我先睡了"), True),
+                ("哈哈！真的假的？我不信。", ("哈哈！", "真的假的？", "我不信"), True),
+                ("好，行。睡了。", ("好，行", "睡了"), True),
+                ("行吧，那我先睡了", ("行吧", "那我先睡了"), False),
+                ("凯恩要是能拿金球奖，违约金都够买他一只手了", ("凯恩要是能拿金球奖", "违约金都够买他一只手了"), False)):
+            with self.subTest(text=text):
+                plan = plan_utterance(text, CHAT, byte_budget=1000)
+                self.assertEqual(plan.parts, expected)
+                self.assertFalse(plan.at_all)
+                self.assertEqual(plan.gated, gated)
 
-    def test_never_more_than_three_parts(self):
-        self.assertIsNone(chat_parts("一。二。三。四。"))
-
-    def test_single_sentence_or_too_long_is_not_split(self):
-        self.assertIsNone(chat_parts("就这样吧"))
-        self.assertIsNone(chat_parts("这是一句很长的话" * 3 + "。第二句。"))
-        self.assertIsNone(chat_parts("甲" * 15 + "。" + "乙" * 15 + "。" + "丙" * 15 + "。"))  # 总长 >40
-
-    def test_single_sentence_falls_back_to_comma_split(self):
-        self.assertEqual(chat_parts("行吧，那我先睡了"), ["行吧", "那我先睡了"])
-        self.assertIsNone(chat_parts("甲" * 21 + "，好"))  # 逗号段同样受每句 20 字限制
-        self.assertIsNone(chat_parts("一，二，三，四"))
-        # 已有句末标点时不再按逗号细分
-        self.assertEqual(chat_parts("好，行。睡了。"), ["好，行", "睡了"])
-
-    def test_sentence_longer_than_twenty_blocks_split(self):
-        self.assertIsNone(chat_parts("甲" * 21 + "。好。"))
+    def test_chat_plan_keeps_single_or_oversized_utterances_whole(self):
+        for text in ("就这样吧", "一。二。三。四。", "一，二，三，四", "甲" * 21 + "。好。",
+                     "甲" * 21 + "，好", "甲" * 15 + "。" + "乙" * 15 + "。" + "丙" * 15 + "。"):
+            with self.subTest(text=text):
+                plan = plan_utterance(text, CHAT, byte_budget=1000)
+                self.assertEqual(plan.parts, (text,))
+                self.assertFalse(plan.gated)
 
     def test_punctuation_runs_stay_with_sentence(self):
         self.assertEqual(split_sentences("真的吗？！好吧。"), ["真的吗？！", "好吧。"])
-
-    def test_plan_chat_splits_and_only_first_carries_at(self):
-        plan = plan_utterance("行吧。那我先睡了。", CHAT, byte_budget=1000)
-        self.assertEqual(plan.parts, ("行吧", "那我先睡了"))
-        self.assertFalse(plan.at_all)
-        self.assertTrue(plan.gated)
-
-    def test_comma_split_is_not_interruptible(self):
-        # 只按逗号切开的本来是一句话：插话也不丢后半句，否则会留下半句。
-        plan = plan_utterance("凯恩要是能拿金球奖，违约金都够买他一只手了", CHAT, byte_budget=1000)
-        self.assertEqual(len(plan.parts), 2)
-        self.assertFalse(plan.gated)
 
     def test_plan_qa_never_splits_even_with_sentence_ends(self):
         plan = plan_utterance("可以。先点设置。再点开启。", QA, byte_budget=1000)

@@ -8,7 +8,7 @@ import unittest
 import test_chat_summary as daily
 from wxbot_framework.conversation.answer_material import gather_person_material
 from wxbot_framework.conversation.evidence_tools import ConversationEvidence
-from wxbot_framework.conversation.person_search import person_tools, resolve_request, search_reply, summary_limit
+from wxbot_framework.conversation.person_search import person_tools, resolve_request, summary_limit
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget, ReplyExpired, remaining
 
 
@@ -51,7 +51,8 @@ class PersonResearchTests(unittest.TestCase):
         self.assertEqual(result.local[0]["覆盖条数"], 21)
         self.assertEqual([unit["text"] for call in self.calls for unit in call["data"]],
                          [f"昨天的本人消息 {n}" for n in range(21)])
-        self.assertIn("21条", search_reply(result.person_queries))
+        self.assertEqual(result.person_queries[0]["资料"][0]["来源编号"], result.local[0]["来源编号"])
+        self.assertIn("晚餐", result.local[0]["内容"])
 
     def test_archive_without_a_speaker_account_never_reads_everyones_messages(self):
         from test_image_generation import LOCAL_EDITOR

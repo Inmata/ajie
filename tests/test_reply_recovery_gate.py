@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 import test_image_generation as img
 import test_mention_chat as chat
 from plugins.mention_chat import Plugin
+from wxbot_framework.conversation.recovery_intent import plan_delivery
 from wxbot_framework.conversation.reply_wait import ReplyWait
 from wxbot_framework.conversation.turns import ConversationTurns, turn_key
 from wxbot_framework.conversation.utterance import QA, speak
@@ -195,33 +196,30 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(ReplyExpired), self.budget.delivery():pass
 
     def test_unknown_turn_classifier_cannot_grant_a_send_and_new_instruction_is_independent(self):
-        from wxbot_framework.conversation.recovery_intent import delivery_intent
         self.pieces([False])
         with patch.object(self.ctx.jev,"noul",return_value=[0.99,0.01]):
-            self.assertEqual(delivery_intent(self.message,self.ctx,"方便把那个拿给我看看吗",directed=True),"recover")
+            self.assertEqual(plan_delivery(self.message, self.ctx, "方便把那个拿给我看看吗", directed=True), ("recover", ""))
         with patch.object(self.ctx.jev,"noul",return_value=[0.01,0.99]):
-            self.assertEqual(delivery_intent(self.message,self.ctx,"明天早餐供应豆浆吗",directed=True),"new")
+            self.assertEqual(plan_delivery(self.message, self.ctx, "明天早餐供应豆浆吗", directed=True), ("new", ""))
         for words in ("把刚才的回答翻译成英文再发给我","解释‘麻烦重发’的意思","我想要一张类似的新图",
                       "几点关门？","刚才那款已经看过，再发三个其他游戏推荐",
                       "之前的邮件重新发送，附件为什么会丢？","别再发刚才那条了，周六几点开门？",
                       "把刚才那段原文翻译成英文","先别补发了，帮我翻译刚才那段原文",
                       "网页上原文是什么意思？","不要发链接推荐三本书","我微信的消息找不到了怎么恢复？",
                       "把刚才讨论的活动安排发一下"):
-            self.assertEqual(delivery_intent(self.message,self.ctx,words,directed=True),"new")
+            self.assertEqual(plan_delivery(self.message, self.ctx, words, directed=True)[0], "new")
         self.assertEqual(self.calls,["11111"])
 
     def test_composed_clauses_do_not_promote_status_questions_or_silence_new_tasks(self):
-        from wxbot_framework.conversation.recovery_intent import delivery_intent
         for subject in ("你的回复哪里去了","刚刚发到哪里了","刚刚的回答怎么没了","你刚才的原文是什么"):
             for request in ("麻烦再发一遍","我没看到，可以重发一下吗","之前那段请再贴一次"):
                 with self.subTest(subject=subject,request=request):
-                    self.assertEqual(delivery_intent(self.message,self.ctx,subject+"？"+request),"recover")
+                    self.assertEqual(plan_delivery(self.message, self.ctx, subject+"？"+request), ("recover", ""))
             for task in ("周日几点开门","附件为什么会丢","再发三个其他游戏推荐","翻译成英文再给我"):
                 with self.subTest(subject=subject,task=task):
-                    self.assertEqual(delivery_intent(self.message,self.ctx,subject+"？"+task),"new")
+                    self.assertEqual(plan_delivery(self.message, self.ctx, subject+"？"+task), ("new", ""))
 
     def test_projection_removes_only_the_old_action_and_keeps_quoted_instructions_inert(self):
-        from wxbot_framework.conversation.recovery_intent import plan_delivery
         for sep in ("，然后","然后","顺便","；同时"):
             q="我问的是苏州博物馆，先把刚才那条再发一遍"+sep+"告诉我今天几点关门。"
             route,body=plan_delivery(self.message,self.ctx,q,directed=True)

@@ -54,7 +54,8 @@ class ReplyImprovements(unittest.TestCase):
         self.store.record(message)
         source = self.store.message_id(message)
         for path in (first, second):
-            self.store.record_sent_image(daily.ROOM, path, hashlib.md5(path.read_bytes()).hexdigest(), source)
+            attempt = self.store.outbound.prepare(daily.ROOM, "image", str(path), source)
+            self.store.outbound.finish(attempt, True)
         index = RecentImages()
         index.restore_sent(self.new_store(), daily.ROOM)
         record = index.quoted(daily.ROOM, md5=hashlib.md5(first.read_bytes()).hexdigest())
@@ -75,7 +76,8 @@ class ReplyImprovements(unittest.TestCase):
             path = self.root / f'generated-{number}.png'
             path.write_bytes(str(number).encode())
             digests.append(hashlib.md5(path.read_bytes()).hexdigest())
-            self.store.record_sent_image(daily.ROOM, path, digests[-1], source)
+            attempt = self.store.outbound.prepare(daily.ROOM, "image", str(path), source)
+            self.store.outbound.finish(attempt, True)
 
         index = RecentImages()
         index.restore_sent(self.store, daily.ROOM)
