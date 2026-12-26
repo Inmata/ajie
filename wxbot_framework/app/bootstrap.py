@@ -113,7 +113,7 @@ def release(app):
     if app.members is not None and not failures and cleaned:
         app.members.close()
     if not cleaned:
-        raise RuntimeError("原生连接未能清理；待机器人退出后运行 python tools/recover_bridge.py")
+        raise RuntimeError("原生连接未能清理。请先退出管理台，再运行 python -m tools.recover_bridge --data-dir <实例目录>。安装版需加 --install-dir <安装目录>")
     if failures:
         raise RuntimeError("桥接已清理，但这些后台任务尚未退出：" + "、".join(failures))
     logger.info("框架已停止；连接清理：%s", app.last_cleanup)

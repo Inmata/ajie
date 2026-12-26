@@ -326,7 +326,7 @@ def run(mode, *, pid=None, text="WXNATIVE_TEST_3", keep_loaded=False, preserve_r
             existing = dll.name.lower() in loaded_modules
             if existing and not keep_loaded:
                 raise RuntimeError("微信进程中已有桥接 DLL；请先在旧机器人输入 quit 并等待框架停止。"
-                                   "若旧实例已退出，运行 python tools/recover_bridge.py 清理后再启动")
+                                   "请先退出旧实例，运行 python -m tools.recover_bridge --data-dir <实例目录> 清理后再启动。安装版需加 --install-dir <安装目录>")
             if not existing:
                 if keep_loaded: raise RuntimeError("接收服务的桥接 DLL 已卸载")
                 dll_parameter = allocate((str(dll) + "\0").encode("utf-16-le"))

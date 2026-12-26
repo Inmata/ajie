@@ -91,7 +91,8 @@ class ShutdownTests(unittest.TestCase):
         app.memory_worker.close.assert_called_once()
         app.plugins.shutdown.assert_called_once()
         app.members.close.assert_not_called()
-        self.assertIn("recover_bridge.py", str(error.exception))
+        self.assertIn("tools.recover_bridge --data-dir", str(error.exception))
+        self.assertIn("--install-dir", str(error.exception))
 
     def test_pending_plugin_shutdown_reports_incomplete_and_keeps_database(self):
         app = self.app()
