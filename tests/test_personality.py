@@ -209,6 +209,22 @@ class FixedPersonalityTests(unittest.TestCase):
         self.assertIn("分多段", CHAT_SYSTEM)
         self.assertIn("篇幅按功能要求决定", SELF_PROMPT)
 
+    def test_creator_nickname_does_not_define_the_speaker_or_filter_science_questions(self):
+        plugin, provider = self.setup_fixed_voice("【文字】我是 A 姐。")
+        author = self.knowledge.link(ROOM, CAT, "测试成员", CAT, create_if_missing=True)
+        self.store.set_creator(ROOM, author)
+        plugin.on_message(self.chat("你哪位", sequence=100, sender=OTHER), self.ctx)
+        system, user = provider.call_args.args
+        self.assertIn("碳基生物爹", system)
+        self.assertNotIn("硅基", system + user)
+        self.assertIn("我是 A 姐", self.backend.sent[-1][1])
+        provider.return_value = "【文字】硅基生命还只是个假设。"
+        plugin.on_message(self.chat("硅基生命真有吗", sequence=101, sender=CAT), self.ctx)
+        system, user = provider.call_args.args
+        self.assertNotIn("硅基", system)
+        self.assertIn("硅基生命真有吗", user)
+        self.assertIn("硅基生命", self.backend.sent[-1][1])
+
     def test_room_without_creator_has_no_family_history_or_scripted_lines(self):
         plugin = self.setup_chat()
         plugin.on_message(self.chat(), self.ctx)

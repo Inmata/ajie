@@ -84,7 +84,8 @@ class CloseFriendTests(unittest.TestCase):
         self.assertIn("真被冒犯会动气", rendered)
         self.assertIn("别为接玩笑就改口答应", rendered)
         self.assertLess(rendered.index("选择与承诺"), rendered.index("当前对话关系"))
-        self.assertIn("你是群里的 A 姐，硅基", rendered)
+        self.assertIn("你是群里的 A 姐", rendered)
+        self.assertNotIn("硅基", rendered)
         self.assertLess(rendered.index("当前对话关系"), rendered.index("\n功能要求：\n"))
         self.assertNotIn(CHAT_STYLE_PROMPT, rendered)
         self.assertIn("短答最长不超过60个汉字", rendered)
@@ -167,6 +168,7 @@ class CloseFriendTests(unittest.TestCase):
             system = provider.call_args.args[0]
             self.assertEqual("当前对话关系" in system, wants_friend)
             self.assertIn("碳基生物爹", system)
+            self.assertNotIn("硅基", system)
         self.assertEqual(len(self.backend.sent), 4)
         plugin.on_message(self.message("/语音回复 测试成员"), self.ctx)
         provider.return_value = "我认真听着呢。"
