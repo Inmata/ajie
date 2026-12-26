@@ -210,7 +210,10 @@ class LocalVoice:
 _KANA = re.compile(r"[ぁ-ゖァ-ヺーｦ-ﾟ]")
 _SCRIPT = re.compile(r"(?P<english>[A-Za-z]+)|[㐀-鿿々ぁ-ヺーｦ-ﾟ]+")
 _EN_PUNCTUATION = str.maketrans("，。！？；：、’", ",.!?;:,'")
-INITIALISM = re.compile(r"(?<![A-Za-z])(?:[A-Z]{2,3}|[BCDFGHJKLMNPQRSTVWXYZ]{4,8}|[A-Z](?:\.[A-Z]){1,7})(?![A-Za-z])")
+# 点分缩写后紧接中文时，末点属于缩写。单独留下它会让合成器在句中停满一句。
+INITIALISM = re.compile(
+    r"(?<![A-Za-z])(?:[A-Z]{2,3}|[BCDFGHJKLMNPQRSTVWXYZ]{4,8}"
+    r"|[A-Z](?:\.[A-Z]){1,7}(?:\.(?=[ \t]*[㐀-鿿]))?)(?![A-Za-z])")
 
 
 def speech_units(text):
