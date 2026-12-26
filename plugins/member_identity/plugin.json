@@ -1,0 +1,6 @@
+{
+  "api": "v1",
+  "author": "Inmata",
+  "description": "自动读取微信昵称；人物档案由管理员统一绑定、改名与维护",
+  "requires": ["group.text.receive", "group.text.send"]
+}

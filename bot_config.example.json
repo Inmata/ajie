@@ -1,0 +1,92 @@
+{
+  "backend": "native_text",
+  "chat_allowlist": [],
+  "wechat_pid": null,
+  "wechat_account": "wxid_example_robot",
+  "display_timezone": "Asia/Shanghai",
+  "reconnect_seconds": 5,
+  "plugin_queue_size": 128,
+  "console": true,
+  "log_level": "INFO",
+  "llm_config_file": "llm_config.json",
+  "members_config_file": "members_config.json",
+  "maintenance": {
+    "default_room": null,
+    "upgrade_file": null,
+    "announcements": []
+  },
+  "memory": {
+    "enabled": false,
+    "batch_size": 50,
+    "flush_seconds": 7200,
+    "seed_file": ".runtime/group_knowledge_seed.json"
+  },
+  "hourly_chat": {
+    "enabled": false,
+    "start_hour": 9,
+    "end_hour": 23,
+    "evening_start_hour": 18,
+    "active_min_minutes": 120,
+    "active_max_minutes": 180,
+    "evening_min_minutes": 180,
+    "evening_max_minutes": 300,
+    "activity_window_minutes": 180,
+    "daily_limit": 6,
+    "cooldown_minutes": 45,
+    "stale_candidate_minutes": 15,
+    "min_messages": 2,
+    "min_speakers": 2,
+    "quiet_minutes": 0,
+    "context_limit": 200
+  },
+  "text_send_delay": {
+    "enabled": true,
+    "characters_per_group": 10,
+    "min_seconds": 0.1,
+    "max_seconds": 0.3
+  },
+  "plugins": {
+    "knowledge": {
+      "enabled": true
+    },
+    "personality": {
+      "enabled": true
+    },
+    "mention_chat": {
+      "enabled": false,
+      "mention_aliases": [],
+      "tools": {
+        "enabled": true,
+        "vision_threshold": 0.6,
+        "search_threshold": 0.7
+      }
+    },
+    "chat_summary": {
+      "enabled": false
+    },
+    "chat_records": {
+      "enabled": true
+    },
+    "member_identity": {
+      "enabled": true
+    },
+    "idiom_chain": {
+      "enabled": false,
+      "member_names": {},
+      "idle_seconds": 1800,
+      "target_rounds": 10,
+      "bot_rescues": 3
+    },
+    "proactive_chat": {
+      "enabled": false,
+      "rooms": []
+    },
+    "id_responder": {
+      "enabled": true
+    },
+    "echo": {
+      "enabled": true,
+      "prefix": "echo "
+    }
+  }
+}
