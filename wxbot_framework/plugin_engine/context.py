@@ -72,6 +72,11 @@ class PluginContext:
     def has_feature(self, feature, *, room=None):
         return self.feature_options(feature, room=room) is not None
 
+    @property
+    def managed_features(self):
+        """当前上下文使用 A 姐实例管理的功能与数据目录。"""
+        return self._managed_features
+
     def feature_enabled(self, feature, *, room=None):
         """旧回放按原路径执行，A 姐实例仅使用实际启用的能力。"""
         return not self._managed_features or self.has_feature(feature, room=room)
@@ -181,7 +186,7 @@ class PluginContext:
             if member is not None and (display_name is None or member.self_named):
                 display_name = member.display_name
             elif display_name is None:
-                display_name = self._members.wechat_name(message.sender_id)
+                display_name = self._members.wechat_name(message.sender_id) or "群友"
         return self._service.send_at_text(message.chat_id, text, [message.sender_id],
                                           expected_session=message.session_id,
                                           display_names=[display_name] if display_name is not None else None,

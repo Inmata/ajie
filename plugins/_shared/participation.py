@@ -313,7 +313,8 @@ class Participation:
         if refused:
             ctx.logger.info("主动发言跳过：room=%s reason=%s", room, refused)
             return False
-        if self._game_active(room):
+        check = getattr(ctx, "feature_enabled", None)
+        if (check is None or check("chat.idiom", room=room)) and self._game_active(room):
             ctx.logger.info("主动发言跳过：room=%s reason=idiom-game", room)
             return False
         turns = getattr(self.members, "turns", None)
@@ -390,7 +391,6 @@ class Participation:
             ctx.logger.info("群聊接话：来源=主动 意图=%s 目标=%s", intent,
                             target_row["id"] if target_row is not None else "全群")
             from wxbot_framework.conversation.person_context import person_context
-            check = getattr(ctx, "feature_enabled", None)
             recall = check is None or check("memory.recall", room=room)
             material = person_context(self.members, ctx.knowledge, ctx.jev, room,
                                       (target_row if target_row is not None else rows[-1])["text"], history=rows,

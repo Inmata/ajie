@@ -364,6 +364,29 @@ it('服务运行时禁用恢复，停机后核对备份再执行', async () => {
   expect(calls('restore')).toEqual([{action: 'restore', id: 'fixture-backup'}])
 })
 
+it('插件中心标明缺少入口的群，调整后展示两项插件同时生效的群', async () => {
+  const plugin = {...state.plugins[0]!, enabled: true}
+  state.plugins = [plugin]
+  plugin.dependencies = ['艾特对话']
+  plugin.effective_rooms = []
+  plugin.scope_note = '有 1 个群无法使用，请在同一群开启艾特对话。'
+  plugin.active = true
+  plugin.state = 'active'
+  await mount()
+  await click('插件中心')
+  expect(element('.plugin-item .mark').textContent).toContain('暂无可用群')
+  element('.plugin-link').click()
+  await settle()
+  expect(element('dialog .facts').textContent).toContain('依赖插件艾特对话')
+  expect(element('dialog .facts').textContent).toContain('生效群聊无')
+  expect(element('dialog').textContent).toContain(plugin.scope_note)
+  plugin.effective_rooms = [roomId]
+  plugin.scope_note = ''
+  await settle(5000)
+  expect(element('dialog .facts').textContent).toContain('生效群聊测试一群')
+  expect(element('.plugin-item .mark').textContent).toContain('运行中')
+})
+
 it('插件停用可恢复，升级须保留原本机插件名', async () => {
   respond = data => {
     if (data.action === 'plugin') state.plugins[0]!.enabled = data.op !== 'disable'

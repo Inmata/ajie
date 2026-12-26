@@ -81,6 +81,7 @@ const subtitle = computed(() => {
         <div class="stack compact">
           <small>已配对 {{ metrics.paired }} 条 · 未配对 {{ metrics.unpaired }} 条 · 进度提示 {{ metrics.progress }} 条</small>
           <small v-if="metrics.p95_ms != null">95% 的可计时首答用时在 {{ duration(metrics.p95_ms) }} 以内。</small>
+          <small v-if="metrics.coarse">{{ metrics.coarse }} 条旧记录缺少艾特标记，未计入配对。</small>
           <small v-if="metrics.partial || metrics.status || metrics.repeat">
             部分交付 {{ metrics.partial }} 次 · 状态说明 {{ metrics.status }} 条 · 自动加一 {{ metrics.repeat }} 条
           </small>

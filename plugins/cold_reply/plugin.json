@@ -5,6 +5,9 @@
   "author": "Inmata",
   "description": "由维护者为指定成员设置一段冷处理时间。",
   "default_enabled": false,
+  "dependencies": [
+    "mention_chat"
+  ],
   "provides": [
     "chat.cold"
   ],

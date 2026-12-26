@@ -48,9 +48,29 @@ def field(key, raw):
     return result
 
 
+def dependency_message(error):
+    reason, _, names = error.partition("：")
+    if reason not in ("依赖插件不可用", "请先停用依赖此插件的插件"):
+        return error
+    titles = "、".join(TITLES.get(name, name) for name in names.split(", "))
+    if reason == "依赖插件不可用":
+        return f"请先启用并检查「{titles}」，再重试。"
+    return f"请先停用依赖它的插件「{titles}」。"
+
+
 def present_plugins(manager):
     output = []
-    for row in manager.status():
+    rows = manager.status()
+    groups = set(manager.config.get("groups", {}))
+    tools = manager.config.get("plugins", {}).get("mention_chat", {}).get("tools", {})
+    legacy_tools_off = isinstance(tools, dict) and tools.get("enabled") is False
+    scopes = {}
+    for row in rows:
+        options = row["options"]
+        if row["active"] or row["state"] == "enabled":
+            scopes[row["name"]] = groups.intersection(options.get("include_rooms") or groups).difference(
+                options.get("exclude_rooms", []))
+    for row in rows:
         name = row["name"]
         local = row["source"] == "local"
         options = row["options"]
@@ -60,13 +80,41 @@ def present_plugins(manager):
                                      "error", "handled", "dropped", "errors", "requires", "provides")}
         item.update(title=TITLES.get(name, name), source="local" if local else "builtin",
                     category="本地" if local else next((k for k, names in GROUPS.items() if name in names), "工具"),
-                    missing=row["missing_capabilities"] + row["missing_dependencies"],
+                    dependencies=[TITLES.get(n, n) for n in row["dependencies"]],
+                    missing=row["missing_capabilities"] + [TITLES.get(n, n) for n in row["missing_dependencies"]],
                     fields=fields, settings=saved,
                     include_rooms=options.get("include_rooms", []), exclude_rooms=options.get("exclude_rooms", []))
         if item["state"] == "enabled":
             item["state"] = "ready"
         if name in HISTORY_PLUGINS and not manager.config.get("history_enabled"):
             item["missing"].append("聊天记录")
+        if item["error"].startswith("依赖插件不可用：") and not row["missing_dependencies"]:
+            item["error"] = f"依赖已就绪，请重载「{item['title']}」。"
+        else:
+            item["error"] = dependency_message(item["error"])
+        if item["enabled"] and item["missing"] and not item["active"]:
+            item["state"] = "failed"
+        rooms = scopes.get(name, set())
+        effective = rooms.copy()
+        entrances = ""
+        if name == "memory_recall":
+            entrances = "艾特对话或主动接话"
+            effective &= scopes.get("mention_chat", set()) | scopes.get("proactive_chat", set())
+        elif not local and row["dependencies"]:
+            entrances = "、".join(item["dependencies"])
+            for dependency in row["dependencies"]:
+                effective &= scopes.get(dependency, set())
+        if item["missing"]:
+            effective.clear()
+        item["effective_rooms"] = sorted(effective)
+        item["scope_note"] = ""
+        if name in scopes and not item["missing"]:
+            if legacy_tools_off and name in {"mention_chat", "web_search", "vision"}:
+                item["scope_note"] = "旧设置关闭了艾特对话的联网搜索和识图，请删除工具判断阈值中的 enabled。"
+            elif not rooms:
+                item["scope_note"] = "适用范围内没有已启用的群，请检查群聊设置。"
+            elif rooms != effective:
+                item["scope_note"] = f"有 {len(rooms - effective)} 个群无法使用，请在同一群开启{entrances}。"
         output.append(item)
     return sorted(output, key=lambda p: (not p["enabled"], p["category"], p["title"]))
 
@@ -101,6 +149,8 @@ def operate(runtime, action, body):
                 settings = body.get("settings", {})
                 if not isinstance(settings, dict) or EXCLUDED.intersection(settings):
                     raise ValueError("插件参数需要按清单填写")
+                if name == "mention_chat" and isinstance(settings.get("tools"), dict) and "enabled" in settings["tools"]:
+                    raise ValueError("请从工具判断阈值中删除 enabled，在插件中心分别开关联网搜索和识图。")
                 changes = {**settings, **{key: body[key] for key in ("include_rooms", "exclude_rooms") if key in body}}
                 spec = manager.discover().get(name)
                 if spec is None:
@@ -113,7 +163,7 @@ def operate(runtime, action, body):
                        "disable": "已停用", "reload": "已重载" if runtime.running else "清单和语法已检查",
                        "remove": "已卸载，插件数据保留", "save": "插件参数已保存"}[op]
         if not result["ok"]:
-            raise ValueError(result["error"] or "插件操作失败")
+            raise ValueError(dependency_message(result["error"]) or "插件操作失败")
         return {"message": message, "plugin": result}
 
 

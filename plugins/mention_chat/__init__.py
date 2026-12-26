@@ -39,7 +39,7 @@ from wxbot_framework.conversation.authorship import ACCOUNT
 from .._shared import idiom_state
 from .cold_reply import COMMAND as COLD_COMMAND, LIST_COMMAND as COLD_LIST_COMMAND, ColdReply
 from .reply_actions import FORMAT_SECONDS, ReplyActions
-from .features import allowed_action, enabled
+from .features import allowed_action, enabled, room_enabled
 from .conversation_frame import FrameCache, Plan, build_scene, has_anchor, native_reply
 from .brief import read as decide_frame
 from .direct_address import Address, address_for, asks_for_silence, first_delivery, restricted_answer
@@ -205,6 +205,8 @@ class Plugin:
 
     def room_game(self, room, ctx, *, message=None):
         """本群正在进行的接龙进度；没有或读不出来时返回 None。"""
+        if not room_enabled(ctx, room, "chat.idiom"):
+            return None
         if message is not None and "room_states" in message.data:
             state = message.data["room_states"].get(GAME_FEATURE)
         else:

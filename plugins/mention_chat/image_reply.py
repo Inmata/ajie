@@ -148,6 +148,7 @@ class ImageJob:
     plan: object = None
     cancelled: object = field(default_factory=threading.Event)
     feedback_sent: bool = False
+    progress_sent: bool = False
     feedback_sending: bool = False
     feedback_receipt: PendingText | None = None
     repeat_notice_requested: bool = False
@@ -274,6 +275,8 @@ class ImageReply:
                                 trace_root=diag.current_root(), trace_scope=diag.current_scope())
                     elif result:
                         job.feedback_sent = True
+                        if receipt_deadline is not None:
+                            job.progress_sent = True
                     elif isinstance(result, PendingText):
                         job.feedback_receipt = result
 
@@ -284,7 +287,8 @@ class ImageReply:
             question = job.prompt
         self._status.submit(message, ctx, facts, personality=job.personality, guard=guard, question=question,
                             receipt_deadline=receipt_deadline, send_status=send_status, final=final, recent=recent,
-                            source_id=ctx.members.message_id(message))
+                            source_id=ctx.members.message_id(message),
+                            failure_notice=job.failure if final and job.progress_sent else "")
 
     def _sync_observed(self,job):
         # Send guards take the member/DB lock before the image lock. Never call SQLite
@@ -403,7 +407,8 @@ class ImageReply:
         self._status = status
         if "group.image.send" not in getattr(ctx, "capabilities", ()):
             return
-        self._client = MagpieImages(ctx.magpie, OUTPUT_DIR)
+        directory = ctx.data_dir / "generated_images" if getattr(ctx, "managed_features", False) else OUTPUT_DIR
+        self._client = MagpieImages(ctx.magpie, directory)
         self._thread = threading.Thread(target=self._run, name="MentionChat.images", daemon=True)
         self._thread.start()
 

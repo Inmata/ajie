@@ -35,7 +35,7 @@ const filters: Record<string, (p: Plugin) => boolean> = {
   运行中: p => p.active,
   已启用: p => p.enabled,
   已停用: p => !p.enabled,
-  异常: p => !!(p.error || p.missing.length || p.state === 'failed'),
+  异常: p => !!(p.error || (p.enabled && p.missing.length) || p.scope_note || p.state === 'failed'),
   本地安装: p => p.source === 'local',
 }
 const plugins = computed(() => state.value.plugins.filter(p => (!category.value || p.category === category.value)
@@ -76,9 +76,14 @@ async function toggle(item: Plugin) {
               <small>{{ item.version }} · {{ item.category }}{{ item.source === 'local' ? ' · 本地' : '' }}</small>
             </span>
             <small class="block">{{ item.description }}</small>
-            <small v-if="item.error || item.missing.length" class="negative block">{{ item.error || '缺少 ' + item.missing.join('、') }}</small>
+            <small v-if="item.error" class="negative block">{{ item.error }}</small>
+            <small v-else-if="item.missing.length" class="block" :class="{negative: item.enabled}">
+              {{ item.enabled ? '缺少 ' : '启用前需要 ' }}{{ item.missing.join('、') }}
+            </small>
+            <small v-else-if="item.scope_note" class="negative block">{{ item.scope_note }}</small>
           </span>
-          <span class="mark" :class="item.state">{{ pluginLabels[item.state] }}</span>
+          <span v-if="item.enabled && !item.error && !item.effective_rooms?.length && item.scope_note" class="mark disabled">暂无可用群</span>
+          <span v-else class="mark" :class="item.state">{{ pluginLabels[item.state] }}</span>
           <ChevronRight/>
         </button>
         <input type="checkbox" role="switch" class="toggle" :aria-label="'启用' + item.title" :checked="item.enabled"

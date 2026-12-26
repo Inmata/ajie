@@ -61,6 +61,9 @@ async function cancel() {
         <dt v-if="result.task.model">模型</dt><dd v-if="result.task.model">{{ result.task.model }}</dd>
         <dt>当前阶段</dt><dd>{{ result.task.stage }}</dd>
         <dt>总耗时</dt><dd>{{ duration(result.task.duration_ms) }}</dd>
+        <template v-if="result.task.first_answer_ms != null">
+          <dt>后台接收到首答提交</dt><dd>{{ duration(result.task.first_answer_ms) }}</dd>
+        </template>
       </dl>
       <h3>处理过程</h3>
       <p v-if="result.truncated" class="callout">记录较长，当前只显示部分处理步骤。</p>

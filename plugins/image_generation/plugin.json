@@ -5,6 +5,9 @@
   "author": "Inmata",
   "description": "根据描述生成图片，沿用引用的原图或上次的成品修改。",
   "default_enabled": false,
+  "dependencies": [
+    "mention_chat"
+  ],
   "provides": [
     "tools.image"
   ],

@@ -5,6 +5,9 @@
   "author": "Inmata",
   "description": "朗读指定文字、切换群音色，并按成员设置发送语音。",
   "default_enabled": false,
+  "dependencies": [
+    "mention_chat"
+  ],
   "provides": [
     "media.voice"
   ],

@@ -28,6 +28,9 @@ export type Plugin = {
   error: string
   missing: string[]
   requires: string[]
+  dependencies?: string[]
+  effective_rooms?: string[]
+  scope_note?: string
   provides: string[]
   handled: number
   dropped: number
@@ -45,6 +48,7 @@ export type Task = {
   stage: string
   status: 'running' | 'success' | 'partial' | 'failed' | 'cancelled' | 'skipped' | 'pending'
   duration_ms: number | null
+  first_answer_ms: number | null
   room: string
   summary: string
   model?: string
@@ -79,6 +83,7 @@ export type State = {
     paired: number
     unpaired: number
     untimed: number
+    coarse: number
     partial: number
     status: number
     unknown: number

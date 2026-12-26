@@ -27,6 +27,10 @@ class _Missing(ValueError):
     pass
 
 
+class _Dependency(RuntimeError):
+    """尚未满足切换条件，之前的启用状态仍有效。"""
+
+
 class PluginManager:
     def __init__(self, directory, store, service, capabilities, queue_size=128, *, member_store=None,
                  knowledge_store=None, room_state_store=None, local_directory=None, data_directory=None,
@@ -126,7 +130,7 @@ class PluginManager:
     def _check_dependencies(self, spec, participants):
         missing = spec.requires - self.capabilities
         if missing:
-            raise RuntimeError(f"缺少后端能力：{', '.join(sorted(missing))}")
+            raise _Dependency(f"缺少后端能力：{', '.join(sorted(missing))}")
         graph, pending = {}, [spec]
         while pending:
             current = pending.pop()
@@ -135,7 +139,7 @@ class PluginManager:
             graph[current.name] = current.dependencies
             missing = current.dependencies - participants.keys() - {spec.name}
             if missing:
-                raise RuntimeError(f"依赖插件不可用：{', '.join(sorted(missing))}")
+                raise _Dependency(f"依赖插件不可用：{', '.join(sorted(missing))}")
             pending.extend(participants[n] for n in current.dependencies if n not in graph)
         try:
             TopologicalSorter(graph).prepare()
@@ -227,7 +231,7 @@ class PluginManager:
         if not enabled and (previous or (self.dormant and name in participants)):
             dependents = sorted(n for n, other in participants.items() if name in other.dependencies)
             if dependents:
-                raise RuntimeError(f"请先停用依赖此插件的插件：{', '.join(dependents)}")
+                raise _Dependency(f"请先停用依赖此插件的插件：{', '.join(dependents)}")
         if enabled or (changes and changes.keys() != {"enabled"}):
             options = validate_options(spec, raw)
         candidate = None
@@ -286,6 +290,8 @@ class PluginManager:
             state = "busy"
         elif isinstance(error, _Missing):
             state = "missing"
+        elif isinstance(error, _Dependency) and (self.dormant or active or not enabled):
+            state = "failed"
         else:
             state = "failed"
             self._failures[name] = str(error) or type(error).__name__

@@ -10,6 +10,9 @@
   "services": [
     "llm"
   ],
+  "provides": [
+    "chat.idiom"
+  ],
   "requires": [
     "group.text.receive",
     "group.text.send",

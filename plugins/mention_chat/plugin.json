@@ -43,6 +43,7 @@
     "tools": {
       "type": "object",
       "title": "工具判断阈值",
+      "description": "识图阈值 vision_threshold 默认 0.6，搜索阈值 search_threshold 默认 0.7，范围均为 0 到 1。开关在插件中心单独设置。",
       "default": {}
     }
   },

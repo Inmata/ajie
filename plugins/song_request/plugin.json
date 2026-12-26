@@ -5,6 +5,9 @@
   "author": "Inmata",
   "description": "播放已配置本地曲库的片段，支持清唱、伴奏和待补录清单。",
   "default_enabled": false,
+  "dependencies": [
+    "mention_chat"
+  ],
   "provides": [
     "media.song"
   ],

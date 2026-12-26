@@ -24,6 +24,8 @@ let originalMode: boolean
 const scopeDirty = computed(() => limited.value !== originalMode ||
   selected.value.length !== original.length || selected.value.some(id => !original.includes(id)))
 const scopeError = computed(() => limited.value && !selected.value.length)
+const effective = computed(() => state.value.groups
+  .filter(group => props.plugin.effective_rooms?.includes(group.id)).map(roomName))
 
 function resetScope() {
   const plugin = props.plugin
@@ -87,7 +89,8 @@ async function remove() {
     </div>
     <p>{{ plugin.description }}</p>
     <div v-if="plugin.error" class="callout error">{{ plugin.error }}</div>
-    <div v-if="plugin.missing.length" class="callout error">缺少依赖　{{ plugin.missing.join('、') }}</div>
+    <div v-else-if="plugin.missing.length" class="callout error">缺少依赖　{{ plugin.missing.join('、') }}</div>
+    <div v-if="plugin.scope_note" class="callout">{{ plugin.scope_note }}</div>
     <div class="tabs" aria-label="插件详情">
       <button v-for="name in ['运行状态', '适用群聊', '插件参数']" :key="name" :aria-pressed="tab === name"
         @click="tab = name">{{ name }}</button>
@@ -104,7 +107,11 @@ async function remove() {
       <dl class="facts">
         <dt>配置</dt><dd>{{ plugin.enabled ? '已启用' : '已停用' }}</dd>
         <dt>实际运行</dt><dd>{{ plugin.active ? '运行中' : '未运行' }}</dd>
-        <dt>依赖项</dt><dd>{{ plugin.requires.join('、') || '无' }}</dd>
+        <dt>依赖插件</dt><dd>{{ plugin.dependencies?.join('、') || '无' }}</dd>
+        <dt>后端能力</dt><dd>{{ plugin.requires.join('、') || '无' }}</dd>
+        <template v-if="plugin.enabled && plugin.effective_rooms">
+          <dt>生效群聊</dt><dd>{{ effective.join('、') || '无' }}</dd>
+        </template>
         <dt>提供能力</dt><dd>{{ plugin.provides.join('、') || '无' }}</dd>
         <dt>已处理</dt><dd>{{ number(plugin.handled) }}</dd>
         <dt>已丢弃</dt><dd>{{ number(plugin.dropped) }}</dd>

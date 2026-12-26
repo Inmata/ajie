@@ -53,12 +53,12 @@ export function makeState(overrides: Partial<State> = {}): State {
     ],
     plugins: [plugin],
     tasks: [{
-      id: taskId, time: fixtureTime, stage: '等待答复', status: 'running', duration_ms: 2500,
+      id: taskId, time: fixtureTime, stage: '等待答复', status: 'running', duration_ms: 2500, first_answer_ms: null,
       room: roomId, summary: '离线任务记录', model: 'offline-fixture', cancellable: true,
     }],
     logs: [{time: fixtureTime, level: 'INFO', message: '离线测试记录'}],
     metrics: {messages: 12, replies: 10, tokens: 200, p50_ms: 3400, p95_ms: 7800,
-      untimed: 0, partial: 0, status: 0, unknown: 0, repeat: 0, usage_missing: 0,
+      untimed: 0, coarse: 0, partial: 0, status: 0, unknown: 0, repeat: 0, usage_missing: 0,
       paired: 10, unpaired: 2, progress: 3, source: '后台接收至首个实际答复提交确认', notice: '',
       trend: Array.from({length: 24}, (_, hour) => ({
         time: new Date(Date.UTC(2026, 0, 1, hour)).toISOString(), messages: hour % 3, replies: hour % 2,
