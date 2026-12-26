@@ -3,6 +3,7 @@ import base64
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import time
 from unittest import TestCase
@@ -163,6 +164,41 @@ class OfficialPlugins(TestCase):
         self.assertEqual(self.send("/下班提醒"), "本地插件已接收")
         self.plugin("local_demo", "disable")
         self.assertIn("/help", self.send("/下班提醒啦"))
+
+    def test_search_and_vision_follow_installed_services_and_release_their_cache(self):
+        for name in ("web_search", "vision"):
+            self.plugin(name, "save", include_rooms=[ROOM])
+            self.plugin(name, "enable")
+        self.start()
+        chat = self.manager.records["mention_chat"]
+        message = Message("查开馆时间", ROOM, sender_id=FRIEND, is_group=True)
+        tools = chat.instance._tools(chat.context, message)
+        search = self.manager.records["web_search"].context.magpie
+        answer = SimpleNamespace(text="周五夜场开放")
+        with patch.object(search, "search", return_value=answer) as lookup:
+            self.assertEqual(tools.search("周五夜场").text, answer.text)
+            lookup.assert_called_once()
+        self.plugin("web_search", "disable")
+        self.assertFalse(tools.search("周五夜场").ok)
+        for feature in ("tools.search", "tools.vision"):
+            with chat.context.service(feature, OFF) as inactive:
+                self.assertIsNone(inactive)
+
+        def inspect():
+            with chat.context.service("tools.vision", ROOM) as vision:
+                return vision.analyze_image("synthetic.png", "上面有啥", room=ROOM, md5="1" * 32,
+                                            max_chars=200, timeout=1).text
+
+        old = self.manager.records["vision"]
+        with patch.object(old.context.magpie, "analyze_image", return_value=answer) as analyze:
+            self.assertEqual([inspect(), inspect()], [answer.text, answer.text])
+            analyze.assert_called_once()
+        self.plugin("vision", "reload")
+        self.assert_released(old)
+        with patch.object(self.manager.records["vision"].context.magpie, "analyze_image",
+                          return_value=SimpleNamespace(text="夜场七点开放")):
+            self.assertEqual(inspect(), "夜场七点开放")
+        self.assertIs(self.manager.records["mention_chat"], chat)
 
     def test_cold_policy_survives_hot_reload_without_restarting_chat(self):
         self.plugin("cold_reply", "save", include_rooms=[ROOM])

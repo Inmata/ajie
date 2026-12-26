@@ -88,6 +88,7 @@ class FeatureTests(TestCase):
         ctx = PluginContext("mention_chat", {}, f.service, f.ctx.capabilities, member_store=f.members,
                             feature_options=feature, managed_features=True)
         ctx._magpie, ctx._jev, ctx._llm = h.web, h.model, h.model
+        bind_media(ctx)
         f.ctx = ctx
 
     def test_memory_disabled_still_answers_and_search_can_return_without_reload(self):

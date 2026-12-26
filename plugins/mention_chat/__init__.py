@@ -226,7 +226,8 @@ class Plugin:
             ctx.logger.warning("Jev 不可用，只按明确说法看图或搜索：%s", type(error).__name__)
             jev = None
         budget = CURRENT.get()
-        return MentionTools(router=JevToolRouter(jev, **self.tools), magpie=lambda: ctx.magpie,
+        return MentionTools(router=JevToolRouter(jev, **self.tools),
+                            service=lambda name: ctx.service("tools." + name, message.chat_id),
                             images=RECENT_IMAGES, image_supported=IMAGE_CAPABILITY in getattr(ctx, "capabilities", ()),
                             clock=budget.clock if budget is not None else time.monotonic,
                             logger=ctx.logger, stopped=self._slow.stopped if self._slow is not None else None,

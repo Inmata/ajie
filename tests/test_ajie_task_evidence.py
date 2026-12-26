@@ -1,5 +1,6 @@
 """任务详情沿用实际事件和回执，缺失读数保持未知，导出不带可识别内容。"""
-from collections import OrderedDict
+from contextlib import nullcontext
+from plugins.vision import Vision
 from datetime import datetime, timezone
 import json
 import logging
@@ -148,11 +149,11 @@ class TraceProducers(TestCase):
         path = self.temp / "sample.png"
         path.write_bytes(PNG)
         client = MagpieTools()
-        tools = mention_tools.MentionTools(router=None, magpie=lambda: client, images=None,
+        vision = Vision(client)
+        tools = mention_tools.MentionTools(router=None, service=lambda _: nullcontext(vision), images=None,
                                            image_supported=True, logger=logging.getLogger("test"))
         image = SimpleNamespace(room=fixture.ROOM, md5="d" * 32, path=str(path), status=READY)
-        with (patch.object(mention_tools, "_VISION_CACHE", OrderedDict()),
-              patch.object(client._vision, "call", side_effect=[TimeoutError(fixture.SECRET), "模拟画面"]) as endpoint):
+        with patch.object(client._vision, "call", side_effect=[TimeoutError(fixture.SECRET), "模拟画面"]) as endpoint:
             for _ in range(2):
                 self.assertTrue(tools._vision(image, fixture.PRIVATE, time.monotonic() + 10).ok)
         self.assertEqual(endpoint.call_count, 2)

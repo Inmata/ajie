@@ -1,4 +1,5 @@
 """真实历史、工具选择、公开状态核对和发送登记的回归。"""
+from contextlib import nullcontext
 import json
 import threading
 import time
@@ -146,7 +147,7 @@ class ChatEvidenceTests(unittest.TestCase):
 
         with slow_mcp_server(pending_search) as base_url:
             client = SearchClient({"base_url": base_url})
-            runner = MentionTools(router=None, magpie=lambda: client, images=None, image_supported=False,
+            runner = MentionTools(router=None, service=lambda _: nullcontext(client), images=None, image_supported=False,
                                   logger=self.ctx.logger, stopped=stopped)
             with self.assertRaises(SnapshotExpired):
                 runner.search("查询")

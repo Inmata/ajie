@@ -23,7 +23,7 @@ from . import foreground_trace as trace
 import re
 import threading
 import time
-from collections import OrderedDict
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
@@ -69,7 +69,6 @@ MIN_CALL_SECONDS = 8  # 剩余时间不够一次工具调用时不再发起
 JEV_MAX_SECONDS = 10  # 单次 Jev 判断的上限（实测 p50 约 0.3 秒）
 MIN_JEV_SECONDS = 1
 VISION_ATTEMPT_SECONDS = 15  # 单次识图最多等这么久（实测成功 p90 约 9.4 秒），留出重试一次的时间
-VISION_CACHE_SIZE = 64
 VISION_RESULT_CHARS = 800
 SEARCH_RESULT_CHARS = 3000
 SEARCH_VISION_CONTEXT_CHARS = 300
@@ -91,9 +90,6 @@ _ERROR_NOTE = {"MagpieToolsUnavailableError": "工具服务连不上或超时", 
                "MagpieToolsFormatError": "工具返回的格式不对", "MagpieToolsToolError": "工具执行出错",
                "TimeoutError": "工具服务连不上或超时"}
 _RETRYABLE = ("MagpieToolsUnavailableError", "TimeoutError")
-# 同群成功的识图结果。微信 MD5 与本地文件摘要使用不同长度的键，分别保留各自的复用范围。
-_VISION_CACHE = OrderedDict()
-_VISION_CACHE_LOCK = threading.Lock()
 _MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\(\s*(?:https?://|www\.)[^)]*\)")
 _DOMAIN_TEXT = re.compile(r"[\w-]+(?:\.[\w-]+)+")  # 链接文字本身就是域名时一并去掉
 _BARE_URL = re.compile(r"(?:https?://|www\.)[^\s)\]>\"'，。、；）】]*")
@@ -282,12 +278,12 @@ def _within(work, timeout, stopped=None, *, search_wall=None):
 
 
 class MentionTools:
-    """一次艾特提问的工具调用；``magpie`` 是延迟取得 MagpieTools 的可调用对象（取不到时抛异常）。"""
+    """工具在线程内借用，调用方提前超时也不会让运行中的插件被卸载。"""
 
-    def __init__(self, *, router, magpie, images, image_supported, logger, clock=time.monotonic,
+    def __init__(self, *, router, service, images, image_supported, logger, clock=time.monotonic,
                  budget=BUDGET_SECONDS, stopped=None, members=None, enabled=lambda name: True):
         self.router = router
-        self.magpie = magpie
+        self.service = service
         self.images = images
         self.members = members
         self.image_supported = image_supported
@@ -311,7 +307,6 @@ class MentionTools:
         """等待搜索结果，等待期间暂停本轮回复计时。"""
         if not self.enabled(SEARCH):
             return ToolResult(SEARCH, False, note="本群已关闭联网检索，未发起查询")
-        from contextlib import nullcontext
         from ..integrations.reply_budget import CURRENT
 
         budget = CURRENT.get()
@@ -546,12 +541,12 @@ class MentionTools:
         self.logger.info("艾特工具：%s判断 status=%s p=%s", label, decision.status, decision.probability)
         return decision
 
-    def _client(self):
+    def _client(self, tool):
         try:
-            return self.magpie()
-        except Exception as error:  # 配置读不出来也只当工具不可用
-            self.logger.warning("Magpie 工具不可用：%s", type(error).__name__)
-            return None
+            return self.service(tool)
+        except ValueError as error:
+            self.logger.warning("工具配置不可用：%s", type(error).__name__)
+            return nullcontext()
 
     def _vision(self, image, question, deadline):
         if not self.enabled(VISION):
@@ -562,36 +557,9 @@ class MentionTools:
         if image.status != READY:
             note = _STATUS_NOTE.get(image.status, "图片不可用")
             return ToolResult(VISION, False, note=f"{note}：{image.error}" if image.error else note)
-        key = (image.room, image.md5.lower()) if image.md5 else None
-        if not key and image.path:
-            client = self._client()
-            if client is None:
-                return ToolResult(VISION, False, note="工具服务不可用")
-            digest = getattr(client, "image_content_digest", None)
-            if digest is not None:
-                try:
-                    key = (image.room, digest(image.path), question)
-                except (ValueError, OSError) as error:
-                    return ToolResult(VISION, False, note=_error_note(error, VISION))
-        with _VISION_CACHE_LOCK:
-            cached = _VISION_CACHE.get(key) if key else None
-            if cached is not None:
-                _VISION_CACHE.move_to_end(key)
-        if cached is not None:
-            self.logger.info("艾特工具：同一张图沿用上次看图结果")
-            if trace.enabled():
-                diag.emit("vision.attempt", status="cached")
-            return ToolResult(VISION, True, text=cached)
-        result = self._call(VISION, deadline, lambda client, timeout: client.analyze_image(
-            image.path, _vision_prompt(question), max_chars=min(VISION_RESULT_CHARS, client.max_result_chars),
-            timeout=timeout), attempt_seconds=VISION_ATTEMPT_SECONDS, retries=1)
-        if result.ok and key:
-            with _VISION_CACHE_LOCK:
-                _VISION_CACHE[key] = result.text
-                _VISION_CACHE.move_to_end(key)
-                while len(_VISION_CACHE) > VISION_CACHE_SIZE:
-                    _VISION_CACHE.popitem(last=False)
-        return result
+        return self._call(VISION, deadline, lambda client, timeout: client.analyze_image(
+            image.path, _vision_prompt(question), room=image.room, md5=image.md5,
+            max_chars=VISION_RESULT_CHARS, timeout=timeout), attempt_seconds=VISION_ATTEMPT_SECONDS, retries=1)
 
     def _call(self, tool, deadline, invoke, *, attempt_seconds=None, retries=0, search_wall=None):
         """调用一次工具；``retries`` 次内遇到超时或服务连不上，且剩余时间够一次调用时再试。"""
@@ -601,16 +569,19 @@ class MentionTools:
                 return ToolResult(tool, False, note="本群已关闭该工具，本次未调用")
             if deadline is not None and deadline - self.clock() < MIN_CALL_SECONDS:
                 return failed
-            client = self._client()
-            if client is None:
-                return ToolResult(tool, False, note="工具服务不可用")
             try:
                 timeout = None if deadline is None else max(0.1, deadline - self.clock())
                 if timeout is not None and attempt_seconds is not None and attempt < retries:
                     timeout = min(timeout, attempt_seconds)
-                work = lambda: invoke(client, timeout)
+
+                def work():
+                    with self._client(tool) as client:
+                        return invoke(client, timeout) if client is not None else None
+
                 value = (_within(work, timeout, self.stopped, search_wall=search_wall)
                          if search_wall is not None else _within(work, timeout, self.stopped))
+                if value is None:
+                    return ToolResult(tool, False, note="工具服务不可用")
                 text = value.text.strip()
             except SnapshotExpired:
                 raise

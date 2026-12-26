@@ -6,7 +6,6 @@ from wxbot_framework import diagnostics as diag
 from wxbot_framework.integrations.media_evidence import locator
 from wxbot_framework.integrations.reply_budget import remaining
 from wxbot_framework.recent_images import READY, RECENT_IMAGES
-from plugins._shared.availability import enabled
 
 
 SOURCES = {
@@ -79,11 +78,13 @@ def _choose_group_picture(job, judge, label, clause, records, mode, deadline):
         path = _file(record, job, deadline)
         if not path:
             return "", f"用作{label}的候选图还没收齐，能引用要用的那张吗？"
-        with job.guard():
-            if not enabled(job.ctx, job.message, "tools.vision"):
+        with job.ctx.service("tools.vision", job.message.chat_id) as vision:
+            if vision is None:
                 return "", f"本群没开识图，能直接引用用作{label}的那张图吗？"
-        observations[key] = job.ctx.magpie.analyze_image(path, "描述与这句挑图要求有关的可见特征：" + clause,
-                                                         max_chars=500, timeout=remaining(15)).text
+            with job.guard():
+                pass
+            observations[key] = vision.analyze_image(path, "描述与这句挑图要求有关的可见特征：" + clause,
+                                                      max_chars=500, timeout=remaining(15)).text
         paths.append(path)
     state["逐张读取的画面"] = observations
     questions = [{"instructions": f"根据实际观察，{key} 这张本身是否满足原话的挑图条件？允许多张或零张符合。",

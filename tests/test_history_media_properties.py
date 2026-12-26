@@ -45,10 +45,12 @@ class VisionProperties(unittest.TestCase):
             ("998877@chatroom", 1, checksum, "白猫", 1, "白猫"),
             (ROOM, 2, uuid4().hex, "黑猫", 1, "黑猫"),
         )
+        runner, boundary = tools(index)
         for room, number, digest, output, calls, expected in scenes:
             with self.subTest(room=room, number=number, expected=expected):
                 image(index, room=room, message_id=number, md5=digest)
-                runner, boundary = tools(index, magpie=FakeMagpie(vision=output))
+                boundary.images.clear()
+                boundary.vision_text = output
                 quote = {"ref_type": "3", "svrid": str(number), "image_md5": digest}
                 answer = runner.run(question="这是啥", room=room, sender=SENDER, received_at=1000, quote=quote)
                 self.assertEqual((answer.results[0].ok, answer.results[0].text), (True, expected))

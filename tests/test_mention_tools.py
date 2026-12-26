@@ -1,6 +1,7 @@
 """艾特回复的看图 / 联网：图片索引、引用图片解析、工具编排、模型输入与端到端发送（不连网）。"""
 import io
 import hashlib
+from contextlib import nullcontext
 import json
 import logging
 import sys
@@ -19,7 +20,7 @@ from tests.support.recyclable_tempdir import RecyclableTemporaryDirectory
 from tests.test_mention_chat import ROOM, FakeCtx, FakeMembers, mention
 from wxbot_framework.conversation.dialogue import SYSTEM, Dialogue
 from wxbot_framework.conversation.members import ConversationSnapshot
-from wxbot_framework.conversation import mention_tools as mention_tools_module
+from plugins.vision import Vision
 from wxbot_framework.conversation.mention_tools import (ASK_FOR_IMAGE, ASK_WHICH_IMAGE, ASK_WHICH_OTHER_IMAGE,
                                                         NO_IMAGE_SUPPORT, QUOTED_IMAGE_MISSING, MentionTools, previous_question,
                                                         read_tool_options, strip_links)
@@ -103,7 +104,8 @@ class FakeMagpie:
 
 def tools(index, jev=None, magpie=None, *, supported=True, clock=None, budget=60):
     magpie = magpie if magpie is not None else FakeMagpie()
-    return MentionTools(router=JevToolRouter(jev), magpie=lambda: magpie, images=index,
+    services = {"vision": Vision(magpie), "search": magpie}
+    return MentionTools(router=JevToolRouter(jev), service=lambda name: nullcontext(services[name]), images=index,
                         image_supported=supported, logger=LOGGER, clock=clock or Clock(), budget=budget), magpie
 
 
@@ -320,10 +322,6 @@ class MentionToolsTests(unittest.TestCase):
                 self.assertEqual(ask("998877@chatroom", original, "颜色").text, "其他群")
                 self.assertEqual(remote.call_count, 4)
 
-    def setUp(self):
-        mention_tools_module._VISION_CACHE.clear()
-        self.addCleanup(mention_tools_module._VISION_CACHE.clear)
-
     def run_tools(self, question, *, index=None, jev=None, magpie=None, quote=None, supported=True,
                   stop_at=None, vision_until=None, **options):
         index = index if index is not None else RecentImages(clock=Clock())
@@ -499,18 +497,26 @@ class MentionToolsTests(unittest.TestCase):
     def test_seen_image_is_not_a_candidate_again_but_can_be_quoted(self):
         index = RecentImages(clock=Clock(990))
         image(index, message_id=1, md5=MD5, path="C:/images/1.png")
-        self.assertTrue(self.run_tools("看看图里是啥", index=index)[0].results[0].ok)
+        runner, magpie = tools(index)
+
+        def ask(question="看看图里是啥", quote=None):
+            return runner.run(question=question, room=ROOM, sender=SENDER, received_at=1000, quote=quote)
+
+        self.assertTrue(ask().results[0].ok)
         image(index, message_id=2, path="C:/images/2.png")
-        outcome, magpie = self.run_tools("看看图里是啥", index=index)
-        self.assertIsNone(outcome.ask)  # 第一张已看过，只剩第二张，不用追问
-        self.assertEqual(magpie.images[0][0], "C:/images/2.png")
-        # 都看过后不再有候选，引用旧图仍能再看。
-        self.assertEqual(self.run_tools("看看图里是啥", index=index)[0].ask, ASK_FOR_IMAGE)
-        # 引用已看过的图：同一张图（md5 相同）直接沿用上次结果，不再调用识图。
+        outcome = ask()
+        self.assertIsNone(outcome.ask)
+        self.assertEqual([path for path, _ in magpie.images], ["C:/images/1.png", "C:/images/2.png"])
+        self.assertEqual(ask().ask, ASK_FOR_IMAGE)
         quote = {"ref_type": "3", "svrid": "1", "image_md5": MD5}
-        outcome, magpie = self.run_tools("这是啥", index=index, quote=quote)
-        self.assertEqual((outcome.results[0].ok, outcome.results[0].text), (True, "图里是一只橘猫，牌子上写着 199 元"))
-        self.assertEqual(magpie.images, [])
+        result = ask("这是啥", quote).results[0]
+        self.assertEqual((result.ok, result.text), (True, "图里是一只橘猫，牌子上写着 199 元"))
+        self.assertEqual(len(magpie.images), 2)
+
+        # 切换提供者后不能继续返回旧模型的结果。
+        runner, replacement = tools(index, magpie=FakeMagpie(vision="新服务看到的是橘猫"))
+        self.assertEqual(ask("这是啥", quote).results[0].text, "新服务看到的是橘猫")
+        self.assertEqual(len(replacement.images), 1)
 
     def test_quoted_vision_has_its_own_window_after_preparation_runs_out(self):
         index = RecentImages(clock=Clock(990))
@@ -544,7 +550,6 @@ class MentionToolsTests(unittest.TestCase):
         self.assertTrue(outcome.results[0].ok)
         self.assertEqual(len(magpie.images), 2)
         self.assertEqual(magpie.timeouts[0], 15)
-        mention_tools_module._VISION_CACHE.clear()
         outcome, magpie = self.run_tools("这是啥", index=index, quote=quote,
                                          magpie=Flaky([TimeoutError(), MagpieToolsUnavailableError("down")]))
         self.assertEqual((outcome.results[0].ok, outcome.results[0].note), (False, "工具服务连不上或超时"))
@@ -687,7 +692,7 @@ class MentionToolsTests(unittest.TestCase):
 
     def test_unavailable_client_and_exhausted_budget(self):
         index = RecentImages(clock=Clock())
-        runner = MentionTools(router=JevToolRouter(None), magpie=lambda: (_ for _ in ()).throw(ValueError("坏配置")),
+        runner = MentionTools(router=JevToolRouter(None), service=lambda _: (_ for _ in ()).throw(ValueError("坏配置")),
                               images=index, image_supported=True, logger=LOGGER, clock=Clock())
         outcome = runner.run(question="搜一下天气", room=ROOM, sender=SENDER, received_at=1000)
         self.assertEqual(outcome.results[0].note, "工具服务不可用")
@@ -807,8 +812,6 @@ class MentionChatToolTests(unittest.TestCase):
         self.enterContext(patch("plugins.mention_chat.reply_actions.choose_format",
                                 return_value=(ActionDecision("text"), "普通回复", "")))
         RECENT_IMAGES.clear()
-        mention_tools_module._VISION_CACHE.clear()
-        self.addCleanup(mention_tools_module._VISION_CACHE.clear)
         self.addCleanup(RECENT_IMAGES.clear)
 
     def build(self, reply, *, jev=None, magpie=None):

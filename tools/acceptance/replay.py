@@ -295,7 +295,7 @@ def write_json(path, value):
 
 def replay_plugins(source):
     if (source / "plugins/_shared/songs.py").is_file():
-        return PLUGINS | {"song_request", "voice_reply", "image_generation"}
+        return PLUGINS | {"song_request", "voice_reply", "image_generation", "web_search", "vision", "cold_reply"}
     return PLUGINS
 
 

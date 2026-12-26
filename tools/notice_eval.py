@@ -256,7 +256,9 @@ class Replay:
         self.plugin = Plugin()
         self.drawing = ImageReply()
         voice = VoiceReply()
-        providers = {"tools.image": self.drawing, "media.voice": voice}
+        from plugins.vision import Vision
+        providers = {"tools.image": self.drawing, "media.voice": voice,
+                     "tools.vision": Vision(self.model), "tools.search": self.model}
         ctx = PluginContext("mention_chat", {"contextual_routing": True, "contextual_rooms": [ROOM]}, service,
                             {"group.text.mention", "group.image.send", "group.image.receive", "voice.send"},
                             member_store=self.members, knowledge_store=knowledge, room_state_store=RoomStateStore(self.members),

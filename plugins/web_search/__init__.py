@@ -1,4 +1,8 @@
-"""联网搜索。"""
-from plugins._shared.features import WithHistory as Plugin
+"""提供公开网页搜索与来源核对。"""
+from plugins._shared.features import WithHistory
 
-__all__ = ["Plugin"]
+
+class Plugin(WithHistory):
+    def on_load(self, ctx):
+        super().on_load(ctx)
+        ctx.provide("tools.search", ctx.magpie)

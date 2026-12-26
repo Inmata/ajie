@@ -40,11 +40,6 @@ class TextInbox:
         return True
 
 
-class OfflineTools:
-    def __getattr__(self, name):
-        raise ValueError("本评测只允许文字生成与 Jev 判断")
-
-
 def run_case(case, repeat, source, config):
     sys.path[:0] = [str(source), str(source / "tests")]
     lore = ModuleType("wxbot_framework.lore")
@@ -83,7 +78,6 @@ def run_case(case, repeat, source, config):
             ctx = PluginContext("mention_chat", {}, service, {"group.text.mention"},
                                 llm_config_path=config, member_store=members, knowledge_store=knowledge,
                                 room_state_store=members.room_state, display_timezone="Asia/Shanghai")
-            ctx._magpie = OfflineTools()
             llm = ctx.llm
             result["model"] = llm.model
             complete = llm.complete_text

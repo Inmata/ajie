@@ -74,12 +74,16 @@ def capture_corrections(model, judge, ctx, message, snapshot, question, quote, s
     urls = {*direct_urls, *PUBLIC_LINK.findall(search_text)}
     pages = {}
 
+    def fetch_page(url):
+        with ctx.service("tools.search", room) as search:
+            return search.fetch(url).text if search is not None else ""
+
     def read_page(url):
         if url not in pages:
             try:
                 with guard():
                     pass
-                pages[url] = _within(lambda: ctx.magpie.fetch(url).text, 8)[:4000]
+                pages[url] = _within(lambda: fetch_page(url), 8)[:4000]
             except (MagpieToolsError, ValueError, OSError, TimeoutError) as error:
                 ctx.logger.info("纠错来源读取失败：消息=%s error=%s", snapshot.anchor_id, type(error).__name__)
                 pages[url] = ""
