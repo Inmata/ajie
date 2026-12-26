@@ -144,7 +144,18 @@ class GroupReplayTests(unittest.TestCase):
         rows.extend([dict(rows[3], at_ns=8_000_000), dict(kind="end", at_ns=9_000_000, expectation=2)])
         rows = [dict(e, cohort="synthetic") for e in rows]
         observation = build_report({"case": rows}, {})["pairs"][0]["baseline"]
-        self.assertEqual([e["text"] for e in response(observation, rows)["events"]], ["门口集合。", "带上水杯。"])
+        result = response(observation, rows)
+        self.assertEqual([e["text"] for e in result["events"]], ["门口集合。", "带上水杯。"])
+        self.assertEqual(result["evidence"], ["receipt"])
+        invoked = dict(kind="stage", stage="模拟搜索未返回内容", status="empty", cohort="synthetic",
+                       at_ns=500_000, query="内部材料不进入评审包")
+        trial = [rows[0], dict(invoked, stage="判断语音偏好"), invoked, *rows[1:]]
+        shown = response(build_report({"case": trial}, {})["pairs"][0]["baseline"], trial)
+        self.assertEqual(shown["events"], [
+            dict(kind="tool", stage="模拟搜索未返回内容", at_ms=0.5, verified=True),
+            *result["events"],
+        ])
+        self.assertEqual(shown["evidence"], ["receipt", "tool"])
         rows.pop(5)
         with self.assertRaisesRegex(ValueError, "收件分段"):
             response(observation, rows)

@@ -53,23 +53,33 @@ def response(observation, stream):
     records = []
     deliveries = []
     for event in stream:
+        # 题面允许搜索和实际调用过搜索是两回事。评审只看替身回执，不带查询词和内部字段。
+        search = (event["kind"] == "stage" and event.get("stage") == "模拟搜索未返回内容"
+                  and event.get("status") == "empty")
         if event["kind"] == "received" and event.get("verified"):
             if event["medium"] != "text" or not event.get("body"):
                 raise ValueError("本组仅支持有收件正文的文字题")
-        elif event["kind"] != "submitted":
+        elif event["kind"] != "submitted" and not search:
             continue
         if not start <= event["at_ns"] <= observation["end_ns"]:
             raise ValueError("收件回执超出当前请求的记录范围")
-        deliveries.append(event)
+        if search:
+            records.append(dict(kind="tool", stage=event["stage"], verified=True,
+                                at_ms=round((event["at_ns"] - start) / 1e6, 3)))
+        else:
+            deliveries.append(event)
     _, received, _, gaps = delivery_evidence(sorted(deliveries, key=lambda event: event["at_ns"]))
     if gaps:
         raise ValueError("收件分段缺失或与提交记录不符")
+    evidence = ["receipt"] if received else []
+    if records:
+        evidence.append("tool")
     for event in received:
         records.append(dict(kind=event["purpose"], text=event["body"], medium="text", verified=True,
                             at_ms=round((event["at_ns"] - start) / 1e6, 3)))
     if sum(event["kind"] == "answer" for event in records) != observation["confirmed_answers"]:
         raise ValueError("收件记录和统计的段数不匹配")
-    return dict(events=records, evidence=["receipt"] if records else [],
+    return dict(events=sorted(records, key=lambda row: row["at_ms"]), evidence=evidence,
                 route=dict(**attempt, verified=True, attempts=[attempt], writing_calls=len(writes)))
 
 
