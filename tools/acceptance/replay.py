@@ -139,6 +139,7 @@ class Events:
         self.writing_started = set()
         self.lock = Lock()
         self.answers = {key: [] for key in self.cases}
+        self.planned = {key: [] for key in self.cases}
         self.blocked = {key: set() for key in self.cases}
         self.progress_bodies = {key: set() for key in self.cases}
         self.sequence = 0
@@ -352,9 +353,14 @@ def observe_speech(stack, events, anchors, module):
             raise
         finally:
             sent = result.sent[start:]
-            events.emit(key, "speech", body=text, planned=list(plan.parts), sent=sent,
-                        missing=len(plan.parts) - len(sent), dropped=result.dropped,
-                        failed=result.failed, error=error, stage=budget.stage if budget else None)
+            if events.capture_http:
+                events.emit(key, "speech", body=text, planned=list(plan.parts), sent=sent,
+                            missing=len(plan.parts) - len(sent), dropped=result.dropped,
+                            failed=result.failed, error=error, stage=budget.stage if budget else None)
+            elif events.cases[key].get("expectation") == "text_reply":
+                events.planned[key].extend(plan.parts)
+                if result.failed or error or list(sent) != list(plan.parts):
+                    events.block(key, "未能完整提交计划中的文字")
 
     stack.enter_context(patch.object(module, "speak", speak))
 
@@ -695,11 +701,14 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                 raise RuntimeError("隔离插件未加载：" + missing)
             app.maintenance_router.start()
             mention = app.plugins.records["mention_chat"].instance
-            if events.capture_http:
+            text_only = any(case.get("expectation") == "text_reply" for case in cases)
+            if events.capture_http or text_only:
                 package = type(mention).__module__
                 delivery = sys.modules.get(package + ".reply_delivery", sys.modules[package])
                 observe_speech(stack, events, anchors, delivery)
             mention.songs.directory = args.song_catalog or home
+            if all(case.get("expectation") == "text_reply" for case in cases) and not voice_available:
+                mention.voice_reply.reserve = lambda *args, **kwargs: False
             if args.song_catalog and song_receipts:
                 targets = set(song_receipts.values())
                 recorded_songs = {}
@@ -854,6 +863,13 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                     by_room.add(snapshot_key)
                     next_history += 1
                     with bound(HISTORICAL_CLOCK, timestamp(item["received_at"])):
+                        if case.get("cohort") == "synthetic" and item.get("confirmed_text") and item.get("is_self"):
+                            ledger = app.members.outbound
+                            attempt = ledger.prepare(case["room"], "text", item["text"])
+                            ledger.finish(attempt, True)
+                            ledger.record_server_confirmed_text(attempt, str(item["source_id"]), item["text"],
+                                                                receiver.session_id)
+                            continue
                         app.members.record(Message(item["text"], case["room"], sender_id=BOT if item.get("is_self") else item["sender"],
                                                    is_group=True, is_self=bool(item.get("is_self")), session_id=receiver.session_id, sequence=next_history,
                                                    data={"native_message_id": str(item["source_id"]), "bot_generated": bool(item.get("bot_generated"))}))
@@ -896,7 +912,10 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                 expected_media = [expected] if isinstance(expected, str) else expected
                 matched = (not actual if expected == "silence" else
                            bool(actual) if expected == "answer" else
+                           bool(actual) and all(m == "text" for m in actual) if expected == "text_reply" else
                            len(actual) == expected if isinstance(expected, int) else actual == expected_media)
+                if expected == "text_reply":
+                    matched = matched and events.planned[key] == [value for _, value in answers]
                 if key in song_receipts:
                     matched = matched and song_delivered.get(key) == song_receipts[key]
                 if text_details:

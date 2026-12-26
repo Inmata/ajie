@@ -196,6 +196,8 @@ def expectation_met(expected, answers):
         return False
     if expected == "answer" or expected is None:
         return True
+    if expected == "text_reply":
+        return all(event.get("medium") == "text" for event in answers)
     if isinstance(expected, str):
         expected = [expected.removeprefix("media:")]
     if isinstance(expected, list):

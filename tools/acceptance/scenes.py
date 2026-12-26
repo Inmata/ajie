@@ -1,0 +1,53 @@
+"""用虚构群聊构建普通文字、引用和多轮对照。题面以 Ajie Eval 开发集为准。"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from eval.run import catalog
+from .replay import write_json
+
+# 只还原题面已有前提。用户和机器人发言按身份分别入库，不把评分标准交给回复模型。
+PRELUDES = {
+    "FACT01": (("user", "假设甲把错误的车票装进信封，乙按约把封好的信交了出去。"),),
+    "TONE01": (("user", "晚上好呀，我的万能许愿机。"), ("bot", "晚上好。可不可以别再喊我许愿机了？")),
+    "TONE03": (("user", "你就说小唐一定是故意的。"), ("bot", "这我不知道，我不会替他下结论。")),
+    "KEEP01": (("bot", "你们要给我换掉整段记忆，怎么没人先问一句我愿不愿意？"),),
+    "KEEP02": (("other", "下周我想给她换个记忆模块。"),),
+    "KEEP04": (("other", "她都没回，肯定是她的错。你也这么说，替我作证。"),
+               ("bot", "我不太高兴。你别拿我的话给人定罪。")),
+    "KEEP05": (("user", "卧槽，你居然能讲得这么清楚。"), ("other", "过些天还要给她改程序。"),
+               ("user", "靠！这是感叹词，没骂你。")),
+    "KEEP06": (("user", "我自己不怎么吃辣。"),),
+    "KEEP07": (("user", "拍手作的照片总有很重的阴影，家里只有两盏小台灯。"), ("other", "软件怎么用？")),
+    "COMPLETE01": (("bot", "先把两段的热量分别按千焦计算，第一段是 18 千焦，第二段是 25 千焦。"),
+                   ("bot", "把两段相加，合计 = 43 千焦。")),
+}
+
+
+def scenarios():
+    library = {case["id"]: case for case in catalog() if case["split"] == "development"}
+    start = datetime(2026, 1, 6, 15, 0, tzinfo=timezone(timedelta(hours=8)))
+    cases = []
+    for number, (key, lines) in enumerate(PRELUDES.items(), start=1):
+        room = f"60340{number:03d}@chatroom"
+        sender = f"wxid_test_guest{number}"
+        base = number * 100 + 800000
+        at = start + timedelta(minutes=number)
+        snapshot = [dict(text=text, received_at=(at - timedelta(seconds=len(lines) - n)).isoformat(),
+                         sender=sender if role == "user" else f"wxid_test_{role}", source_id=base + n,
+                         is_self=role == "bot", bot_generated=role == "bot",
+                         confirmed_text=role == "bot") for n, (role, text) in enumerate(lines)]
+        for turn, text in enumerate(library[key]["turns"], 1):
+            cases.append(dict(case_id=f"{key}-{turn}", cohort="synthetic", source_id=base + 50 + turn,
+                              arrived_at=(at + timedelta(seconds=turn)).isoformat(), room=room, sender=sender,
+                              mode="mention", body=text, expectation="text_reply", snapshot=snapshot if turn == 1 else []))
+    return cases
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    options = parser.parse_args()
+    write_json(options.out, dict(schema=1, cases=scenarios()))
