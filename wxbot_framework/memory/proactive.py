@@ -31,12 +31,12 @@ class ProactiveCandidates:
                 WHERE account=? AND run_id<>? AND status='scheduled'""", (now, self.account, run_id))
 
     def schedule(self, room, run_id, slot, anchor, generation):
-        timestamp = iso_utc(slot)
+        timestamp = iso_utc(self.clock())
         with self.knowledge.lock, self.knowledge.database.transaction() as db:
             row = db.execute("""INSERT INTO proactive_candidates
                 (account,room,run_id,due_at,status,anchor_id,context_generation,created_at,updated_at)
                 VALUES(?,?,?,?,?,?,?,?,?)""",
-                (self.account, room, run_id, timestamp, "scheduled", anchor, generation,
+                (self.account, room, run_id, iso_utc(slot), "scheduled", anchor, generation,
                  timestamp, timestamp))
             return row.lastrowid
 
@@ -68,14 +68,15 @@ class ProactiveCandidates:
             db = self.knowledge.connection()
             count = db.execute("""SELECT COUNT(*) FROM proactive_candidates
                 WHERE account=? AND room=?
-                AND replace(due_at,'+00:00','Z')>=? AND replace(due_at,'+00:00','Z')<?
+                AND replace(COALESCE(sent_at,due_at),'+00:00','Z')>=?
+                AND replace(COALESCE(sent_at,due_at),'+00:00','Z')<?
                 AND status IN ('sent','unknown')""",
                 (self.account, room, iso_utc(start), iso_utc(end))).fetchone()[0]
-            latest = db.execute("""SELECT due_at FROM proactive_candidates
+            latest = db.execute("""SELECT COALESCE(sent_at,due_at) AS delivered FROM proactive_candidates
                 WHERE account=? AND room=? AND status IN ('sent','unknown')
-                ORDER BY replace(due_at,'+00:00','Z') DESC LIMIT 1""",
+                ORDER BY replace(COALESCE(sent_at,due_at),'+00:00','Z') DESC LIMIT 1""",
                 (self.account, room)).fetchone()
-        latest = latest["due_at"] if latest else None
+        latest = latest["delivered"] if latest else None
         cooldown_ok = not latest or slot - parse_utc(latest) >= timedelta(minutes=cooldown_minutes)
         return count, cooldown_ok
 

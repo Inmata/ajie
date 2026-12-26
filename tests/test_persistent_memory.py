@@ -19,6 +19,7 @@ from wxbot_framework.integrations.llm import LLMError
 from wxbot_framework.conversation.members import MemberError
 from wxbot_framework.memory.worker import MemoryWorker
 from wxbot_framework.conversation.room_state import RoomStateStore
+from wxbot_framework.timeutil import parse_utc
 
 ROOM, CAT, OTHER, ROBOT = daily.ROOM, daily.CAT, daily.OTHER, daily.ROBOT
 
@@ -957,6 +958,145 @@ class HourlyTests(unittest.TestCase):
         self.assertEqual(len(self.backend.sent), 1)
         self.assertEqual(scheduler.model.client.complete_json.call_count, 1)
         self.assertGreater(scheduler.next_candidate[ROOM], self.now)
+
+    def game_chat(self):
+        self.store.record(self.message("这把又掉分了", sequence=1, data={"native_message_id": "81001"}))
+        self.record("你又单排啊", sender=OTHER, sequence=2)
+        self.now += timedelta(seconds=10)
+
+    def last_candidate(self, scheduler):
+        return scheduler.knowledge.connection().execute("""SELECT * FROM proactive_candidates
+            WHERE account=? AND room=? ORDER BY id DESC LIMIT 1""", (ROBOT, ROOM)).fetchone()
+
+    def test_generation_uses_remaining_time_from_original_due(self):
+        def generate(*args, **kwargs):
+            self.now += timedelta(seconds=21)
+            return {"speak": True, "topic": "排位", "text": "还敢再开一把吗？"}
+        scheduler = self.scheduler(Mock(complete_json=Mock(side_effect=generate)), stale_candidate_minutes=3)
+        self.game_chat()
+        due = scheduler.next_candidate[ROOM] = self.now
+        self.now += timedelta(minutes=2, seconds=40)
+        scheduler.tick()
+        row = self.last_candidate(scheduler)
+        self.assertEqual(parse_utc(row["due_at"]), due)
+        self.assertEqual((row["status"], row["error"], row["sent_at"]), ("filtered", "stale-candidate", None))
+        self.assertEqual(scheduler.model.client.complete_json.call_count, 1)
+        self.assertEqual(self.backend.sent, [])
+        self.assertEqual(scheduler._usage(ROOM, self.now), (0, True))
+        self.assertEqual(scheduler.candidates.recent_topics(ROOM), [])
+
+    def test_same_discussion_can_continue_until_deadline_and_cooldown_begins_at_send(self):
+        def generate(*args, **kwargs):
+            self.now += timedelta(seconds=30)
+            self.record("就差一颗星了", sequence=3)
+            return {"speak": True, "topic": "排位", "text": "给你摇个队友？"}
+        scheduler = self.scheduler(Mock(complete_json=generate), cooldown_minutes=30)
+        self.game_chat()
+        scheduler.next_candidate[ROOM] = self.now
+        self.now += timedelta(minutes=14, seconds=30)
+        scheduler.tick()
+        self.assertEqual(self.backend.sent, [(ROOM, "给你摇个队友？")])
+        self.assertEqual(scheduler._usage(ROOM, self.now + timedelta(minutes=20)), (1, False))
+        self.assertEqual(scheduler._usage(ROOM, self.now + timedelta(minutes=30)), (1, True))
+
+    def test_expiration_while_waiting_to_send_releases_budget(self):
+        scheduler = self.scheduler(stale_candidate_minutes=2)
+        self.game_chat()
+        scheduler.next_candidate[ROOM] = self.now
+
+        def wait(seconds):
+            self.now += timedelta(minutes=2, seconds=1)
+            return False
+        self.service._cancel = Mock(is_set=lambda: False, wait=wait)
+        scheduler.tick()
+        row = self.last_candidate(scheduler)
+        self.assertEqual((row["status"], row["error"], row["sent_at"]), ("filtered", "stale-candidate", None))
+        self.assertEqual(self.backend.sent, [])
+        self.assertEqual(scheduler.members.speak_budget.count(ROOM), 0)
+        self.assertIsNone(scheduler.members.speak_budget.reserve(ROOM))
+        scheduler.members.speak_budget.release(ROOM, sent=False)
+
+    def test_window_closing_between_parts_records_only_the_sent_part(self):
+        scheduler = self.scheduler(Mock(complete_json=Mock(return_value={
+            "speak": True, "topic": "排位", "text": "还单排？拉我一个。"})))
+        self.now = self.now.replace(hour=14, minute=59, second=49)
+        self.game_chat()
+        scheduler.next_candidate[ROOM] = self.now
+        send = self.backend.send_text
+
+        def send_first(room, text):
+            self.now += timedelta(seconds=1)
+            return send(room, text)
+        self.backend.send_text = send_first
+        scheduler.tick()
+        row = self.last_candidate(scheduler)
+        self.assertEqual(self.backend.sent, [(ROOM, "还单排？")])
+        self.assertEqual((row["status"], row["message"]), ("sent", "还单排？"))
+        self.assertEqual(scheduler.members.speak_budget.count(ROOM), 1)
+
+    def test_late_wakeup_after_long_break_drops_old_discussion_but_keeps_quoted_followup(self):
+        scheduler = self.scheduler(Mock(complete_json=Mock(return_value={
+            "speak": True, "topic": "排位", "text": "前面掉的分打回来了？"})))
+        self.game_chat()
+        self.now += timedelta(minutes=18)
+        scheduler.next_candidate[ROOM] = self.now
+        self.now += timedelta(minutes=8)
+        self.record("这个模型出图好慢", sender=OTHER, sequence=3)
+        self.record("我还在排队呢", sequence=4)
+        scheduler.tick()
+        self.assertEqual(self.last_candidate(scheduler)["error"], "new-conversation")
+        scheduler.model.client.complete_json.assert_not_called()
+        self.assertEqual(self.backend.sent, [])
+
+        self.now += timedelta(minutes=18)
+        scheduler.next_candidate[ROOM] = self.now
+        self.now += timedelta(minutes=8)
+        self.store.record(self.message("后来又开了三把", sequence=5, data={"quote": {"svrid": "81001"}}))
+        scheduler.tick()
+        self.assertEqual(self.backend.sent, [(ROOM, "前面掉的分打回来了？")])
+
+    def test_long_break_ends_during_generation_without_expiring_the_timer(self):
+        def generate(*args, **kwargs):
+            self.now += timedelta(seconds=6)
+            self.record("你们的图出来了吗", sender=OTHER, sequence=3)
+            return {"speak": True, "topic": "排位", "text": "谁带他上分？"}
+        scheduler = self.scheduler(Mock(complete_json=generate))
+        self.game_chat()
+        self.now += timedelta(minutes=25)
+        scheduler.next_candidate[ROOM] = self.now
+        scheduler.tick()
+        self.assertEqual(self.last_candidate(scheduler)["error"], "new-conversation")
+        self.assertEqual(self.backend.sent, [])
+
+    def test_quiet_room_resumes_while_waiting_to_send(self):
+        scheduler = self.scheduler(quiet_minutes=5)
+        self.game_chat()
+        self.now += timedelta(minutes=6)
+        scheduler.next_candidate[ROOM] = self.now
+
+        def wait(seconds):
+            self.now += timedelta(seconds=1)
+            self.record("我来双排", sender=OTHER, sequence=3)
+            return False
+        self.service._cancel = Mock(is_set=lambda: False, wait=wait)
+        scheduler.tick()
+        self.assertEqual(self.last_candidate(scheduler)["error"], "not-quiet")
+        self.assertEqual(self.backend.sent, [])
+
+    def test_slow_first_room_does_not_restart_second_rooms_timer(self):
+        def generate(*args, **kwargs):
+            self.now += timedelta(minutes=4)
+            return {"speak": True, "topic": "排位", "text": "谁缺队友？"}
+        scheduler = self.scheduler(Mock(complete_json=Mock(side_effect=generate)), stale_candidate_minutes=3)
+        self.game_chat()
+        self.store.record(self.message("要开了", room=daily.OTHER_ROOM, sequence=3))
+        self.store.record(self.message("等我", room=daily.OTHER_ROOM, sender=OTHER, sequence=4))
+        self.now += timedelta(seconds=1)
+        scheduler.next_candidate[ROOM] = scheduler.next_candidate[daily.OTHER_ROOM] = self.now
+        scheduler.tick()
+        self.assertEqual(scheduler.model.client.complete_json.call_count, 1)
+        self.assertGreater(scheduler.next_candidate[daily.OTHER_ROOM], self.now)
+        self.assertEqual(self.backend.sent, [])
 
     def test_generation_failure_is_not_retried_within_slot(self):
         scheduler = self.scheduler(Mock(complete_json=Mock(side_effect=LLMError("模拟失败"))))
