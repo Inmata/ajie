@@ -19,7 +19,7 @@ from plugins.song_request.songs import Songbook
 from plugins.voice_reply.voice import VoiceReply, voice_parts
 from wxbot_framework.integrations.media_resources import media_paths, media_status, portraits
 from wxbot_framework.integrations.voice_asr import VoiceTranscriber
-from wxbot_framework.integrations.voice_local import LocalVoice, _spoken_text, _xingtong_samples, speech_units
+from wxbot_framework.integrations.voice_local import LocalVoice, _spoken_text, _voice_samples, speech_units
 from wxbot_framework.integrations.voice_trace import VoiceTrace
 from wxbot_framework.sdk import Message, PluginContext
 
@@ -153,7 +153,7 @@ class MediaTests(unittest.TestCase):
 
     def test_mixed_names_numbers_and_abbreviations_do_not_change_the_transcript(self):
         text = "Aiko 在第 9 页标了 AI、GPU、CPU，还有 API。"
-        self.assertEqual(_spoken_text(text), "Aiko 在第 9 页标了 A, I、G, P, U、C, P, U，还有 A, P, I。")
+        self.assertEqual(_spoken_text(text), "Aiko 在第 9 页标了 ay eye、G P U、C P U，还有 ay P eye。")
         self.assertEqual([unit["text"] for unit in speech_units(text) if unit["spell"]], ["AI", "GPU", "CPU", "API"])
         self.assertEqual(_spoken_text("人名 Kai 和 Alice，时间 9:40。"), "人名 Kai 和 Alice，时间 9:40。")
         long = "甲" * 79 + "AI" + "乙" * 78 + "GPU" + "最后一句。"
@@ -168,9 +168,9 @@ class MediaTests(unittest.TestCase):
 
         model = SimpleNamespace(sampling_rate=1000, predict=Mock(return_value=np.full(250, 0.1)))
         with patch.dict(sys.modules, {"torch": SimpleNamespace(manual_seed=Mock())}):
-            audio = _xingtong_samples(model, "今天 AI 开讲，GPU 正忙。", VoiceTrace("test", lambda _: None))
+            audio = _voice_samples(model, "今天 AI 开讲，GPU 正忙。", VoiceTrace("test", lambda _: None))
         actual = [(call.kwargs["text_language"], call.args[0]) for call in model.predict.call_args_list]
-        self.assertEqual(actual, [("zh", "今天"), ("en", "A, I"), ("zh", "开讲，"), ("en", "G, P, U"), ("zh", "正忙。")])
+        self.assertEqual(actual, [("zh", "今天"), ("en", "ay eye"), ("zh", "开讲，"), ("en", "G P U"), ("zh", "正忙。")])
         self.assertEqual(len(audio), 1250)
 
 

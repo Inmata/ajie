@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from test_mention_tools import Clock, FakeMagpie, RecentImages, ROOM, SENDER, image, tools
 from wxbot_framework.integrations import voice_local
+from wxbot_framework.integrations.voice_trace import VoiceTrace
 
 
 class VisionProperties(unittest.TestCase):
@@ -67,7 +68,7 @@ class VoiceProperties(unittest.TestCase):
         recording = np.concatenate((np.zeros(silence, dtype=np.float32), spoken))
         model = SimpleNamespace(sampling_rate=1000, predict=Mock(return_value=recording))
         with patch.dict(sys.modules, {"torch": SimpleNamespace(manual_seed=Mock())}):
-            audio = voice_local._voice_samples(model, "星瞳", "好。")
+            audio = voice_local._voice_samples(model, "好。", VoiceTrace("run", lambda _: None))
         self.assertIsNotNone(audio)
         self.assertLessEqual(len(audio), 2500)
         np.testing.assert_array_equal(audio[-body:], spoken)
@@ -94,7 +95,7 @@ class VoiceProperties(unittest.TestCase):
             with self.subTest(length=len(second)):
                 model = SimpleNamespace(sampling_rate=1000, predict=Mock(side_effect=[too_long, second]))
                 with patch.dict(sys.modules, {"torch": SimpleNamespace(manual_seed=Mock())}):
-                    audio = voice_local._voice_samples(model, "星瞳", "好。")
+                    audio = voice_local._voice_samples(model, "好。", VoiceTrace("run", lambda _: None))
                 self.assertEqual(model.predict.call_count, 2)
                 if len(second) > 2500:
                     self.assertIsNone(audio)

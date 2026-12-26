@@ -96,25 +96,44 @@ class VoiceTests(unittest.TestCase):
             ("试试Hello World这个词", [("zh", "试试"), ("en", "Hello World"), ("zh", "这个词")]),
         ]:
             with self.subTest(text=text):
-                self.assertEqual(voice_local._xingtong_passages(text), expected)
+                self.assertEqual(voice_local._language_passages(text), expected)
 
-    def test_xingtong_joins_complete_passages_and_other_voices_use_chinese(self):
+    def test_roles_keep_both_languages_and_pause_inside_each_passage(self):
         try:
             import numpy as np
         except ImportError:
             self.skipTest('音频数组检查需要 NumPy')
 
-        chinese = np.full(300, 0.1, dtype=np.float32)
-        english = np.full(400, 0.2, dtype=np.float32)
-        model = SimpleNamespace(sampling_rate=1000, predict=Mock(side_effect=[chinese, english, chinese]))
+        body = np.concatenate([np.full(200, .2), np.zeros(240), np.full(100, .1)])
+        padded = np.concatenate([np.zeros(200), body, np.zeros(400)])
+        model = SimpleNamespace(sampling_rate=1000, predict=Mock(return_value=padded))
         with patch.dict(sys.modules, {'torch': SimpleNamespace(manual_seed=Mock())}):
-            samples = voice_local._voice_samples(model, '星瞳', '你好，Hello！')
-            np.testing.assert_array_equal(samples, np.concatenate([chinese, english]))
-            voice_local._voice_samples(model, '炫神', '你好，Hello！')
-            self.assertEqual([(c.args[0], c.kwargs['text_language']) for c in model.predict.call_args_list],
-                             [('你好，', 'zh'), ('Hello!', 'en'), ('你好，Hello！', 'zh')])
-            model.predict.side_effect = [chinese, np.ones(15000), chinese, np.ones(15000)]
-            self.assertIsNone(voice_local._voice_samples(model, '星瞳', '你好，Hello！'))
+            samples = voice_local._voice_samples(model, '你好，Hello！', VoiceTrace('run', lambda _: None))
+        expected = np.concatenate([np.zeros(80), body, np.zeros(80)])
+        np.testing.assert_array_equal(samples, np.concatenate([expected, expected]))
+        self.assertEqual([(c.args[0], c.kwargs['text_language']) for c in model.predict.call_args_list],
+                         [('你好，', 'zh'), ('Hello!', 'en')])
+
+    def test_breath_only_word_retries_whole_mixed_sentence_or_reverts_to_text(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest('音频数组检查需要 NumPy')
+        breath = np.tile([0.0, .004, -.002, 0.0], 70)
+        first = np.full(400, 0.1)
+        whole = np.full(1500, 0.2)
+        with patch.dict(sys.modules, {'torch': SimpleNamespace(manual_seed=Mock())}):
+            for last in (whole, breath):
+                model = SimpleNamespace(sampling_rate=1000, predict=Mock(
+                    side_effect=[first, breath, breath, last, last]))
+                result = voice_local._voice_samples(model, '请听 AI 课。', VoiceTrace('test', lambda _: None))
+                if last is whole:
+                    np.testing.assert_array_equal(result, whole)
+                else:
+                    self.assertIsNone(result)
+                call = model.predict.call_args
+                self.assertEqual(call.args[0], '请听 诶 艾 课。')
+                self.assertEqual(call.kwargs['text_language'], 'auto')
 
     def worker(self, *, delay=0, mode='audio'):
         launch = subprocess.Popen
@@ -165,8 +184,9 @@ class VoiceTests(unittest.TestCase):
 
     def test_cold_start_does_not_consume_synthesis_timeout(self):
         with patch.object(voice_local, 'Queue', FastQueue):
-            local = self.worker(delay=0.3)
-        self.assertEqual(local.synthesize('星瞳', '测试。'), b'audio')
+            local = self.worker(delay=0.3, mode='echo')
+        self.assertEqual(local.synthesize('星瞳', '把纸飞机放回盒子。'), '把纸飞机放回盒子。'.encode())
+        self.assertIsNone(local._process.poll())
 
     def test_warmup_timeout_closes_worker(self):
         local = self.worker(delay=10)
@@ -200,7 +220,7 @@ class VoiceTests(unittest.TestCase):
         recording = np.concatenate((np.zeros(9700), np.full(2700, 0.2)))
         model = SimpleNamespace(sampling_rate=1000, predict=Mock(return_value=recording))
         with patch.dict(sys.modules, {'torch': SimpleNamespace(manual_seed=Mock())}):
-            samples = voice_local._voice_samples(model, '星瞳', '蔡子辉这个扎啤 真是笑死我了')
+            samples = voice_local._voice_samples(model, '听说今天风很大，我们走路回家。', VoiceTrace('run', lambda _: None))
         self.assertIsNotNone(samples)
         self.assertLess(len(samples), 3000)
         self.assertAlmostEqual(float(samples[-1]), 0.2)
@@ -218,9 +238,10 @@ class VoiceTests(unittest.TestCase):
         records = []
         seed = Mock()
         with patch.dict(sys.modules, {'torch': SimpleNamespace(manual_seed=seed)}):
-            samples = voice_local._xingtong_samples(model, '晚上好，Hello world!', VoiceTrace('run', records.append))
+            samples = voice_local._voice_samples(model, '晚上好，Hello world!', VoiceTrace('run', records.append))
         np.testing.assert_array_equal(samples, np.concatenate([chinese, english]))
-        self.assertEqual([call.args[0] for call in seed.call_args_list], [7, 11, 42])
+        self.assertEqual(seed.call_count, 3)
+        self.assertNotEqual(seed.call_args_list[1], seed.call_args_list[2])
         self.assertEqual([record['segment'] for record in records if record['event'] == '重试片段'], [2])
 
     def test_xingtong_recovers_a_long_leading_pause_after_the_normal_limits(self):
@@ -240,7 +261,7 @@ class VoiceTests(unittest.TestCase):
 
         model.predict = predict
         with patch.dict(sys.modules, {'torch': SimpleNamespace(manual_seed=Mock())}):
-            samples = voice_local._xingtong_samples(model, '这是包含长停顿的句子。', VoiceTrace('run', lambda _: None))
+            samples = voice_local._voice_samples(model, '这是包含长停顿的句子。', VoiceTrace('run', lambda _: None))
         self.assertEqual(budgets[:2], [budgets[0]] * 2)
         self.assertEqual(budgets[2], budgets[0] + 10)
         self.assertLess(len(samples), 3000)

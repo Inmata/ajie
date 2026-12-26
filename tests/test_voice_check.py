@@ -36,8 +36,8 @@ class VoiceCheckTests(unittest.TestCase):
 
     def test_dotted_initials_are_not_full_stops_inside_chinese(self):
         text = "Aiko 在第 4 页标了 A.I. 和 G.P.U. 的例子。"
-        self.assertEqual(_spoken_text(text), "Aiko 在第 4 页标了 A, I 和 G, P, U 的例子。")
-        self.assertEqual(_spoken_text("答案是 A.I.\n下一题。"), "答案是 A, I.\n下一题。")
+        self.assertEqual(_spoken_text(text), "Aiko 在第 4 页标了 ay eye 和 G P U 的例子。")
+        self.assertEqual(_spoken_text("答案是 A.I.\n下一题。"), "答案是 ay eye.\n下一题。")
         self.assertEqual([u["text"] for u in speech_units(text) if u["spell"]], ["AI", "GPU"])
 
     def test_timing_distinguishes_ends_from_internal_pause(self):
@@ -61,6 +61,25 @@ class VoiceCheckTests(unittest.TestCase):
         windows.return_value = SimpleNamespace(stdout=bytes(32000))
         with self.assertRaisesRegex(ValueError, "没有音频"):
             voice_synth.synthesize_voice("AI")
+
+    def test_missing_local_audio_fails_the_listening_check(self):
+        local = SimpleNamespace(synthesize=lambda voice, sentence: None)
+        with self.assertRaisesRegex(ValueError, "sample 未得到完整音频"):
+            voice_check.check("sample", "听 AI 课。", voice="音色", local=local)
+
+    @unittest.skipUnless(find_spec("pysilk"), "SILK 往返需要 silk-python")
+    def test_selected_role_audio_is_encoded_instead_of_system_speech(self):
+        calls = []
+
+        def synthesize(voice, text):
+            calls.append((voice, text))
+            return wav(signal(410))
+
+        result = voice_check.check("sample", "听 AI 课。", local=SimpleNamespace(synthesize=synthesize), voice="音色")
+        self.assertEqual(calls, [("音色", "听 AI 课。")])
+        self.assertEqual(result["voice"], "音色")
+        self.assertEqual(result["packet_ms"], 420)
+        self.assertEqual(result["silk"]["duration_ms"], 420)
 
     @unittest.skipUnless(find_spec("pysilk"), "SILK 往返需要 silk-python")
     def test_silk_round_trip_keeps_original_text_and_both_listening_files(self):

@@ -239,11 +239,14 @@ def speech_units(text):
         yield {"text": text[start:], "spell": False}
 
 
-def _spoken_text(text):
-    return "".join(", ".join(unit["text"]) if unit["spell"] else unit["text"] for unit in speech_units(text))
+def _spoken_text(text, *, joined=False):
+    # 角色模型的英语词典把 A 当作弱读冠词。逗号会让短字母片段重复或长停。
+    names = {"A": "诶", "I": "艾"} if joined else {"A": "ay", "I": "eye"}
+    return "".join(" ".join(names.get(letter, letter) for letter in unit["text"])
+                   if unit["spell"] else unit["text"] for unit in speech_units(text))
 
 
-def _xingtong_passages(text):
+def _language_passages(text):
     """按标点判断汉字读音。带假名的短句里，汉字随假名按日语读。"""
     passages = []
     language = None
@@ -263,56 +266,35 @@ def _xingtong_passages(text):
     return passages
 
 
-def _voice_samples(model, voice, text):
-    import numpy as np
-    import torch
-
-    text = _spoken_text(text)
-    passages = _xingtong_passages(text) if voice == "星瞳" else [("zh", text)]
-    max_seconds = 2 + len(text) / 4
-    rate = model.sampling_rate
-    for attempt in range(2):
-        chunks = []
-        for language, fragment in passages:
-            fragment = fragment.strip()
-            seeds = (7, 11)
-            if language == "en":
-                fragment = fragment.translate(_EN_PUNCTUATION)
-                seeds = (11, 42)
-            torch.manual_seed(seeds[attempt])
-            # 星瞳起音前可有约 9.7 秒静音。解码器每秒 25 个 token，上限配置按 50 换算。
-            decode_seconds = 2 + len(fragment) / 4 + 10
-            model.t2s_max_sec = decode_seconds / 2
-            samples = model.predict(fragment, text_language=language, top_k=5)
-            if len(samples) > decode_seconds * rate:
-                break  # 达到解码上限的片段可能没念完，整句重试。
-            chunks.append(_trim_leading_silence(samples, rate))
-        else:
-            if chunks and sum(map(len, chunks)) <= max_seconds * rate:
-                return chunks[0] if len(chunks) == 1 else np.concatenate(chunks)
-
-
 class _DecodeLimitReached(Exception):
     pass
 
 
-def _xingtong_samples(model, text, trace):
+def _voice_samples(model, text, trace):
     import numpy as np
 
-    text = _spoken_text(text)
+    original = text
+    text = _spoken_text(original)
     max_samples = int((2 + len(text) / 4) * model.sampling_rate)
     chunks = []
     alternatives = []
-    for segment, (language, fragment) in enumerate(_xingtong_passages(text), 1):
+    passages = _language_passages(text)
+    for segment, (language, fragment) in enumerate(passages, 1):
         fragment = fragment.strip()
         if language == "en":
             fragment = fragment.translate(_EN_PUNCTUATION)
         if not fragment:
             continue
-        candidates = _xingtong_candidates(model, fragment, language, segment, trace)
+        candidates = _passage_candidates(model, fragment, language, segment, trace)
         audio = next(candidates, None)
         if audio is None:
             trace.event("片段合成失败", segment=segment)
+            # 有的音色单读英文短词或一个汉字只产生气声，需整句重读，避免发出缺词的拼接音频。
+            if {lang for lang, _ in passages} == {"en", "zh"}:
+                joined = _spoken_text(original, joined=True)
+                trace.event("整句混读", chars=len(joined))
+                return next((part for part in _passage_candidates(model, joined, "auto", 0, trace)
+                             if len(part) <= max_samples), None)
             return None
         chunks.append(audio)
         alternatives.append(candidates)
@@ -334,33 +316,38 @@ def _xingtong_samples(model, text, trace):
     return None
 
 
-def _xingtong_candidates(model, text, language, segment, trace):
-    seeds = (11, 42) if language == "en" else (7, 11)
+def _passage_candidates(model, text, language, segment, trace):
+    seeds = (7, 11)
+    if language == "auto":
+        seeds = (11, 7)
+    elif language == "en":
+        # 单个英文词容易在词首重复。连续字母和英文短句使用另一组已听验的采样。
+        seeds = (1, 42) if text.strip(".,?!;:").isalpha() else (11, 42)
     seconds = 2 + len(text) / 4
     longer = []
     for seed in seeds:
-        audio, hit_limit = _xingtong_attempt(model, text, language, segment, seed, seconds, trace)
+        audio, hit_limit = _synthesize_passage(model, text, language, segment, seed, seconds, trace)
         if hit_limit:
             longer.append(seed)
         elif len(audio):
             yield audio
     # 只延长触及令牌上限的采样。星瞳确有接近十秒的有效前导静音。
     for seed in longer:
-        audio, hit_limit = _xingtong_attempt(model, text, language, segment, seed, seconds + 10, trace)
+        audio, hit_limit = _synthesize_passage(model, text, language, segment, seed, seconds + 10, trace)
         if not hit_limit and len(audio):
             yield audio
 
 
-def _xingtong_attempt(model, text, language, segment, seed, seconds, trace):
+def _synthesize_passage(model, text, language, segment, seed, seconds, trace):
     import torch
 
     details = dict(segment=segment, language=language, chars=len(text), seed=seed, token_limit=int(seconds * 25))
     try:
-        with trace.phase("星瞳片段尝试", **details):
+        with trace.phase("语音片段尝试", **details):
             torch.manual_seed(seed)
             model.t2s_max_sec = seconds / 2
             audio = model.predict(text, text_language=language, top_k=5)
-            trimmed = _trim_leading_silence(audio, model.sampling_rate)
+            trimmed = _trim_silence(audio, model.sampling_rate)
             trace.event("片段音频", raw_samples=len(audio), audible_samples=len(trimmed), **details)
             return trimmed, False
     except _DecodeLimitReached:
@@ -368,7 +355,7 @@ def _xingtong_attempt(model, text, language, segment, seed, seconds, trace):
         return None, True
 
 
-def _instrument_model(model, *, xingtong, phase, event):
+def _instrument_model(model, *, phase, event):
     _measure_call(model, "get_cleaned_text_final", "文本转音素", phase)
     _measure_call(model, "get_bert_final", "文本特征", phase)
     _measure_call(model.ssl_model.model, "forward", "参考语音特征", phase)
@@ -411,7 +398,7 @@ def _instrument_model(model, *, xingtong, phase, event):
             hit_limit = steps > limit >= 0 or steps >= 1499
             event("令牌结束", stage="生成语音令牌", steps=steps, token_limit=int(limit),
                   stop="上限" if hit_limit else "自然结束")
-            if xingtong and hit_limit:
+            if hit_limit:
                 # 被硬截断的令牌序列可能漏读。让采样控制重试，别花时间把它合成为波形。
                 raise _DecodeLimitReached
             return tokens, steps
@@ -429,15 +416,19 @@ def _measure_call(owner, name, stage, phase):
     setattr(owner, name, measured)
 
 
-def _trim_leading_silence(samples, rate):
+def _trim_silence(samples, rate):
     import numpy as np
 
     frame = rate // 50
     blocks = samples[:len(samples) // frame * frame].reshape(-1, frame)
     rms = np.sqrt(np.square(blocks).mean(axis=1))
-    onset = np.flatnonzero(rms >= max(0.001, rms.max(initial=0) * 0.02))
-    # 开头保留 80 毫秒，避免弱起音紧贴切口。
-    return samples[max(0, int(onset[0]) - 4) * frame:] if len(onset) else samples
+    peak = rms.max(initial=0)
+    # 本地角色空读时仍有底噪，20 毫秒帧的均方根可达 0.003，正常读音在 0.03 以上。
+    if peak < 0.005:
+        return samples[:0]
+    onset = np.flatnonzero(rms >= max(0.001, peak * 0.02))
+    # 前后各留 80 毫秒，保护弱起音和尾音。句内的自然停顿原样保留。
+    return samples[max(0, int(onset[0]) - 4) * frame:(int(onset[-1]) + 5) * frame] if len(onset) else samples[:0]
 
 
 def _worker():
@@ -471,19 +462,17 @@ def _worker():
                     speaker_model_path=str(root / "speakers"), speaker_name=_SPEAKERS[voice],
                     device="cuda", half=True, ensure_nltk=False,
                 )
-                _instrument_model(loaded, xingtong=voice == "星瞳", phase=voice_phase, event=voice_event)
+                _instrument_model(loaded, phase=voice_phase, event=voice_event)
                 return loaded
 
-        def render(model, voice, text, trace):
+        def render(model, text, trace):
             with torch.inference_mode():
-                if voice == "星瞳":
-                    return _xingtong_samples(model, text, trace)
-                return _voice_samples(model, voice, text)
+                return _voice_samples(model, text, trace)
 
         current = sys.argv[1]
         model = load_voice(current)
         with trace.phase("运行预热句"):
-            render(model, current, "大家好。", trace)
+            render(model, "大家好。", trace)
         trace.event("本地音色已就绪", voice=current)
         print(f"本地音色已预热：{current}，{monotonic() - started:.2f} 秒", file=sys.stderr, flush=True)
         wire.write(_READY)
@@ -499,7 +488,7 @@ def _worker():
                 model = None
                 model = load_voice(voice)
                 current = voice
-            samples = render(model, voice, text, trace)
+            samples = render(model, text, trace)
             if samples is None:
                 trace.event("合成结果", outcome="没有完整音频", wav_bytes=0)
                 wire.write(_LENGTH.pack(0))

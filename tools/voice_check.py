@@ -1,17 +1,21 @@
-"""用系统中文语音检查混读、停顿和微信 SILK 往返。全程离线，不播放声音。
+"""用系统中文语音或已安装的本机角色音色检查混读、停顿和微信 SILK 往返。全程离线，不播放声音。
 
-python -m tools.voice_check [--output 新目录] [--asr 本机SenseVoice目录]
+python -m tools.voice_check [--output 新目录] [--asr 本机SenseVoice目录] [--voice-root 本机音色目录 --voice 星瞳]
 """
 from __future__ import annotations
 
 import argparse
 from array import array
+from contextlib import ExitStack, closing
 from io import BytesIO
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
 import wave
 
 from wxbot_framework.integrations.voice_encode import prepare_voice
+from wxbot_framework.integrations.voice_local import LocalVoice
 from wxbot_framework.integrations.voice_synth import SAMPLE_RATE, synthesize_voice
 
 
@@ -84,15 +88,20 @@ def local_recognizers(directory):
             for mode, enabled in (("asr_raw", False), ("asr_normalized", True))}
 
 
-def check(name, sentence, *, output=None, recognizers=None):
-    original = synthesize_voice(sentence)
+def check(name, sentence, *, output=None, recognizers=None, local=None, voice=None):
+    started = monotonic()
+    original = local.synthesize(voice, sentence) if local else synthesize_voice(sentence)
+    synthesis_ms = round((monotonic() - started) * 1000)
+    if not original:
+        raise ValueError(f"{name} 未得到完整音频")
     encoded, packet_ms = prepare_voice(original)
     decoded = decode_silk(encoded)
     if output:
         for suffix, audio in ((".wav", original), ("-silk.wav", decoded)):
             with (output / (name + suffix)).open("xb") as file:
                 file.write(audio)
-    return {"id": name, "text": sentence, "packet_ms": packet_ms,
+    return {"id": name, "text": sentence, "voice": voice or "系统中文",
+            "synthesis_ms": synthesis_ms, "packet_ms": packet_ms,
             "wav": measure(original, recognizers), "silk": measure(decoded, recognizers)}
 
 
@@ -100,13 +109,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="新建目录，保存原始和经过 SILK 编解码的 WAV")
     parser.add_argument("--asr", type=Path, help="已有的本地 SenseVoice 模型目录，可选")
+    parser.add_argument("--voice-root", type=Path, help="使用已有的本地角色模型目录")
+    parser.add_argument("--voice", help="指定本地角色名称，与 --voice-root 同时使用")
     args = parser.parse_args()
+    if bool(args.voice) != bool(args.voice_root):
+        parser.error("请同时提供音色目录和音色名称")
+    if args.voice and args.voice not in LocalVoice.available_voices(args.voice_root):
+        parser.error("在提供的目录中没有找到这套完整音色")
     recognizers = local_recognizers(args.asr) if args.asr else None
     if args.output:
         args.output.mkdir(parents=True)
-    for name, sentence in SENTENCES.items():
-        record = check(name, sentence, output=args.output, recognizers=recognizers)
-        print(json.dumps(record, ensure_ascii=False), flush=True)
+    with ExitStack() as stack:
+        local = None
+        if args.voice:
+            cache = stack.enter_context(TemporaryDirectory())
+            started = monotonic()
+            local = stack.enter_context(closing(LocalVoice(args.voice, directory=args.voice_root, cache_directory=cache)))
+            local.wait_ready()
+            print(json.dumps({"warmup_ms": round((monotonic() - started) * 1000)}), flush=True)
+        for name, sentence in SENTENCES.items():
+            record = check(name, sentence, output=args.output, recognizers=recognizers, local=local, voice=args.voice)
+            print(json.dumps(record, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":
