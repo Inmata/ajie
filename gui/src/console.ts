@@ -50,7 +50,7 @@ function createConsole() {
     }
   })
   const room = ref('')
-  const trial = reactive({persona: '', history: [] as ChatLine[], input: '', sending: '', last: null as ModelCall | null})
+  const trial = reactive({identity: '', history: [] as ChatLine[], input: '', sending: '', last: null as ModelCall | null})
   const theme = computed(() => snapshot.value?.theme || 'system')
   const modalCount = ref(0)
   let resolveQuestion: (result: boolean) => void

@@ -699,11 +699,27 @@ it('试聊只向 chat 提交试聊历史，按纯文本展示答复', async () =
   await click('发送')
   expect(requests.filter(item => item.body)).toHaveLength(2)
   expect(calls('chat')).toEqual([
-    {action: 'chat', history: [], text: '甲'},
-    {action: 'chat', history: [{role: 'user', content: '甲'}, {role: 'assistant', content: '<em>离线答复</em>'}], text: '乙'},
+    {action: 'chat', scope: 'scope1', history: [], text: '甲'},
+    {action: 'chat', scope: 'scope1', history: [{role: 'user', content: '甲'}, {role: 'assistant', content: '<em>离线答复</em>'}], text: '乙'},
   ])
   expect(page()).toContain('<em>离线答复</em>')
   expect(document.querySelector('em')).toBeNull()
+})
+
+it('切换账号或模型后，下一次试聊不发送原接口的历史', async () => {
+  respond = () => ({reply: '本轮答复', model: '相同的模型名称', latency_ms: 10})
+  await mount()
+  await click('人格与试聊')
+  await enter('[aria-label="试聊内容"]', '之前的对话')
+  await click('发送')
+  state.chat_scope = 'scope2'
+  live = () => ({chat_scope: state.chat_scope, revision: 'r2'})
+  await settle(5000)
+  expect(page()).toContain('下条消息将开始新对话')
+  await enter('[aria-label="试聊内容"]', '新的问题')
+  await click('发送')
+  expect(calls('chat').at(-1)).toEqual({action: 'chat', scope: 'scope2', text: '新的问题', history: []})
+  expect(page()).not.toContain('之前的对话')
 })
 
 it('从任务详情取消运行任务并导出本机诊断路径', async () => {
@@ -1060,7 +1076,7 @@ it('预设可以先试聊，保存预设不覆盖已启用的人格，保存草�
   expect(page()).toContain('下条消息将开始新对话')
   await enter('[aria-label="试聊内容"]', '新问题')
   await click('发送')
-  expect(calls('chat').at(-1)).toEqual({action: 'chat', text: '新问题', history: [], persona})
+  expect(calls('chat').at(-1)).toEqual({action: 'chat', scope: 'scope1', text: '新问题', history: [], persona})
   expect(page()).not.toContain('之前的对话')
   await click('本机预设')
   await enter('#preset-name', '朗读')

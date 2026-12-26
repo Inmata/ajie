@@ -20,7 +20,8 @@ const persona = computed<Persona>(() => {
   const fields = config.value?.values ?? state.value.config
   return {name: String(fields['persona.name']), voice: String(fields['persona.voice']), prompt: String(fields['persona.prompt'])}
 })
-const newConversation = computed(() => !!trial.history.length && trial.persona !== JSON.stringify(persona.value))
+const identity = computed(() => JSON.stringify([state.value.chat_scope, persona.value]))
+const newConversation = computed(() => !!trial.history.length && trial.identity !== identity.value)
 
 function loadDraft(draft: Persona) {
   if (!config.value) return
@@ -72,13 +73,13 @@ async function send() {
   if (!content || pending.has('chat') || offline.value) return
   trial.input = ''
   trial.sending = content
-  const identity = JSON.stringify(persona.value)
+  const current = identity.value
   const history = newConversation.value ? [] : trial.history.slice(-30)
-  const result = await run('chat', {text: content, history, persona: config.value?.dirty ? persona.value : undefined})
+  const result = await run('chat', {text: content, scope: state.value.chat_scope, history, persona: config.value?.dirty ? persona.value : undefined})
   trial.sending = ''
   if (result?.reply?.trim()) {
-    if (trial.persona !== identity) trial.history = []
-    trial.persona = identity
+    if (trial.identity !== current) trial.history = []
+    trial.identity = current
     trial.last = {model: result.model, latency_ms: result.latency_ms}
     trial.history.push({role: 'user', content}, {role: 'assistant', content: result.reply})
   } else {
@@ -148,7 +149,7 @@ watch(() => [trial.history.length, trial.sending], async () => {
         <textarea v-model="trial.input" aria-label="试聊内容" maxlength="12000" rows="3" :disabled="pending.has('chat')"
           placeholder="输入想和她说的话" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send"/>
         <div class="row between">
-          <small>{{ newConversation ? '人格已变，下条消息将开始新对话' : 'Ctrl + Enter 发送' }}</small>
+          <small>{{ newConversation ? '试聊设置已变，下条消息将开始新对话' : 'Ctrl + Enter 发送' }}</small>
           <button type="submit" class="primary" :disabled="pending.has('chat') || !trial.input.trim() || !!offline">
             <Send/>发送
           </button>

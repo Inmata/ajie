@@ -35,6 +35,24 @@ class PersonaMemoryTests(unittest.TestCase):
     def change(self, revision, op, **payload):
         return self.call("change_room_persona", op=op, revision=revision, **payload)
 
+    def test_trial_context_stays_with_the_account_and_model_even_when_a_second_window_saves(self):
+        scope = self.m.state()["chat_scope"]
+        self.host.save({"logs.trace": True})
+        self.assertEqual(self.m.state()["chat_scope"], scope)
+        history = [{"role": "user", "content": "只给先前的服务"}]
+        self.call("chat", text="继续", scope=scope, history=history)
+        sent = len(self.host.target.inputs)
+        self.host.save({"llm.api_key": "fixture-different-key"})
+        with self.assertRaisesRegex(fixture.Conflict, "试聊账号或模型接口"):
+            self.call("chat", text="继续", scope=scope, history=history)
+        self.assertEqual(len(self.host.target.inputs), sent)
+        current = self.m.state()["chat_scope"]
+        self.assertNotEqual(scope, current)
+        self.call("chat", text="新的问题", scope=current)
+        self.assertNotIn(history[0]["content"], str(self.host.target.inputs[-1]))
+        self.host.save({"llm.model": "offline-second"})
+        self.assertNotEqual(self.m.state()["chat_scope"], current)
+
     def test_trial_and_presets_leave_live_persona_and_chat_database_untouched(self):
         draft = {"name": "山雀", "prompt": "先聊一本书。", "voice": "清音"}
         saved = self.call("persona_export")["persona"]

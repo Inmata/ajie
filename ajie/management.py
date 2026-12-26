@@ -14,7 +14,7 @@ from . import VERSION, assets, community, extensions, transfer
 from .fields import FIELDS
 from .logbook import Logbook
 from .runtime import Runtime
-from .settings import Settings, checked_persona, public_settings, groups_view, require_model
+from .settings import Conflict, Settings, checked_persona, public_settings, groups_view, require_model
 
 THEMES = ("system", "light", "dark")
 LIVE_VIEWS = ("status", "home", "tasks", "logs", "rooms", "memory", "plugins", "backups", "media")
@@ -43,6 +43,7 @@ class Management:
         self.log = Logbook(self.directory, data["logs"]["retention_days"], data["log_level"])
         self.log.write(f"管理台已就绪 · {VERSION}")
         self._last_connection = False
+        self._trial_target = None
         self._source = self._activity = self._last_log = None
         self._profile = self._plugin_version = self._log_version = 0
 
@@ -95,7 +96,7 @@ class Management:
             result = dict(profile=self._profile, revision=data["revision"], running=rt.running, connected=rt.connected,
                           started_at=rt.started_at, error=error, theme=self.theme, restart_required=rt.restart_required)
             if full:
-                result.update(version=VERSION, configured=bool(data.get("wechat_account") or data["llm"].get("api_key")),
+                result.update(version=VERSION, chat_scope=self._trial_scope(data), configured=bool(data.get("wechat_account") or data["llm"].get("api_key")),
                               mode="offline" if rt.backend_factory else "wechat", account=data.get("wechat_account", ""),
                               avatar=assets.avatar(self.directory), data_dir=str(self.directory),
                               config=public_settings(data), fields=list(FIELDS.values()),
@@ -129,10 +130,15 @@ class Management:
                 result["backups"] = transfer.read_backups(self.directory)
             return result
 
+    def _trial_scope(self, data):
+        llm = data["llm"]
+        target = (data.get("wechat_account"), llm.get("base_url"), llm.get("model"), llm.get("api_key"))
+        if self._trial_target != target:
+            self._trial_target = target
+            self._trial_revision = data["revision"]
+        return self._trial_revision
+
     def _model(self, body):
-        data = self.store.load()
-        require_model(data)
-        client = LLMClient.from_file(self.store.path)
         text, history = body.get("text"), body.get("history", [])
         trial = body["action"] == "chat"
         if trial and (not isinstance(text, str) or not text.strip() or len(text) > 12000):
@@ -141,6 +147,12 @@ class Management:
                 not isinstance(m, dict) or m.get("role") not in ("assistant", "user") or
                 not isinstance(m.get("content"), str) for m in history):
             raise ValueError("试聊上下文格式不正确或过长")
+        with self.runtime.lock:
+            data = self.store.load()
+            require_model(data)
+            if trial and (history or "scope" in body) and body.get("scope") != self._trial_scope(data):
+                raise Conflict("试聊账号或模型接口已变更，请刷新后重新开始试聊")
+            client = LLMClient.from_file(self.store.path)
         if trial:
             persona = checked_persona(body["persona"]) if "persona" in body else data["persona"]
         start = time.perf_counter()

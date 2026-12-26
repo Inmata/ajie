@@ -64,6 +64,7 @@ export type Task = {
 export type State = {
   version: string
   profile: number
+  chat_scope: string
   plugin_version: number
   log_version: number
   configured: boolean
@@ -191,7 +192,7 @@ type Inputs = {
     revision?: string
   }
   install: {path: string; trusted: true; name?: string}
-  chat: {text: string; history: ChatLine[]; persona?: Persona}
+  chat: {text: string; scope: string; history: ChatLine[]; persona?: Persona}
   room_persona: {room: string}
   preview_room_persona: {room: string; revision: number}
   change_room_persona: {room: string; revision: number} & PersonaChange
