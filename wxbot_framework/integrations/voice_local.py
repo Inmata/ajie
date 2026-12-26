@@ -239,6 +239,25 @@ def speech_units(text):
         yield {"text": text[start:], "spell": False}
 
 
+_CODE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{1,3})(?:-([A-Z])|([0-9]+))(?![A-Za-z0-9]|\.[0-9])")
+_DIGITS = str.maketrans("0123456789", "零一二三四五六七八九")
+
+
+def _spoken_numbers(text):
+    # 单把编号中的数字留给英语片段会读成单词。把完整代号交给同一句，保留编号中的零。
+    def code(m):
+        letters, suffix, digits = m.groups()
+        if suffix:
+            return " ".join(letters + suffix)
+        return " ".join(letters) + " " + digits.translate(_DIGITS)
+
+    if _KANA.search(text) or not re.search("[㐀-鿿]", text):
+        return text
+    text = _CODE.sub(code, text)
+    return re.sub(r"(?<![A-Za-z0-9.])[-−]([0-9]+)\.([0-9]+)(?![0-9]|\.[0-9])",
+                  lambda m: "负" + m[1] + "点" + m[2].translate(_DIGITS), text)
+
+
 def _spoken_text(text, *, joined=False):
     # 角色模型的英语词典把 A 当作弱读冠词。逗号会让短字母片段重复或长停。
     names = {"A": "诶", "I": "艾"} if joined else {"A": "ay", "I": "eye"}
@@ -273,7 +292,7 @@ class _DecodeLimitReached(Exception):
 def _voice_samples(model, text, trace, *, voice=None):
     import numpy as np
 
-    original = text
+    original = _spoken_numbers(text)
     text = _spoken_text(original)
     max_samples = int((2 + len(text) / 4) * model.sampling_rate)
     chunks = []

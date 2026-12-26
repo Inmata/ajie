@@ -151,6 +151,16 @@ class MediaTests(unittest.TestCase):
         self.assertIsNone(recognizer._recognizer)
         self.assertEqual(recognizer.transcribe(b"#!SILK_V3", "<voicemsg/>"), "")
 
+    def test_chinese_spoken_codes_keep_their_digits_and_negative_decimal_places(self):
+        from wxbot_framework.integrations.voice_local import _spoken_numbers
+
+        self.assertEqual(_spoken_numbers("把 USB-C 线接到 A2 口，表上是 -3.5，再等 2 秒。"),
+                         "把 U S B C 线接到 A 二 口，表上是 负3点五，再等 2 秒。")
+        self.assertEqual(_spoken_numbers("编号 WS208，读数−12.05"), "编号 W S 二零八，读数负12点零五")
+        for original in ("版本 v2.1 和 USB 接口", "日付はA2、気温は-3.5度", "A2, USB-C, -12.05",
+                         "12-13.4 厘米，3.5 - 2.0", "代码 Alice42，上车 7:05。"):
+            self.assertEqual(_spoken_numbers(original), original)
+
     def test_mixed_names_numbers_and_abbreviations_do_not_change_the_transcript(self):
         text = "Aiko 在第 9 页标了 AI、GPU、CPU，还有 API。"
         self.assertEqual(_spoken_text(text), "Aiko 在第 9 页标了 ay eye、G P U、C P U，还有 ay P eye。")
