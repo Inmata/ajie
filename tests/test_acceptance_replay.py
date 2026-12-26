@@ -51,6 +51,18 @@ class AcceptanceReplayTest(unittest.TestCase):
         self.assertEqual(expectation(planned), ["text", "text"])
         self.assertEqual(text_fixture_verdict(planned, [("text", "第一段第二段")]), {})
 
+    def test_history_difference_marks_punctuation_numbers_and_missing_tail_without_text(self):
+        case = dict(receipts=[dict(kind="text", status="submitted", purpose="answer", output="秘文，余额12.3。")])
+        punctuation = text_fixture_verdict(case, [("text", "秘文"), ("text", "余额12.3")])
+        self.assertFalse(punctuation["text_matches_fixture"])
+        self.assertEqual(punctuation["text_difference"]["category"], "layout_only")
+        self.assertNotIn("秘文", str(punctuation))
+        for actual in ("秘文，余额123。", "秘文"):
+            diff = text_fixture_verdict(case, [("text", actual)])["text_difference"]
+            self.assertEqual(diff["category"], "content_changed")
+            self.assertFalse(diff["numbers_match"])
+            self.assertNotEqual(diff["tail"], "matched")
+
     def test_identical_bodies_keep_delivery_roles_and_only_verified_writing_advances_series(self):
         stream = StringIO()
         case = sample(0, "")

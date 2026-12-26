@@ -28,8 +28,8 @@ def schedule(cases, batch_size):
         by_cohort[case["cohort"]].append(case)
     for cohort, group in by_cohort.items():
         split = (len(group) // 2 // batch_size) * batch_size
-        # 同一道合成题的相邻轮次依赖上轮实际交付，不能拆到另一个全新实例。
-        if cohort == "synthetic":
+        # 多轮对话依赖同一实例的上轮交付。现场回放按片段分配独立房间。
+        if cohort == "synthetic" or cohort == "history" and "speaker" in group[0]:
             while split and "room" in group[split] and group[split - 1].get("room") == group[split]["room"]:
                 split -= batch_size
         blocks = (group[:split], group[split:]) if split else (group,)

@@ -286,7 +286,7 @@ def analyze_case(events, plan):
     first_submission = submitted[0]["at_ns"] if submitted else None
     last_submission = submitted[-1]["at_ns"] if submitted else None
     text_check = {key: closing[key] for key in ("text_matches_fixture", "historical_text_parts",
-                                                "actual_text_parts", "historical_answer_roles_known")
+                                                "actual_text_parts", "historical_answer_roles_known", "text_difference")
                   if key in closing}
     correctness = closing.get("answer_correct", plan.get("answer_correct"))
     if correctness is None:

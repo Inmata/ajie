@@ -7,12 +7,15 @@ import re
 
 from tools.acceptance.gateway import HELIUM_LOW
 from tools.acceptance.report import read_events
+from . import group_chat
 from .answers import SIDES, measure_side
 from .compare import prepare
 from .run import catalog, read
 
 
 def with_context(case, snapshot):
+    if "chat" in case:
+        return group_chat.review_context(case)
     if not snapshot:
         return case
     lines = [case["context"], "模型实际收到的合成前情"]
@@ -62,7 +65,9 @@ def convert(folder, out):
         raise ValueError("请先核实两侧实际网关路由")
     streams = {side: {} for side in SIDES}
     versions = {}
-    library = {case["id"]: case for case in catalog()}
+    group = any(p["case_id"].startswith("GRP") for p in report["pairs"])
+    library = {case["id"]: case for case in (group_chat.cases() if group else catalog())}
+    expected = {r["case_id"]: r for r in group_chat.requests()} if group else {}
     turns, history = {}, {}
     for run in report["runs"]:
         match = re.fullmatch(r"(synthetic-\d+)-(baseline|candidate)", run["leg"])
@@ -74,6 +79,8 @@ def convert(folder, out):
         rows = read_events(folder / run["leg"] / "events.jsonl")
         for request in read(folder / (block + ".json"))["cases"]:
             ident = request["case_id"]
+            if group and expected.get(ident) != request:
+                raise ValueError(f"群聊前情、对象或题面不匹配，{ident}")
             name, number = ident.rsplit("-", 1)
             index = int(number) - 1
             case = library.get(name)

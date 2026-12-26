@@ -1,0 +1,142 @@
+"""使用临时库验证现场取样、分组和回放的边界。"""
+from datetime import datetime, timedelta, timezone
+import sqlite3
+import unittest
+
+from eval.field import body, freeze, load, replay_groups, summarize
+from tools.acceptance.run import schedule
+
+
+class FieldTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:", isolation_level=None)
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+            CREATE TABLE messages(id INTEGER PRIMARY KEY, account, room, sender_id, text, received_at,
+                is_self, bot_generated, context_message_id, context_kind, reply_to);
+            CREATE TABLE reply_receipts(id INTEGER PRIMARY KEY, account, room, source_id, output, kind, status, created_at);
+        """)
+        self.index = {"history": []}
+
+    def add(self, source, second, text, speaker="a", *, outer=False, reply_to=0, purposes=("answer",), room="r"):
+        at = (datetime(2026, 1, 2, tzinfo=timezone.utc) + timedelta(seconds=second)).isoformat()
+        self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,0,0,?,'',?)",
+                        (source, "bot", room, speaker, text if outer else "@甲\u2005" + text, at, str(source), reply_to))
+        if outer:
+            return
+        events = []
+        for i, role in enumerate(purposes):
+            receipt_id = 10 * source + i
+            self.db.execute("INSERT INTO reply_receipts VALUES(?,?,?,?,?,'text','submitted',?)",
+                            (receipt_id, "bot", room, source, "当时交付的正文", at))
+            events.append(dict(id=receipt_id, kind="text", status="submitted", created_at=at, purpose=role, ordinal=i))
+        self.index["history"].append(dict(id=source, at=at, direct=True, events=events))
+
+    def test_keeps_interleaving_bare_mention_and_failed_request_in_the_denominator(self):
+        self.add(1, 0, "你还记得我说的没")
+        self.add(2, 3, "啥啊", outer=True)
+        self.add(3, 18, "AI能接这个吗", "b", purposes=("progress", "answer"))
+        self.add(4, 138, "", purposes=())
+        self.add(5, 259, "好嘛")
+        sections = freeze(self.index, [], load(self.db, self.index))
+        first, second = sections["holdout"]
+        self.assertEqual([r["speaker"] for r in first], [1, 2, 1])
+        self.assertEqual([r["source_id"] for r in first[1]["snapshot"]], [1, 2])
+        self.assertNotIn("当时交付的正文", str(first[0]["snapshot"]))
+        self.assertEqual(summarize([first, second]), {
+            "条数": 4, "空艾特": 1, "不超过八字": 4, "无常用标点": 4, "含英文字母": 1, "重复原句": 0,
+            "片段": 2, "多人交错": 1, "有后续": 1, "有提示": 1, "未见正文": 1})
+        self.assertEqual([c["source_id"] for c in replay_groups([first, second])], [5])
+        self.assertEqual(body("@机器人"), "")
+        self.assertEqual(body("@机器人 那刚才呢"), "那刚才呢")
+
+    def test_old_context_quote_repetition_and_followups_never_cross_into_holdout(self):
+        self.add(1, 0, "大佬细说")
+        self.add(2, 5, "刚才那个")
+        self.add(3, 160, "接这个", reply_to=2)
+        self.add(4, 300, "接这个？")
+        self.add(5, 440, "留着待测")
+        self.add(6, 450, "刚才这个？", "b", reply_to=5)
+        self.add(7, 600, "新素材", outer=True)
+        self.add(8, 601, "你怎么看", reply_to=7)
+        seen = [{"source_id": 8, "snapshot": [{"source_id": 1}]}]
+        sections = freeze(self.index, seen, load(self.db, self.index))
+        self.assertEqual([[x["source_id"] for x in group] for group in sections["holdout"]], [[5, 6]])
+        dependent = sections["development"][-1][0]
+        self.assertEqual([x["source_id"] for x in dependent["snapshot"]], [7])
+        self.assertEqual(dependent["reply_to"], 7)
+
+    def test_history_separates_rooms_and_keeps_both_halves_of_a_conversation(self):
+        self.add(1, 0, "先说你")
+        self.add(2, 10, "别扯我", "b")
+        self.add(3, 11, "说啥呢", room="s")
+        groups = freeze(self.index, [], load(self.db, self.index))["holdout"]
+        records = replay_groups(groups)
+        self.assertEqual([r["cohort"] for r in records], ["history"] * 3)
+        self.assertEqual(records[0]["room"], records[1]["room"])
+        self.assertNotEqual(records[0]["room"], records[2]["room"])
+        self.assertFalse(records[2]["snapshot"])
+        batches = list(schedule(records, 1))
+        self.assertTrue(any(records[0] in g and records[1] in g for _, _, g, _ in batches))
+        self.assertEqual([r["source_id"] for _, _, g, _ in batches for r in g], [1, 2, 3])
+
+    def test_wrong_source_cannot_take_credit_for_a_reply(self):
+        self.add(1, 0, "在吗")
+        self.db.execute("UPDATE reply_receipts SET source_id=2")
+        with self.assertRaisesRegex(ValueError, "回执"):
+            load(self.db, self.index)
+
+    def test_late_arrival_does_not_reveal_a_future_message(self):
+        self.add(1, 0, "前情")
+        self.add(2, 36, "迟到的下一句", outer=True)
+        self.add(3, 12, "哪句")
+        self.assertEqual([r["source_id"] for r in load(self.db, self.index)[1]["snapshot"]], [1])
+
+
+class GroupReplayTests(unittest.TestCase):
+    def test_roles_quote_and_bare_mentions_are_wire_data_not_answer_hints(self):
+        from eval.group_chat import cases, requests, review_context
+        from tools.acceptance.replay import native_message
+        cards = {case["id"]: case for case in cases()}
+        outbound = list(requests())
+        self.assertEqual(len({r["case_id"] for r in outbound}), sum(len(c["chat"]) for c in cards.values()))
+        self.assertEqual(len({r["room"] for r in outbound}), len(cards))
+        empty = next(r for r in outbound if not r["body"])
+        self.assertTrue(native_message(empty, 1, "offline").data["is_at_self"])
+        cited = next(r for r in outbound if r.get("reply_to"))
+        message = native_message(cited, 2, "offline")
+        self.assertEqual(message.data["quote"]["text"], cited["snapshot"][0]["text"])
+        for key, case in cards.items():
+            selected = [r for r in outbound if r["case_id"].startswith(key + "-")]
+            roles = {}
+            for r, (speaker, line) in zip(selected, case["chat"], strict=True):
+                self.assertEqual(roles.setdefault(speaker, r["sender"]), r["sender"])
+                self.assertEqual(r["body"], line)
+                self.assertNotIn("expect", r)
+                self.assertNotIn("avoid", r)
+            self.assertEqual(len(set(roles.values())), len(roles))
+            self.assertFalse(any(r["snapshot"] for r in selected[1:]))
+            self.assertTrue(review_context(case)["turns"][0].startswith(case["chat"][0][0] + "："))
+        one, two = [g for _, _, g, _ in schedule(outbound, 1)]
+        self.assertFalse({r["room"] for r in one} & {r["room"] for r in two})
+
+    def test_roles_cannot_be_swapped_without_invalidating_replay(self):
+        from eval.from_replay import convert
+        from eval.group_chat import requests
+        from pathlib import Path
+        import json
+        from support.recyclable_tempdir import RecyclableTemporaryDirectory
+        root = Path(self.enterContext(RecyclableTemporaryDirectory()))
+        (root / "report").mkdir()
+        (root / "synthetic-1-baseline").mkdir()
+        (root / "synthetic-1-baseline/events.jsonl").write_text("")
+        item = next(requests())
+        item["sender"] = "wxid_test_other"
+        manifest = dict(schema=1, cases=[item])
+        run = dict(leg="synthetic-1-baseline", live_gateway=True, recorded_response=False,
+                   offline_http_fixture=False, commit="base")
+        report = dict(route_audit={"valid": True}, pairs=[{"case_id": item["case_id"]}], runs=[run])
+        (root / "report/report.json").write_text(json.dumps(report))
+        (root / "synthetic-1.json").write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "群聊前情"):
+            convert(root, root / "out")

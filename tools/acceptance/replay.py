@@ -106,13 +106,19 @@ def text_fixture_verdict(case, answers):
     parts = original_parts(case)
     if "expectation" in case or not parts or any(part["kind"] != "text" for part in parts):
         return {}
+    from eval.textdiff import text_comparison
     expected = fixture_text(case)
     actual = [payload for medium, payload in answers if medium == "text"]
     normalized = lambda fragments: "".join("".join(fragment.split()) for fragment in fragments)
     same = None if expected is None else (
         bool(actual) and len(actual) == len(answers) and normalized(actual) == normalized([expected])
     )
+    # 只留差异类别，历史正文不落到验收日志里。
+    comparison = text_comparison({"reference": [r["output"] for r in parts] if expected else None,
+                                  "actual": actual if len(actual) == len(answers) else None})
+    detail = {k: comparison[k] for k in ("category", "numbers_match", "operators_match", "tail") if k in comparison}
     return dict(text_matches_fixture=same, historical_text_parts=len(parts), actual_text_parts=len(actual),
+                text_difference=detail,
                 text_validation="recorded_fixture_only",
                 historical_answer_roles_known=all(part.get("purpose") == "answer" for part in parts))
 
