@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime
 import logging
+import os
 from pathlib import Path
 import threading
 
@@ -13,6 +14,7 @@ from wxbot_framework.app.checks import check_runtime, check_plugins
 from wxbot_framework.app.runtime import BotApplication
 from wxbot_framework.feature_config import feature_options
 from wxbot_framework.integrations.wechat import TEXT_CAPABILITIES
+from wxbot_framework.locking import InstanceLock
 from wxbot_framework.messaging.pacing import TextSendDelay
 from wxbot_framework.plugin_engine.manager import PluginManager
 from . import VERSION
@@ -37,6 +39,7 @@ class Runtime:
         self.restart_required = False
         self.lock = threading.RLock()
         self._cleanup_failed = False
+        self._account_lock = None
 
     @property
     def running(self):
@@ -66,6 +69,10 @@ class Runtime:
             try:
                 check_runtime(app, self.store, data)
                 check_plugins(app, self.store, data, app.plugins.discover())
+                if self.backend_factory is None:
+                    locks = Path(os.environ["LOCALAPPDATA"]) / "Ajie" / "locks"
+                    self._account_lock = InstanceLock(locks / ("user-" + data["wechat_account"] + ".lock"),
+                                                      "这个微信账号已在另一个实例运行").acquire()
             except Exception:
                 app.members.close()
                 raise
@@ -98,8 +105,15 @@ class Runtime:
             LOG.error(self.error)
         finally:
             diag.uninstall()
+            if not self._cleanup_failed:
+                self._release_account()
             self.started_at = None
             app.ready_event.set()
+
+    def _release_account(self):
+        if self._account_lock:
+            self._account_lock.close()
+            self._account_lock = None
 
     def stop(self):
         with self.lock:
@@ -111,6 +125,7 @@ class Runtime:
             if self._cleanup_failed:
                 self.app.stop()
                 self._cleanup_failed = False
+                self._release_account()
             self.restart_required = False
             self.app = self.thread = None
             self.started_at = None
