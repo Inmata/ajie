@@ -795,6 +795,50 @@ class ImageGenerationTests(unittest.TestCase):
             "SELECT source_id,status FROM reply_receipts WHERE kind='image'").fetchone()
         self.assertEqual(tuple(row), (self.members.message_id(message), "submitted"))
 
+    def test_field_drawing_keeps_the_last_image_and_ignores_another_members_choice(self):
+        from eval.group_chat import cases
+        for case in cases("holdout"):
+            if case.get("media") != "image":
+                continue
+            with self.subTest(scene=case["id"]):
+                person = "wxid_" + case["id"]
+                for speaker, text in case["prelude"]:
+                    mine = speaker == "姐"
+                    self.message(text, sender=self.members.account if mine else person,
+                                 is_self=mine, data={"bot_generated": mine})
+                route = self.ctx._jev.noul
+
+                def classify(state, questions, **kwargs):
+                    if "当前艾特正文" in state and "最近绘图回执" in state["前文与引用"]:
+                        return [0.99, 0.98, 0.97, 0.01, 0.01, 0.01]
+                    return route(state, questions, **kwargs)
+
+                expected = []
+                for i, text in enumerate(case["turns"], 1):
+                    for turn, sender, line in case["between"]:
+                        if turn == i:
+                            self.message(line, sender="wxid_other")
+                    msg = self.message("@机器人\u2005" + text, sender=person,
+                                       data={"is_at_self": True, "at_members": ["wxid_robot"]})
+                    expected.append(self.members.message_id(msg))
+                    with (patch.object(self.ctx._jev, "noul", side_effect=classify),
+                          patch.object(self.ctx._llm, "complete_json", return_value={"绘图指令": text})):
+                        self.plugin.on_message(msg, self.ctx)
+                        self.wait_done()
+                    if i == 1:
+                        original = self.members.sent_images(ROOM)[0]["path"]
+                calls = [c["arguments"] for c in self.server.calls if c["name"] == "generate_image"]
+                last = calls[-1]
+                self.assertIn(case["turns"][-1], last["prompt"])
+                self.assertEqual(last.get("reference_images"), [original])
+                for _, _, line in case["between"]:
+                    self.assertNotIn(line, last["prompt"])
+                rows = self.members.connection().execute(
+                    "SELECT source_id FROM reply_receipts WHERE kind='image' AND status='submitted' "
+                    "AND source_id IN (?,?) ORDER BY id", expected)
+                self.assertEqual([r[0] for r in rows], expected)
+        self.assertEqual(self.backend.images, [(ROOM, PNG)] * 4)
+
     def test_recent_delivered_edit_binds_requesters_exact_image_or_asks_which_one(self):
         self.plugin.on_message(self.message(), self.ctx)
         self.wait_done()

@@ -132,6 +132,10 @@ def bound(var, value):
         var.reset(token)
 
 
+def synthetic_server_id(delivery):
+    return str(10**15 + int(delivery))
+
+
 class Events:
     def __init__(self, cases, stream, *, series=False, offline_gateway=False):
         self.cases = {case["case_id"]: case for case in cases}
@@ -145,6 +149,7 @@ class Events:
         self.writing_started = set()
         self.lock = Lock()
         self.answers = {key: [] for key in self.cases}
+        self.answer_quotes = {}
         self.planned = {key: [] for key in self.cases}
         self.blocked = {key: set() for key in self.cases}
         self.candidates = {}
@@ -207,6 +212,8 @@ class Events:
                 self._emit(key, "progress", **fields)
             elif purpose == "answer":
                 self.answers[key].append((medium, payload))
+                if medium == "text" and self.cases[key]["cohort"] == "synthetic":
+                    self.answer_quotes[key] = dict(text=payload, name=BOT, svrid=synthetic_server_id(self.sequence))
             self._emit(key, "submitted", **fields)
             self._emit(key, "received", **fields, verified=True)
             return str(self.sequence)
@@ -279,7 +286,7 @@ class Receiver:
         # 收件成功后走宿主的文字回执入口。换人接话也应读到前一轮确认送达的正文。
         from wxbot_framework.messaging.text_receipts import PendingText
         receipt = self.receipts / (delivery + ".json")
-        write_json(receipt, dict(local_id=int(delivery), server_id=str(10**15 + int(delivery))))
+        write_json(receipt, dict(local_id=int(delivery), server_id=synthetic_server_id(delivery)))
         result = PendingText(room, text, (), monotonic_ns() / 1e9, confirmed=True, submitted_on_return=True,
                              server_ack_path=str(receipt), local_id=int(delivery), preserve_server_ack=True)
         result.check_report()
@@ -987,6 +994,15 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                         app.members.record(Message(item["text"], case["room"], sender_id=BOT if item.get("is_self") else item["sender"],
                                                    is_group=True, is_self=bool(item.get("is_self")), session_id=receiver.session_id, sequence=next_history,
                                                    data={"native_message_id": str(item["source_id"]), "bot_generated": bool(item.get("bot_generated"))}))
+                if case.get("cohort") == "synthetic" and case.get("reply_to") == "previous_answer":
+                    previous = cases[sequence - 2] if sequence > 1 else None
+                    quote = (events.answer_quotes.get(previous["case_id"])
+                             if previous and previous["room"] == case["room"] else None)
+                    if not quote:
+                        events.emit(key, "end", status="blocked", expectation=expected,
+                                    reasons=["上一轮没有同一会话的文字答复可供引用"])
+                        continue
+                    case = {**case, "reply_to": quote}
                 message = native_message(case, sequence, receiver.session_id)
                 if case.get("reply_to") and not message.data.get("quote"):
                     events.emit(key, "end", status="blocked", expectation=expected, reasons=["引用正文缺失"])

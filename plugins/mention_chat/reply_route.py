@@ -208,7 +208,7 @@ class ReplyRoute:
                         image_input is None and drawing.followup(message, ctx, clean_query, addressed=True, can_revise=True)):
                     return
                 edit_job = (recent_job if action.mode == "edit" and recent_job and
-                            (source == "image_follow" or EDIT_HINT.search(clean_query)) and
+                            (action.previous_prompt or source == "image_follow" or EDIT_HINT.search(clean_query)) and
                             not message.data.get("quote") else None)
                 drawing.request(message, ctx, clean_query, mode=action.mode,
                                          previous_prompt=action.previous_prompt, edit_job=edit_job)

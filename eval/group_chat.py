@@ -19,7 +19,8 @@ def cases(split="development"):
             row.setdefault("gaps", [])
             row.setdefault("between", [])
             if (len(row["gaps"]) != len(turns) - 1 or any(g not in INTERVALS for g in row["gaps"])
-                    or any(not 1 < turn <= len(turns) for turn, _, _ in row["between"])):
+                    or any(not 1 < turn <= len(turns) for turn, _, _ in row["between"])
+                    or "quote_previous" in row and not 1 < row["quote_previous"] <= len(turns)):
                 raise ValueError(f'{row["id"]} 插话或轮次时间不符')
             names = set(speakers) | {a for _, a, _ in row["between"]}
             if not names <= ACTORS.keys() - {"姐"} or not 0 <= row["quote"] <= len(row["prelude"]):
@@ -32,6 +33,8 @@ def cases(split="development"):
 def requests(split="development"):
     start = datetime(2026, 1, 6, 15, tzinfo=timezone(timedelta(hours=8)))
     for n, case in enumerate(cases(split), 1):
+        if case.get("media"):
+            continue
         at = start + timedelta(minutes=10 * n)
         base = 910000 + n * 100
         actors = {name: f"wxid_test_{key}{n}" for name, key in ACTORS.items()}
@@ -54,6 +57,8 @@ def requests(split="development"):
                 message["search_fixture"] = "empty"
             if turn == 1 and case["quote"]:
                 message["reply_to"] = history[case["quote"] - 1]["source_id"]
+            if turn == case.get("quote_previous"):
+                message["reply_to"] = "previous_answer"
             yield message
 
 
@@ -65,6 +70,8 @@ def review_context(case):
     turns = []
     for turn, (speaker, text) in enumerate(case["chat"], 1):
         extra = [f"{who}（插话）：{line}" for i, who, line in case["between"] if i == turn]
+        if turn == case.get("quote_previous"):
+            extra.append("（引用 A 姐上一轮送达的最后一条文字答复）")
         turns.append("\n".join([*extra, f"{speaker}：{text or '（只艾特）'}"]))
     return {**case, "context": "\n".join(lines), "turns": turns}
 
@@ -104,8 +111,18 @@ def check_sources(directory, split="development"):
         rows = [reference[i] for i in links.pop(case["id"])]
         gaps, order = sequence(rows)
         expected = roles((a for a, _ in case["chat"]), ((i, a) for i, a, _ in case["between"]))
-        if (gaps != case["gaps"] or order != expected
-                or [bool(r["reply_to"]) for r in rows] != [bool(case["quote"]), *([False] * (len(rows) - 1))]):
+        quotes = [bool(case["quote"]), *([False] * (len(rows) - 1))]
+        if turn := case.get("quote_previous"):
+            quotes[turn - 1] = True
+            current, prior = rows[turn - 1], rows[turn - 2]
+            cited = next((m for m in current["snapshot"] if m["source_id"] == current["reply_to"]), None)
+            texts = [e["output"] for e in prior["receipts"] if e["kind"] == "text"
+                     and e["status"] == "submitted" and e["purpose"] == "answer"]
+            if not (cited and cited["is_self"] and cited["bot_generated"] and texts
+                    and prior["source_id"] < cited["source_id"] < current["source_id"]
+                    and body(cited["text"]).strip() == texts[-1].strip()):
+                raise ValueError(f'{case["id"]} 追问没有引用上一轮实际文字答复')
+        if gaps != case["gaps"] or order != expected or [bool(r["reply_to"]) for r in rows] != quotes:
             raise ValueError(f'{case["id"]} 发言人、节奏、插话或引用与本机片段不符')
         for row, rewrite in zip(rows, case["turns"], strict=True):
             original = body(row["body"])

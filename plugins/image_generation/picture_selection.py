@@ -149,7 +149,7 @@ def _role_sources(job, profiles, request):
         roles[bot_name] = f"{bot_name}（本群机器人，群友直接对她说的你、你自己）"
     use_quoted_base = job.quoted_image and not job.replacement_role and bool(CONTINUE_QUOTE.match(job.prompt))
     check_edit_base = job.quoted_image and not (use_quoted_base or job.base_reference or job.replacement_role)
-    fixed_base = use_quoted_base or bool(job.base_reference)
+    fixed_base = use_quoted_base or job.bind_delivered or bool(job.base_reference)
     if not roles or re.search(r"背景|构图|风格|场景图|底图", request):
         roles["画面参考"] = "画面参考（背景、构图或整体画法，与单个人物的外貌分开）"
     if check_edit_base:

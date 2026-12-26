@@ -34,7 +34,7 @@ class TestSyntheticScenes(unittest.TestCase):
         self.assertFalse(expectation_met("text_reply", []))
         self.assertFalse(expectation_met("text_reply", bubbles + [{"medium": "voice"}]))
 
-    def replay(self, cases, *, captured=False, width=1):
+    def replay(self, cases, *, captured=False, width=1, expected=None):
         with TemporaryDirectory() as folder:
             base = Path(folder)
             manifest = base / "question.json"
@@ -51,7 +51,8 @@ with series.fixture(d, require_previous=False) as (config, name):
                 capture_output=True, text=True, encoding="utf8", timeout=90)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             events = [json.loads(line) for line in (base / "replay/events.jsonl").read_text("utf8").splitlines()]
-            self.assertEqual([e["status"] for e in events if e["kind"] == "end"], ["ok"] * len(cases), events[-1])
+            ending = {e["case_id"]: e["status"] for e in events if e["kind"] == "end"}
+            self.assertEqual(ending, expected or {c["case_id"]: "ok" for c in cases}, events[-1])
             return events
 
     def test_all_dialogue_prompts_preserve_turns_and_keep_other_rooms_out(self):
@@ -91,6 +92,32 @@ with series.fixture(d, require_previous=False) as (config, name):
                 for other, body in answers.items():
                     if other.rsplit("-", 1)[0] != story:
                         self.assertNotIn(body, prompt)
+
+    def test_followup_quotes_the_delivered_answer_in_its_own_room(self):
+        from eval.group_chat import cases, requests, review_context
+
+        case = next(c for c in cases("holdout") if c.get("quote_previous"))
+        pair = [r for r in requests("holdout") if r["case_id"].startswith(case["id"] + "-")]
+        events = self.replay(pair, captured=True, width=2)
+        delivered = [e["body"] for e in events if e["kind"] == "received" and e["verified"]
+                     and e["case_id"] == pair[0]["case_id"] and e["purpose"] == "answer"][-1]
+        followup = [e["http_request"]["messages"] for e in events if e.get("write_attempt")
+                    and e["case_id"] == pair[1]["case_id"]][-1]
+        self.assertIn("引用 A 姐上一轮", review_context(case)["turns"][1])
+        self.assertTrue(any(f"【引用】机器人：{delivered}" in row["content"] for row in followup))
+
+    def test_followup_never_quotes_another_rooms_previous_answer(self):
+        from eval.group_chat import requests
+
+        rows = list(requests("holdout"))
+        index = next(i for i, r in enumerate(rows) if r.get("reply_to") == "previous_answer")
+        first, followup = rows[index - 1:index + 1]
+        followup["room"] = rows[0]["room"]
+        events = self.replay([first, followup], captured=True,
+                             expected={first["case_id"]: "ok", followup["case_id"]: "blocked"})
+        self.assertFalse(any(e.get("write_attempt") and e["case_id"] == followup["case_id"] for e in events))
+        blocked = next(e for e in events if e["kind"] == "end" and e["case_id"] == followup["case_id"])
+        self.assertIn("上一轮没有同一会话的文字答复可供引用", blocked["reasons"])
 
     def test_search_followup_gets_an_explicit_empty_result_for_its_own_turn(self):
         cases = [c for c in scenarios() if c["case_id"].startswith("KEEP21-")]

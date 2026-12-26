@@ -94,6 +94,7 @@ class SongTests(unittest.TestCase):
         self.members.record(msg)
         self.members.turns.observe(msg)
         self.plugin.on_message(msg, self.ctx)
+        return msg
 
     def set_route(self, scores):
         class Judge:
@@ -116,6 +117,25 @@ class SongTests(unittest.TestCase):
         self.plugin.contextual_routing = True
         self.plugin.contextual_rooms = {ROOM}
         self.ctx._jev = Judge()
+
+    def test_field_song_request_records_a_miss_and_only_plays_the_matching_clip(self):
+        from eval.group_chat import cases
+        scene = next(c for c in cases("holdout") if c.get("media") == "song")
+        for _, text in scene["prelude"]:
+            self.post(text, sender="wxid_other")
+        self.set_context_route("song")
+        request = scene["turns"][0]
+        title = request.split(" ", 1)[1]
+        self.ctx._llm.complete_json.return_value = {"歌名": title}
+        self.post("@A姐\u2005" + request, data={"at_members": ["wxid_robot"]})
+        self.assertFalse(self.backend.voices)
+        self.assertEqual(self.reply_facts()["结果"], "本次已新增")
+        self.write_songs([title])
+        hit = self.post("@A姐\u2005" + request, data={"at_members": ["wxid_robot"]})
+        self.assertEqual([(room, prepare_voice(clip)[1]) for room, clip in self.backend.voices], [(ROOM, 500)])
+        rows = self.members.connection().execute(
+            "SELECT source_id,status FROM reply_receipts WHERE kind='voice' ORDER BY id")
+        self.assertEqual([tuple(row) for row in rows], [(self.members.message_id(hit), "submitted")])
 
     def test_context_random_after_named_song_and_repeated_request(self):
         self.post("/点歌 雨爱")

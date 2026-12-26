@@ -299,15 +299,21 @@ class GroupReplayTests(unittest.TestCase):
         cards = list(cases("holdout"))
         messages = list(requests("holdout"))
         development = {c["id"] for c in cases()}
-        self.assertEqual(len(cards), 13)
+        self.assertEqual(len(cards), 25)
+        media = {c["id"] for c in cards if c.get("media")}
+        self.assertEqual(media, {"GRPH112", "GRPH115", "GRPH121"})
+        self.assertFalse(any(r["case_id"].split("-")[0] in media for r in messages))
+        self.assertEqual(sum(len(c["turns"]) for c in cards), 40)
         self.assertEqual(len(development), 124)
         self.assertFalse(development & {c["id"] for c in cards})
-        self.assertEqual(len({r["case_id"] for r in messages}), 19)
-        self.assertEqual(sum(bool(r.get("reply_to")) for r in messages), 1)
-        self.assertEqual(sum(len(c["between"]) for c in cards), 5)
+        self.assertEqual(len({r["case_id"] for r in messages}), 35)
+        self.assertEqual(sum(bool(r.get("reply_to")) for r in messages), 4)
+        self.assertEqual(sum(len(c["between"]) for c in cards), 8)
         self.assertEqual(profile([r["body"] for r in messages]), {
-            "条数": 19, "空艾特": 1, "不超过八字": 8, "无常用标点": 17, "含英文字母": 4, "重复原句": 0})
+            "条数": 35, "空艾特": 2, "不超过八字": 14, "无常用标点": 28, "含英文字母": 7, "重复原句": 1})
         for c in cards:
+            if c["id"] in media:
+                continue
             part = [r for r in messages if r["case_id"].startswith(c["id"] + "-")]
             self.assertEqual(c["split"], "holdout")
             self.assertEqual([r["body"] for r in part], c["turns"])

@@ -899,6 +899,7 @@ class ImageReply:
         create = plan.mode == "create"
         previous = ""
         own_pictures = ()
+        edit_job = None
         if not create and target is None:
             quoted = scene.rows.get(scene.scoped_quote) or {}
             own = quoted.get("context_kind") == "image" and quoted.get("sender_id") == message.sender_id
@@ -908,6 +909,8 @@ class ImageReply:
             else:
                 previous, recent = self.routing_history(message)
                 missing_target = scene.scoped_quote or source == "contextual" or not (recent and previous)
+                if not missing_target:
+                    edit_job = self.recent_task(message)
             if missing_target:
                 if not scene.scoped_quote and source != "contextual":
                     own_pictures = own_edit_candidates(ctx, message, scene)
@@ -936,7 +939,7 @@ class ImageReply:
         if target is not None:
             ctx.logger.info("生图引用处理：消息=%s 决定=%s", scene.anchor, plan.mode)
         self.request(message, ctx, prompt, mode=plan.mode, previous_prompt=previous,
-                     raw_create=raw_create, image_quote=target, own_pictures=own_pictures)
+                     raw_create=raw_create, image_quote=target, own_pictures=own_pictures, edit_job=edit_job)
         return ""
 
     def request(self, message, ctx, prompt, *, mode="command", prior=None, supplement="", previous_prompt="",

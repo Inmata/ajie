@@ -154,6 +154,20 @@ class ImageSubjectScope(unittest.TestCase):
         self.assertEqual(len(self.f.backend.images), len(examples))
         self.assertFalse(self.f.ctx._llm.plans)
 
+    def test_contextual_edit_reuses_the_delivered_file_after_a_bystander_speaks(self):
+        from eval.group_chat import cases
+        scene = next(c for c in cases("holdout") if c.get("media") == "image" and c["between"])
+        self.send(scene["turns"][0])
+        original = self.f.members.sent_images(images.ROOM)[0]["path"]
+        self.route = "silent"
+        self.send(scene["between"][0][-1], sender="wxid_bystander", at=False)
+        self.route = "edit"
+        self.prior = scene["turns"][0]
+        self.send(scene["turns"][1])
+        self.assertEqual(len(self.draws), 2)
+        self.assertEqual(tuple(map(str, self.draws[-1][1])), (original,))
+        self.assertNotIn("香蕉", self.draws[-1][0])
+
     def test_each_revision_of_the_same_commission_reaches_the_artist_in_order(self):
         self.prior = "草图"
         self.route = "silent"
