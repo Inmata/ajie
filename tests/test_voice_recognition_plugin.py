@@ -21,7 +21,7 @@ PLUGIN = "voice_recognition"
 
 class VoiceRecognitionTests(TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(RecyclableTemporaryDirectory()))
+        self.home = Path(self.enterContext(RecyclableTemporaryDirectory())).resolve()
         self.directory = self.resources(self.home / "media" / "voice-asr")
         self.loaded, self.decoded, self.received = [], [], []
         self.started, self.release = threading.Event(), threading.Event()

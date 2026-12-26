@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 import time
 
+from ..account import validate_account
 from ..storage.diagnostic_sqlite import diagnostic_reader
 
 from .schema import token
@@ -66,12 +67,17 @@ def management_identity(key, account, owner):
     return token(key, "management-owner-v1", account, owner)
 
 
-def management_owner(key, policy_file):
-    """Return only the current bot/maintenance partition."""
+def _settings(policy_file):
     path = _local(policy_file)
     config = _options(path)
-    options = _options(_beneath(path.parent, config.get("members_config_file")))
-    from ..account import validate_account
+    members = _beneath(path.parent, config.get("members_config_file"))
+    # A 姐的群授权和账号在同一份配置里，单次核验使用同一版本。
+    return config, config if members == path else _options(members), members
+
+
+def management_owner(key, policy_file):
+    """Return only the current bot/maintenance partition."""
+    config, options, _ = _settings(policy_file)
     try:
         account = validate_account(config.get("wechat_account"))
         owner = validate_account(options.get("owner_wxid"))
@@ -85,12 +91,9 @@ def management_owner(key, policy_file):
 
 def authorization(key, policy_file, deadline):
     """Return opaque grants only. Caller must hold the shared host read slot."""
-    path = _local(policy_file)
-    config = _options(path)
+    config, options, members_path = _settings(policy_file)
     account = config.get("wechat_account")
     allow = config.get("chat_allowlist", [])
-    members_path = _beneath(path.parent, config.get("members_config_file"))
-    options = _options(members_path)
     rooms = options.get("groups")
     if (type(account) is not str or not account or len(account) > 256
             or type(allow) is not list or not all(type(x) is str for x in allow)

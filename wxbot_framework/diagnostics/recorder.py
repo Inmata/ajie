@@ -345,7 +345,7 @@ class Recorder:
             if store is not None:
                 store.close()
 
-    def sync(self, timeout=2):
+    def sync(self, timeout=5):
         """Wait for previously allocated events and revocations. Never used by producers."""
         until = time.monotonic() + timeout
         target = self._published

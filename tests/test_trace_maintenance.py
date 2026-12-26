@@ -7,11 +7,12 @@ from queue import Queue
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.app.ingress import MessageIngress
 from wxbot_framework.app.maintenance import MaintenanceRouter
+from wxbot_framework.diagnostics import policy, reader
 from wxbot_framework.diagnostics.reader import query
 from wxbot_framework.messaging.message import Message
 from wxbot_framework.messaging.delivery import ServiceFacade
@@ -91,12 +92,15 @@ class ManagementTraceTests(unittest.TestCase):
         )
         root = rows[0]["root"]
         self.assertEqual(rows, self.management(view="trace", root=root)["rows"])
+        self.assertEqual("invalid", self.management(scope=diag.new_ref())["status"])
+        diag.uninstall()
         command = subprocess.run([sys.executable, "-B", "-m", "tools.trace_query", str(self.directory),
                                   "trace", "--root", root, "--management", "--policy-file", str(self.policy)],
                                  capture_output=True, text=True, timeout=4, check=True)
-        self.assertEqual(rows, json.loads(command.stdout)["rows"])
+        archived = json.loads(command.stdout)
+        self.assertEqual("ok", archived["status"])
+        self.assertEqual(rows, archived["rows"])
         self.assertEqual("forbidden", query(self.directory, view="trace", root=root, policy_file=self.policy)["status"])
-        self.assertEqual("invalid", self.management(scope=diag.new_ref())["status"])
         self.assertEqual("forbidden", query(self.directory, management=True)["status"])
         raw = json.dumps(page, ensure_ascii=False)
         for value in (OWNER, ACCOUNT, PRIVATE_TEXT, "帮助", "fixture_session"):
@@ -145,6 +149,29 @@ class ManagementTraceTests(unittest.TestCase):
         self.assertEqual(["failed"], [row["fields"]["status"] for row in send])
         self.assertEqual(1, len({row["root"] for row in rows}))
         self.assertNotIn("private-error-not-stored", json.dumps(send))
+
+    def test_unified_profile_reads_once_per_check_and_rechecks_before_return(self):
+        data = {"wechat_account": ACCOUNT, "members_config_file": self.policy.name, "owner_wxid": OWNER}
+        self.policy.write_text(json.dumps(data))
+        self.submit("/管理 帮助")
+        self.process_one()
+        with patch.object(policy, "_options", wraps=policy._options) as loads:
+            result = self.management()
+            self.assertEqual(result["status"], "ok")
+            self.assertTrue(result["rows"])
+            self.assertEqual(loads.call_count, 2)
+
+        read = reader._read
+
+        def transfer(*args, **kwargs):
+            page = read(*args, **kwargs)
+            self.policy.write_text(json.dumps({**data, "owner_wxid": "wxid_replacement"}))
+            return page
+
+        with patch.object(reader, "_read", side_effect=transfer):
+            page = self.management()
+        self.assertEqual(page["status"], "forbidden")
+        self.assertEqual(page["rows"], [])
 
     def test_a_replacement_owner_and_account_cannot_read_predecessor_metadata(self):
         self.submit("/管理 帮助")

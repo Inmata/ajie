@@ -13,6 +13,11 @@ permissions:
 jobs:
   verify:
     if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main'
+    name: Windows · ${{ matrix.task }}
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [回归, 安装]
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -39,19 +44,28 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm --prefix gui ci --no-audit --no-fund
       - name: 桌面交互与样式
+        if: matrix.task == '回归'
         run: npm --prefix gui test
       - name: 回复口吻与发送边界
+        if: matrix.task == '回归'
         run: python -m tools.reply_voice_gate --checkout
       - name: 全量离线测试
-        run: python -m tools.offline_ci --jobs 4 --timings "$env:RUNNER_TEMP/timings.json"
+        if: matrix.task == '回归'
+        run: |
+          $env:TEMP = $env:RUNNER_TEMP
+          $env:TMP = $env:RUNNER_TEMP
+          python -m tools.offline_ci --jobs 4 --timings "$env:RUNNER_TEMP/timings.json"
       - name: 构建 Windows 候选包
+        if: matrix.task == '安装'
         run: |
           dotnet tool install wix --version 5.0.2 --tool-path .runtime/buildtools
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m tools.build_windows --out .runtime/windows
       - name: 比对安装包和原始文件
+        if: matrix.task == '安装'
         run: python -m tools.installer_check .runtime/windows
       - name: 在一次性虚拟机上安装、启动和卸载
+        if: matrix.task == '安装'
         run: |
           $msi = (Get-ChildItem -LiteralPath .runtime/windows -Filter '*.msi' -File | Select-Object -First 1).FullName
           $folder = Join-Path $env:LOCALAPPDATA 'Programs/Ajie'

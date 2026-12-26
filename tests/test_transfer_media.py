@@ -19,7 +19,7 @@ BOT = "wxid_fixture_bot"
 
 class LegacyTransferTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.source = self.root / "helper-copy"
         self.source.mkdir()
         self.store = Settings(self.root / "ajie")
