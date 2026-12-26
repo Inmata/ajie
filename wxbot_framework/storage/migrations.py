@@ -230,6 +230,7 @@ def initialize_base_schema(db):
             db.execute("PRAGMA user_version=1")
     if "context_floor" not in {row["name"] for row in db.execute("PRAGMA table_info(chat_buffers)")}:
         db.execute("ALTER TABLE chat_buffers ADD COLUMN context_floor INTEGER NOT NULL DEFAULT 0")
+    db.execute("CREATE INDEX IF NOT EXISTS chat_buffers_by_floor ON chat_buffers(context_floor)")
     # revision：每次切换生效版（含回退、回基准）单调加一，用来识别 1→2→1 这类往返切换。
     if "revision" not in {row["name"] for row in db.execute("PRAGMA table_info(room_personalities)")}:
         db.execute("ALTER TABLE room_personalities ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")

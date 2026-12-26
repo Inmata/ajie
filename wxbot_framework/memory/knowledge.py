@@ -18,6 +18,7 @@ from ..conversation.correction_lookup import NICKNAME_DENIAL
 from .corrections import VerifiedCorrections
 from .learning import LearningBatch
 from .proposals import event_date
+from .quiet import SOURCE_MESSAGE
 
 KINDS = frozenset({"人工确认", "本人陈述", "他人提及", "群内玩笑", "存在争议", "语言习惯"})
 GROUP_KEY = "group:本群"
@@ -410,10 +411,10 @@ class KnowledgeStore(KnowledgeAdminMixin):
                 return {row["kind"]: row["n"] for row in db.execute(
                     scope + " SELECT kind,count(*) n FROM matched GROUP BY kind", args)}
             page = "SELECT * FROM matched ORDER BY manual DESC,updated_at DESC,id DESC LIMIT ? OFFSET ?"
-            rows = db.execute(scope + ", page AS (" + page + """) SELECT i.id,i.slot,i.kind,i.content,i.updated_at,i.revision,i.manual,
+            rows = db.execute(scope + ", page AS (" + page + f""") SELECT i.id,i.slot,i.kind,i.content,i.updated_at,i.revision,i.manual,
                     group_concat(DISTINCT m.id) roots,max(s.source_time) last_source_at
                 FROM page i LEFT JOIN knowledge_sources s ON s.item_id=i.id
-                LEFT JOIN messages m ON m.id=s.message_id AND m.account=i.account AND m.room=i.room AND m.id<?
+                LEFT JOIN messages m ON {SOURCE_MESSAGE} AND m.account=i.account AND m.room=i.room AND m.id<?
                     AND m.id>(SELECT context_floor FROM chat_buffers WHERE account=i.account AND room=i.room)
                 GROUP BY i.id ORDER BY i.manual DESC,i.updated_at DESC,i.id DESC""", (*args, limit, offset, snapshot.anchor_id))
             result = []
@@ -585,9 +586,9 @@ class KnowledgeStore(KnowledgeAdminMixin):
     @staticmethod
     def group_evidence(db, item_id):
         """根据群聊原文排除复读，即使模型漏引首发消息。"""
-        rows = db.execute("""SELECT m.id,m.text,m.sender_id FROM knowledge_sources s
+        rows = db.execute(f"""SELECT m.id,m.text,m.sender_id FROM knowledge_sources s
             JOIN knowledge_items i ON i.id=s.item_id
-            JOIN messages m ON m.id=s.message_id AND m.account=i.account AND m.room=i.room
+            JOIN messages m ON {SOURCE_MESSAGE} AND m.account=i.account AND m.room=i.room
             WHERE s.item_id=:item AND m.bot_generated=0 AND m.is_self=0 AND m.context_kind<>'forwarded'
             AND NOT EXISTS (
                 SELECT 1 FROM messages earlier
@@ -728,8 +729,10 @@ class KnowledgeStore(KnowledgeAdminMixin):
         """条目来源，按来源时间倒序分页。"""
         with self.lock:
             return self.connection().execute(
-                """SELECT origin,message_id,source_time FROM knowledge_sources
-                   WHERE item_id=? ORDER BY source_time DESC LIMIT ? OFFSET ?""",
+                f"""SELECT s.origin,s.message_id,s.source_time,m.id IS NOT NULL AS matched
+                   FROM knowledge_sources s JOIN knowledge_items i ON i.id=s.item_id
+                   LEFT JOIN messages m ON {SOURCE_MESSAGE} AND m.account=i.account AND m.room=i.room
+                   WHERE s.item_id=? ORDER BY s.source_time DESC,s.origin LIMIT ? OFFSET ?""",
                 (item_id, per_page, (page - 1) * per_page)).fetchall()
 
     def item_edits(self, item_id, *, page=1, per_page=10):

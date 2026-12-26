@@ -312,6 +312,6 @@ class OutboundLedger:
         row = attempts[0]
         db.execute("UPDATE outbound_attempts SET native_id=?,state='observed' WHERE id=?", (number,row["id"]))
         if row["body"]:
-            db.execute("""INSERT OR IGNORE INTO messages(account,room,sender_id,text,received_at,session_id,sequence,
-                is_self,bot_generated,context_message_id,context_kind,reply_to) VALUES(?,?,?,?,?,'observed-voice',0,1,1,?,'voice',?)""",
-                (self.m.account,room,self.m.account,row["body"],iso_utc(self.m.now()),number,row["source_id"]))
+            self.m.transcript.insert_observed(db, room, self.m.account, row["body"], iso_utc(self.m.now()),
+                "observed-voice", 0, is_self=True, bot_generated=True, native_id=number,
+                kind="voice", reply_to=row["source_id"])

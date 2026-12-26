@@ -3,24 +3,142 @@ from __future__ import annotations
 
 import re
 from wxbot_framework.authorization import LOCAL_EDITOR
+from wxbot_framework.conversation.dialogue import CHAT_STYLE_PROMPT
 from wxbot_framework.conversation.members import parse_json_list
+from wxbot_framework.conversation.personality import system_with_personality
+from wxbot_framework.memory.persona import MAX_TEXT_CHARS
+from wxbot_framework.timeutil import format_local
 from . import VERSION
 
-def memories(knowledge, room, query="", limit=50):
+
+def room_persona(knowledge, room):
+    members = knowledge.members
+    with knowledge.lock:
+        state = members.personality(room)
+        versions = members.persona_versions(room)
+    return {
+        "revision": state.revision, "version": state.generation, "supplement": state.supplement,
+        "max_chars": MAX_TEXT_CHARS, "name": state.name, "spoken_name": state.spoken_name, "voice": state.voice,
+        "creator": state.creator.name if state.creator else "", "friend": state.close_friend.name if state.close_friend else "",
+        "prompt": system_with_personality(CHAT_STYLE_PROMPT, state, for_reply=True),
+        "versions": [dict(version=v["version"], text=v["text"], source=v["source"],
+                          created_at=format_local(v["created_at"], knowledge.display_timezone))
+                     for v in reversed(versions)],
+    }
+
+
+def change_room_persona(knowledge, room, body):
+    members = knowledge.members
+    revision, op = body.get("revision"), body.get("op")
+    with knowledge.database.transaction():
+        current = members.personality(room)
+        if type(revision) is not int or revision != current.revision:
+            raise ValueError("本群人格已有变化，请刷新后再操作")
+        if op == "save":
+            text = body.get("text")
+            if not isinstance(text, str) or not text.strip() or len(text.strip()) > MAX_TEXT_CHARS:
+                raise ValueError(f"请填写 1 到 {MAX_TEXT_CHARS} 字的群人格补充")
+            if text.strip() == current.supplement:
+                raise ValueError("群人格补充没有变化")
+            version = members.save_persona(room, {"text": text.strip()}, source="manual", expected_revision=revision)
+        elif op in ("activate", "rollback"):
+            version = body.get("version")
+            if op == "rollback":
+                version = members.rollback_persona(room)
+            else:
+                if type(version) is not int or not 0 <= version < 2**63:
+                    raise ValueError("请选择已保存的群人格版本")
+                members.activate_persona(room, version)
+            # 损坏的旧补充会被读取为基准，不能向界面宣称切换成功。
+            if members.personality(room).generation != version:
+                raise ValueError("该版本的群人格内容不可用")
+        else:
+            raise ValueError("请选择群人格操作")
+    return {"version": version, "message": f"已启用群人格第 {version} 版" if version else "本群已恢复基准人格"}
+
+
+def memories(knowledge, room, query="", limit=50, *, forgotten=False):
     if type(limit) is not int or not 1 <= limit <= 250:
         raise ValueError("每次可以查看 1 到 250 项记忆")
     if not isinstance(query, str):
         raise ValueError("请输入搜索内容")
     with knowledge.lock:
         rows = knowledge.connection().execute("""
-            SELECT i.id, e.name, i.kind, i.content, i.updated_at, i.status
+            SELECT i.id, e.name, i.kind, i.content, i.updated_at, i.status, i.revision
             FROM knowledge_items i JOIN knowledge_entities e
               ON e.id=i.entity_id AND e.epoch=i.epoch AND e.room=i.room AND e.account=i.account
-            WHERE i.account=? AND i.room=? AND e.status='active' AND i.status IN ('active','candidate')
+            WHERE i.account=? AND i.room=? AND e.status='active'
+              AND i.status IN ('active','candidate','forgotten') AND (i.status='forgotten')=?
               AND (instr(i.content,?)>0 OR instr(e.name,?)>0 OR instr(i.slot,?)>0)
             ORDER BY i.updated_at DESC, i.id DESC LIMIT ?""",
-            (knowledge.account, room, query, query, query, limit))
-        return {"items": [dict(row) for row in rows]}
+            (knowledge.account, room, forgotten, query, query, query, limit))
+        return {"items": [dict(row, updated_at=format_local(row["updated_at"], knowledge.display_timezone))
+                          for row in rows]}
+
+
+def memory_sources(knowledge, room, rows):
+    members = knowledge.members
+    messages = []
+    if members.history_enabled and not members.daily_clear:
+        for row in rows:
+            mid = row["message_id"]
+            if row["matched"]:
+                messages.extend(members.recent_rows(room, after_id=mid-1, before_id=mid+1, limit=1,
+                                                    context=True, firsthand=True, members_only=True))
+    evidence = {m["id"]: m for m in members.label_speakers(messages, room)}
+    result = []
+    for row in rows:
+        mid = row["message_id"]
+        message = evidence.get(mid)
+        if mid is not None:
+            kind = "群聊消息"
+        else:
+            kind = {"manual": "人工添加", "seed": "初始资料导入"}.get(row["origin"].partition(":")[0], "来源未知")
+        result.append(dict(kind=kind, message_id=mid, time=format_local(row["source_time"], knowledge.display_timezone),
+                           speaker=message["speaker_name"] if message else "", text=message["text"] if message else ""))
+    return result
+
+
+def memory_detail(knowledge, room, ident, page):
+    if type(page) is not int or not 1 <= page <= 100_000:
+        raise ValueError("请选择有效的记录页")
+    sources = knowledge.item_sources(ident, page=page)
+    edits = knowledge.item_edits(ident, page=page)
+    more = ((len(sources) == 10 and knowledge.item_sources(ident, page=page + 1)) or
+            (len(edits) == 10 and knowledge.item_edits(ident, page=page + 1)))
+    return {"sources": memory_sources(knowledge, room, sources), "more": bool(more),
+            "edits": [dict(row, edited_at=format_local(row["edited_at"], knowledge.display_timezone))
+                      for row in edits]}
+
+
+def memory_action(knowledge, room, action, body):
+    ident = body.get("id")
+    if type(ident) is not int:
+        raise ValueError("请选择记忆条目")
+    with knowledge.lock:
+        item = knowledge.admin_item(room, ident)
+        entity = knowledge.admin_entity(room, item["entity_id"])
+        if (entity["status"] != "active" or item["epoch"] != entity["epoch"]
+                or item["status"] not in ("active", "candidate", "forgotten")):
+            raise ValueError("这条记忆已不在当前资料中，请刷新列表")
+        revision = body.get("revision", item["revision"])
+        if type(revision) is not int or revision != item["revision"]:
+            raise ValueError("记忆已有更新，请刷新后再操作")
+        if action == "memory_detail":
+            return memory_detail(knowledge, room, ident, body.get("page", 1))
+        if action == "restore_memory" and item["status"] == "forgotten":
+            knowledge.restore_memory(room, ident, LOCAL_EDITOR)
+            return {"message": "已恢复这条记忆并保存修订记录"}
+        if item["status"] == "forgotten" or action == "restore_memory":
+            raise ValueError("记忆状态已改变，请刷新列表")
+        if action == "forget_memory":
+            knowledge.edit(room, ident, LOCAL_EDITOR, forget=True)
+            return {"message": "已停用这条记忆"}
+        content = body.get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("请填写修改后的记忆")
+        knowledge.edit(room, ident, LOCAL_EDITOR, content=content)
+        return {"message": "已保存修订记录"}
 
 
 def people(knowledge, room, query=""):
@@ -88,21 +206,18 @@ def operate(runtime, action, body):
     room = body.get("room")
     with runtime.knowledge(room) as knowledge:
         if action == "memories":
-            return memories(knowledge, room, body.get("query", ""), body.get("limit", 50))
+            return memories(knowledge, room, body.get("query", ""), body.get("limit", 50),
+                            forgotten=body.get("forgotten") is True)
+        if action == "room_persona":
+            return room_persona(knowledge, room)
+        if action == "change_room_persona":
+            return change_room_persona(knowledge, room, body)
         if action == "people":
             return people(knowledge, room, body.get("query", ""))
         if action == "person":
             return person(knowledge, room, body.get("op"), id=body.get("id"), wxid=body.get("wxid", ""),
                           name=body.get("name", ""), alias=body.get("alias", ""))
-        ident = body.get("id")
-        if type(ident) is not int:
-            raise ValueError("请选择记忆条目")
-        forget = action == "forget_memory"
-        content = None if forget else body.get("content")
-        if not forget and (not isinstance(content, str) or not content.strip()):
-            raise ValueError("请填写修改后的记忆")
-        knowledge.edit(room, ident, LOCAL_EDITOR, forget=forget, content=content)
-        return {"message": "已停用这条记忆" if forget else "已保存修订记录"}
+        return memory_action(knowledge, room, action, body)
 
 
 def learning_status(db, data, worker=None):

@@ -4,6 +4,10 @@ from __future__ import annotations
 import re
 import unicodedata
 
+# 旧库清空过记录后可能复用消息号。所属账号和群仍由各查询分别限定。
+SOURCE_MESSAGE = """m.id=s.message_id AND m.sender_id=s.speaker_id
+                    AND replace(m.received_at,'+00:00','Z')=replace(s.source_time,'+00:00','Z')"""
+
 
 def norm(value):
     text = unicodedata.normalize("NFKC", str(value or "")).casefold()
@@ -29,7 +33,8 @@ def learning_limits(knowledge, room, senders):
 
 
 def original_rows(knowledge, room, item_id):
-    return knowledge.connection().execute("""
-        SELECT m.id,m.text FROM knowledge_sources s JOIN messages m ON m.id=s.message_id
-        WHERE s.item_id=? AND m.account=? AND m.room=? ORDER BY m.id DESC LIMIT 12
+    return knowledge.connection().execute(f"""
+        SELECT m.id,m.text FROM knowledge_sources s JOIN knowledge_items i ON i.id=s.item_id
+        JOIN messages m ON {SOURCE_MESSAGE} AND m.account=i.account AND m.room=i.room
+        WHERE s.item_id=? AND i.account=? AND i.room=? ORDER BY m.id DESC LIMIT 12
     """, (item_id, knowledge.account, room)).fetchall()

@@ -23,6 +23,7 @@ class ConversationHistory:
         self.members = members
         self._active_day = None
         self._reply_windows = {}
+        self._legacy_cursor = 0
 
     @property
     def _lock(self):
@@ -44,6 +45,10 @@ class ConversationHistory:
                     (members.account, day)).fetchone()[0] >= len(members.groups):
                 return False
             with members.transaction() as db:
+                # 旧版清空后可能只剩学习游标。纯成员库没有这张表，首次打开才需要核对。
+                if self._active_day is None and db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_cursors'").fetchone():
+                    self._legacy_cursor = db.execute("SELECT COALESCE(MAX(cursor_id),0) FROM memory_cursors").fetchone()[0]
                 for room in members.groups:
                     previous = db.execute("SELECT local_day FROM chat_buffers WHERE account=? AND room=?",
                                           (members.account, room)).fetchone() if members.daily_clear else None
@@ -54,11 +59,21 @@ class ConversationHistory:
                     if members.daily_clear:
                         if previous is not None and day != previous[0]:
                             members.outbound.scrub(db, room, old_generations_only=True)
-                        db.execute("""DELETE FROM messages WHERE account=? AND room=?
-                            AND replace(received_at,'+00:00','Z')<?""",
-                                   (members.account, room, iso_utc(start)))
+                        self._delete_messages(db, room, before=start)
             self._active_day = day
             return True
+
+    def _delete_messages(self, db, room, *, before=None):
+        args = (self.members.account, room)
+        where = "account=? AND room=?"
+        if before:
+            where += " AND replace(received_at,'+00:00','Z')<?"
+            args += (before,)
+        # 先记住被删除的最大消息号，防止 SQLite 重用编号导致旧来源指向新消息。
+        db.execute(f"""UPDATE chat_buffers SET context_floor=MAX(context_floor,
+            (SELECT COALESCE(MAX(id),0) FROM messages WHERE {where})) WHERE account=? AND room=?""",
+                   (*args, self.members.account, room))
+        return db.execute("DELETE FROM messages WHERE " + where, args).rowcount
 
     def clear(self, room):
         members = self.members
@@ -68,8 +83,7 @@ class ConversationHistory:
             self.rollover()
             with members.transaction() as db:
                 members.outbound.scrub(db, room)
-                count = db.execute("DELETE FROM messages WHERE account=? AND room=?",
-                                   (members.account, room)).rowcount
+                count = self._delete_messages(db, room)
                 db.execute("UPDATE chat_buffers SET generation=generation+1 WHERE account=? AND room=?",
                            (members.account, room))
             if diag.active():
@@ -248,16 +262,25 @@ class ConversationHistory:
             if quote.get("svrid") and quote["svrid"] != "0":
                 parent = db.execute("""SELECT id FROM messages WHERE account=? AND room=? AND context_message_id=?""",
                                     (members.account, message.chat_id, quote["svrid"])).fetchone()
-            result = db.execute("""INSERT OR IGNORE INTO messages
-                (account,room,sender_id,text,received_at,session_id,sequence,is_self,bot_generated,context_message_id,
-                 context_kind,reply_to) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (members.account, message.chat_id, message.sender_id, message.text,
-                 now, message.session_id, message.sequence,
-                 int(message.is_self and message.sender_id == members.account), 0,
-                 native_id if native_id and native_id != "0" else None, kind, parent["id"] if parent else 0))
+            inserted = self.insert_observed(db, message.chat_id, message.sender_id, message.text,
+                now, message.session_id, message.sequence, is_self=message.is_self and message.sender_id == members.account,
+                bot_generated=False, native_id=native_id if native_id and native_id != "0" else None,
+                kind=kind, reply_to=parent["id"] if parent else 0)
             if native_id:
                 members.outbound.link_observation(db,message.chat_id,native_id)
-            return result.rowcount > 0
+            return inserted
+
+    def insert_observed(self, db, room, sender, text, stamp, session, sequence, *,
+                        is_self, bot_generated, native_id, kind, reply_to):
+        """文本和语音共用编号空间，两个 MAX 取索引末项，分配和写入在同一条 SQL 完成。"""
+        return db.execute("""INSERT OR IGNORE INTO messages
+            (id,account,room,sender_id,text,received_at,session_id,sequence,is_self,bot_generated,
+             context_message_id,context_kind,reply_to)
+            VALUES(1 + MAX(?, (SELECT COALESCE(MAX(id),0) FROM messages),
+                               (SELECT COALESCE(MAX(context_floor),0) FROM chat_buffers)),
+                   ?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (self._legacy_cursor, self.members.account, room, sender, text, stamp, session, sequence,
+             int(is_self), int(bot_generated), native_id, kind, reply_to)).rowcount > 0
 
     def context_text(self, room, message_id):
         members = self.members
@@ -447,7 +470,7 @@ class ConversationHistory:
             self.rollover()
             with members.transaction() as db:
                 members.outbound.scrub(db, room)
-                db.execute("UPDATE chat_buffers SET generation=generation+1,context_floor=? WHERE account=? AND room=?",
+                db.execute("UPDATE chat_buffers SET generation=generation+1,context_floor=MAX(context_floor,?) WHERE account=? AND room=?",
                            (self.latest_id(room), members.account, room))
         if diag.active():
             scope = diag.scope_ref(members.account, room)

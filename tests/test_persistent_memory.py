@@ -369,20 +369,17 @@ class MemoryTests(unittest.TestCase):
     def test_group_memory_needs_three_messages_two_speakers(self):
         kb = self.kb()
         group = kb.group_entity(ROOM)
-        first = self.record("这是群梗：摸鱼", sender=CAT, sequence=1)
-        second = self.record("又开始摸鱼了", sender=OTHER, sequence=2)
-        first_id, second_id = self.store.message_id(first), self.store.message_id(second)
+        self.record("这是群梗：摸鱼", sender=CAT, sequence=1)
+        self.record("又开始摸鱼了", sender=OTHER, sequence=2)
         with kb.lock, kb.connection():
             item = kb.put(ROOM, group["id"], "摸鱼梗", "群内玩笑", "本群把偷懒叫摸鱼",
-                          sources=[{"id": first_id, "sender_id": CAT, "received_at": "2026-10-10"},
-                                   {"id": second_id, "sender_id": OTHER, "received_at": "2026-10-10"}])
+                          sources=self.store.recent_rows(ROOM, limit=2))
         self.assertEqual(kb.search(ROOM, "摸鱼"), [])
         self.assertEqual(kb.admin_item(ROOM, item)["status"], "candidate")
-        third = self.record("摸鱼摸鱼", sender=CAT, sequence=3)
-        third_id = self.store.message_id(third)
+        self.record("摸鱼摸鱼", sender=CAT, sequence=3)
         with kb.lock, kb.connection():
             kb.put(ROOM, group["id"], "摸鱼梗", "群内玩笑", "本群把偷懒叫摸鱼",
-                    sources=[{"id": third_id, "sender_id": CAT, "received_at": "2026-10-10"}])
+                    sources=self.store.recent_rows(ROOM, limit=1))
         self.assertEqual(len(kb.search(ROOM, "摸鱼")), 1)
         self.assertEqual(kb.admin_item(ROOM, item)["status"], "active")
 
@@ -471,21 +468,19 @@ class MemoryTests(unittest.TestCase):
             with self.subTest(day=day, sender=sender, state=state):
                 self.now = start + timedelta(days=day)
                 kb.archive_stale_candidates(ROOM)
-                message = self.record(text, sender=sender, sequence=day + 1)
+                self.record(text, sender=sender, sequence=day + 1)
                 with kb.lock, kb.connection():
                     item_id = kb.put(ROOM, group["id"], "公园", "群内玩笑", text,
-                                     sources=[{"id": self.store.message_id(message), "sender_id": sender,
-                                               "received_at": kb.now()}])
+                                     sources=self.store.recent_rows(ROOM, limit=1))
                 self.assertEqual(kb.admin_item(ROOM, item_id)["status"], state)
 
     def test_stale_group_candidates_are_archived_but_kept(self):
         kb = self.kb()
         group = kb.group_entity(ROOM)
-        msg = self.record("只有一条证据")
-        msg_id = self.store.message_id(msg)
+        self.record("只有一条证据")
         with kb.lock, kb.connection():
             item = kb.put(ROOM, group["id"], "孤立梗", "群内玩笑", "只有一条证据的梗",
-                          sources=[{"id": msg_id, "sender_id": CAT, "received_at": "2026-10-10"}])
+                          sources=self.store.recent_rows(ROOM, limit=1))
         self.assertEqual(kb.admin_item(ROOM, item)["status"], "candidate")
         with kb.lock, kb.connection() as db:
             db.execute("UPDATE knowledge_items SET updated_at='2026-01-01T00:00:00+00:00' WHERE id=?", (item,))
@@ -498,18 +493,16 @@ class MemoryTests(unittest.TestCase):
     def test_new_evidence_refreshes_group_candidate_and_prevents_archive(self):
         kb = self.kb()
         group = kb.group_entity(ROOM)
-        first = self.record("第一条证据", sender=CAT, sequence=1)
+        self.record("第一条证据", sender=CAT, sequence=1)
         with kb.lock, kb.connection():
             item = kb.put(ROOM, group["id"], "持续话题", "群内玩笑", "持续有证据的话题",
-                          sources=[{"id": self.store.message_id(first), "sender_id": CAT,
-                                    "received_at": "2026-10-10"}])
+                          sources=self.store.recent_rows(ROOM, limit=1))
         with kb.lock, kb.connection() as db:
             db.execute("UPDATE knowledge_items SET updated_at='2026-01-01T00:00:00+00:00' WHERE id=?", (item,))
-        second = self.record("第二条证据", sender=OTHER, sequence=2)
+        self.record("第二条证据", sender=OTHER, sequence=2)
         with kb.lock, kb.connection():
             kb.put(ROOM, group["id"], "持续话题", "群内玩笑", "持续有证据的话题",
-                   sources=[{"id": self.store.message_id(second), "sender_id": OTHER,
-                             "received_at": "2026-10-10"}])
+                   sources=self.store.recent_rows(ROOM, limit=1))
         refreshed = kb.admin_item(ROOM, item)
         self.assertNotEqual(refreshed["updated_at"], "2026-01-01T00:00:00+00:00")
         self.assertEqual(refreshed["status"], "candidate")
@@ -518,20 +511,18 @@ class MemoryTests(unittest.TestCase):
     def test_archived_group_candidate_revives_with_new_evidence(self):
         kb = self.kb()
         group = kb.group_entity(ROOM)
-        first = self.record("旧证据", sender=CAT, sequence=1)
+        self.record("旧证据", sender=CAT, sequence=1)
         with kb.lock, kb.connection():
             item = kb.put(ROOM, group["id"], "复活话题", "群内玩笑", "曾被归档的话题",
-                          sources=[{"id": self.store.message_id(first), "sender_id": CAT,
-                                    "received_at": "2026-10-10"}])
+                          sources=self.store.recent_rows(ROOM, limit=1))
         with kb.lock, kb.connection() as db:
             db.execute("UPDATE knowledge_items SET updated_at='2026-01-01T00:00:00+00:00' WHERE id=?", (item,))
         self.assertEqual(kb.archive_stale_candidates(ROOM), 1)
         self.assertEqual(kb.admin_item(ROOM, item)["status"], "archived")
-        second = self.record("新证据", sender=OTHER, sequence=2)
+        self.record("新证据", sender=OTHER, sequence=2)
         with kb.lock, kb.connection():
             kb.put(ROOM, group["id"], "复活话题", "群内玩笑", "曾被归档的话题",
-                   sources=[{"id": self.store.message_id(second), "sender_id": OTHER,
-                             "received_at": "2026-10-10"}])
+                   sources=self.store.recent_rows(ROOM, limit=1))
         self.assertEqual(kb.admin_item(ROOM, item)["status"], "candidate")
         self.assertEqual(kb.archive_stale_candidates(ROOM), 0)
 
