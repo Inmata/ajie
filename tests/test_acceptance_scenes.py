@@ -34,7 +34,7 @@ class TestSyntheticScenes(unittest.TestCase):
         self.assertFalse(expectation_met("text_reply", []))
         self.assertFalse(expectation_met("text_reply", bubbles + [{"medium": "voice"}]))
 
-    def replay(self, cases, *, captured=False):
+    def replay(self, cases, *, captured=False, width=1):
         with TemporaryDirectory() as folder:
             base = Path(folder)
             manifest = base / "question.json"
@@ -46,8 +46,8 @@ from tools.acceptance import replay, series
 d = Path(sys.argv[1])
 with series.fixture(d, require_previous=False) as (config, name):
     replay.main(["--source", ".", "--out", str(d / "replay"), "--manifest", str(d / "question.json"),
-                 "--limit", sys.argv[3], "--gateway-config", str(config)], offline_gateway=True, series=sys.argv[2]=="1")
-""", str(base), str(int(captured)), str(len(cases))], cwd=Path(__file__).resolve().parents[1],
+                 "--limit", sys.argv[3], "--batch-size", sys.argv[4], "--gateway-config", str(config)], offline_gateway=True, series=sys.argv[2]=="1")
+""", str(base), str(int(captured)), str(len(cases)), str(width)], cwd=Path(__file__).resolve().parents[1],
                 capture_output=True, text=True, encoding="utf8", timeout=90)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             events = [json.loads(line) for line in (base / "replay/events.jsonl").read_text("utf8").splitlines()]
@@ -110,7 +110,10 @@ with series.fixture(d, require_previous=False) as (config, name):
 
     def test_second_speaker_sees_actual_confirmed_reply_and_the_frozen_date(self):
         cases = [c for c in scenarios() if c["case_id"].startswith("KEEP15-")]
-        events = self.replay(cases, captured=True)
+        events = self.replay(cases, captured=True, width=3)
+        first_end = max(e["at_ns"] for e in events if e["kind"] == "received" and e["case_id"] == cases[0]["case_id"])
+        next_start = next(e["at_ns"] for e in events if e["kind"] == "ingress" and e["case_id"] == cases[1]["case_id"])
+        self.assertLess(first_end, next_start)
         answer = next(e["body"] for e in events if e["kind"] == "received" and e["purpose"] == "answer")
         first, second = [e["http_request"]["messages"][-1]["content"] for e in events if e.get("write_attempt")]
         self.assertIn(answer, second)

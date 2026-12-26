@@ -30,7 +30,7 @@ python -B -X utf8 -m eval.group_chat --split holdout --out .runtime/chat-holdout
 
 追问里的一句话可能带着错误前提。先看 A 姐上一轮究竟答了什么，再判断要不要认错。分别评她有没有弄错谁说的、能否接回眼前的问题。比如要求解释刚聊过的东西，允许说具体所指还不清楚，也要认出对方确实提过这个词。对话题没有唯一参考话术。GRP94 与 GRP124 在转入开发集后采用这个口径，原盲评记录保留。
 
-如已有本机冻结记录，可在上面的命令中加 `--local 本机取材目录`。开发集用 `development.jsonl` 和 `adaptation.json`，保留集用 `holdout.jsonl` 和 `review-sample.json`。这些文件只在本机保留。实际送进[双版本回放](../tools/acceptance/README.md)的清单只含虚构内容，选择 synthetic 组。同一段的各轮要按顺序在同一实例里跑完。两个版本固定相同模型与并发，先核对实际路由，再制作匿名评审包。
+如已有本机冻结记录，可在上面的命令中加 `--local 本机取材目录`。开发集用 `development.jsonl` 和 `adaptation.json`，保留集用 `holdout.jsonl` 和 `review-sample.json`。这些文件只在本机保留。实际送进[双版本回放](../tools/acceptance/README.md)的清单只含虚构内容，选择 synthetic 组。同一段的各轮要按顺序在同一实例里跑完。按批回放遇到同一段的下一轮时会先等上一轮收尾。群聊质量对比使用 `--batch-size 1`。两个版本固定相同模型与并发，先核对实际路由，再制作匿名评审包。
 
 ## 运行
 
@@ -182,6 +182,8 @@ prepare 可附加 --report out/report/report.json，或同时附加 --baseline-e
 ~~~json
 {"sample-1":"TIME01","sample-2":{"id":"ACK13","turn":2}}
 ~~~
+
+文字盲评只看有序回复、上下文和答题要求。事件类题可查看相对耗时和交付状态。绝对时间、路由和用量留在私有结果里，评审只领取对应轮的材料和空评分表。
 
 汇总 JSON 的 timings 保留两侧计时来源、起终点、进度、后台首答确认、实际接收首答、最后一段和缺口。分段及未定位耗时见 first_answer_coverage 和 final_answer_coverage。usage 分开汇总前台、后台学习、准备、失败、重试和回退的数值，重叠栏目不相加。只有原验收工具判为可配对时才列耗时差。比较性能前还需逐项核对冻结用例、并发、路由和计时边界。隔离收件端与微信收件人的测量单独解释。验收时间记录不自动给语义打分。
 

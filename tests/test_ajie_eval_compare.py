@@ -121,6 +121,29 @@ class CompareTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.paired(["KEEP01"])
 
+    def test_blind_reviews_hide_route_cost_and_wall_clock_but_keep_delivery_evidence(self):
+        cases = [self.dev[x] for x in ("KEEP01", "TIME01")]
+        data = {case["id"]: {"outputs": [{"kind": "answer", "text": "已送达", "at_ms": 203,
+                                         "duration_ms": 123}]} for case in cases}
+        metrics = {"first_answer_ms": 203, "ingress_ns": 9749803, "end_ns": 9952803, "state": "ok",
+                   "usage": {"foreground": {"input_tokens": 15843}}, "gaps": []}
+        timing = {(key, 1): {"candidate": metrics, "baseline": metrics} for key in data}
+        prepare(cases, data, data, self.out, timing)
+        for index in (1, 2):
+            for packet in rows(self.out / f"review-{index}.jsonl"):
+                for key in ("ingress_ns", "end_ns", "usage", "input_tokens", "15843", "9749803"):
+                    self.assertNotIn(key, str(packet))
+                for side in ("A", "B"):
+                    item = packet[side][0]
+                    if packet["turns"] == self.dev["TIME01"]["turns"]:
+                        self.assertEqual(item["measurement"]["first_answer_ms"], 203)
+                    else:
+                        self.assertNotIn("measurement", item)
+                        self.assertEqual(item["events"], [{"kind": "answer", "text": "已送达"}])
+        key = read(self.out / "key.json")
+        self.assertIsNone(key["cases"][1]["baseline"][0]["gap"])
+        self.assertEqual(key["timings"][0]["candidate"], metrics)
+
     def test_topic_transitions_style_axes_and_critical_error_take_priority(self):
         self.paired(["KEEP01", "ACK01", "TONE01"])
 

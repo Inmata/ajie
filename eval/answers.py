@@ -129,7 +129,7 @@ def evidence(items):
     return result
 
 
-def proof_gap(kind, output):
+def proof_gap(kind, output, timing):
     records = output["events"]
     refs = output["evidence"]
     if kind in {"audio", "media"}:
@@ -141,7 +141,6 @@ def proof_gap(kind, output):
         comparisons = [e["comparison"] for e in records if e["kind"] == "text_compare"]
         if comparisons:
             return "missing_text" if any(c["strict_match"] is None for c in comparisons) else None
-        timing = output.get("measurement", {})
         if (timing.get("ingress_ns") is not None and timing.get("end_ns") is not None
                 and timing.get("state") not in ("blocked", "evidence_gap", "receiver_evidence_missing")):
             return None
@@ -178,14 +177,23 @@ def inspect_turn(case, row, index, measurement, recorded):
     detail = item if isinstance(item, dict) else {}
     refs = evidence(row.get("evidence", [])) + evidence(detail.get("evidence", []))
     public = dict(events=events(item), evidence=refs)
-    if measurement:
-        public["measurement"] = measurement
     route = detail.get("route", row.get("route"))
     status = route_status(route, recorded or row.get("recorded") or detail.get("recorded"))
-    checks = dict(gap=proof_gap(case["kind"], public), route=status)
+    checks = dict(gap=proof_gap(case["kind"], public, measurement or {}), route=status)
     if detail and any(record.get("kind") in ("progress", "answer", "status")
                       for record in detail.get("events", [detail])):
         checks["delivery"] = delivery_facts(public["events"])
+    # 原始时间、词元与分段成本能暴露版本，存进私有计时结果即可。
+    if case["kind"] == "events":
+        if measurement:
+            public["measurement"] = {k: measurement[k] for k in (
+                "source", "state", "first_progress_ms", "first_backend_answer_ms", "first_answer_ms",
+                "final_answer_ms", "confirmed_answers", "unknown_receipts", "gaps",
+            ) if k in measurement}
+    else:
+        for event in public["events"]:
+            event.pop("at_ms", None)
+            event.pop("duration_ms", None)
     return public, checks
 
 

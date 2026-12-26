@@ -1004,7 +1004,10 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                     events.block(key, "缺少可核对的历史实质答复")
                 pending.append((key, expected))
                 batch += 1
-                if args.time_scale is None and batch == args.batch_size:
+                # 合成对话的追问依赖上一轮实际送达的内容，不能和它同时入站。
+                followup = (case.get("cohort") == "synthetic" and sequence < len(cases)
+                            and cases[sequence].get("room") == case["room"])
+                if args.time_scale is None and (batch == args.batch_size or followup):
                     if not wait_idle(app, args.timeout):
                         events.block(key, "隔离回放等待超时")
                         halted = "先前请求仍未退出隔离队列"
