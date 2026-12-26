@@ -279,12 +279,16 @@ class ManagementTest(unittest.TestCase):
             kb.link(ROOM,FRIEND,"测试人物",LOCAL_EDITOR,create_if_missing=True)
         source = self.temp / "old"
         source.mkdir()
-        database = source / "old.sqlite3"
+        profiles = source / "profiles"
+        profiles.mkdir()
+        database = profiles / "old.sqlite3"
         database.write_bytes(self.m.store.database.read_bytes())
-        bot = {"wechat_account":BOT,"backend":"native_text","maintenance":{"default_room":ROOM,
+        (source / "old.sqlite3").write_bytes(b"wrong database")
+        bot = {"wechat_account":BOT,"backend":"native_text","members_config_file":"profiles/members.json",
+               "maintenance":{"default_room":ROOM,
                "announcements":[{"id":"old123","text":"曾经的公告","room":ROOM}],"startup_greeting":{"room":ROOM}},
                "plugins":{"mention_chat":{"enabled":True}}}
-        for name, value in (("bot_config",bot),("members_config",{"database_file":"old.sqlite3","groups":{ROOM:[]}}),
+        for name, value in (("bot_config",bot),("profiles/members",{"database_file":"old.sqlite3","groups":{ROOM:[]}}),
                             ("llm_config",model_settings(self.m.store.path))):
             (source / (name+".json")).write_text(json.dumps(value),"utf8")
         prev = self.m.store.load()
@@ -293,6 +297,7 @@ class ManagementTest(unittest.TestCase):
         before = database.read_bytes()
         with patch("ajie.transfer.find_media",return_value={}):
             result = migrate(self.m.store,str(source),False)
+        self.assertGreater(result["before"]["knowledge_entities"], 0)
         self.assertEqual(result["before"],result["after"])
         self.assertEqual(before,database.read_bytes())
         self.assertFalse(self.m.store.load()["maintenance"].get("announcements"))

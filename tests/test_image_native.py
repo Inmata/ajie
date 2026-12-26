@@ -114,7 +114,7 @@ class NativeImageMappingTests(unittest.TestCase):
         from filehelper_service import ReceivedMediaMessageV4
         from text_service import NativeTextService
         self.ReceivedMediaMessageV4 = ReceivedMediaMessageV4
-        self.service = NativeTextService(pid=123, image_allowlist=())
+        self.service = NativeTextService(pid=123)
         self.service.router.set_account(SELF)
 
     def tearDown(self):
@@ -189,6 +189,15 @@ class NativeImageMappingTests(unittest.TestCase):
             rendered = repr(event)
             for secret in (AESKEY, "mid-key", "https://cdn/mid", "<msg", "<img"):
                 self.assertNotIn(secret, rendered)
+
+    def test_empty_selection_blocks_downloads_before_plugin_dispatch(self):
+        from text_service import NativeTextService
+        service = NativeTextService(pid=123, image_allowlist=[])
+        service.router.set_account(SELF)
+        service._ensure_image_receiver = lambda: self.fail("未获授权时不应创建图片接收器")
+        data = service._map_message(self.image_message(sender=GROUP, body=FRIEND + ":\n" + XML))
+        self.assertEqual(data["image_status"], "skipped")
+        self.assertIsNone(service._image_receiver)
 
     def test_image_allowlist_delivers_skipped_without_download(self):
         # 规范要求会话不在图片名单时投递 skipped：不下载，但插件能观察到原因。

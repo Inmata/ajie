@@ -188,7 +188,8 @@ def find_media(source, configured=None):
 
 def convert_legacy(root):
     old = ConfigStore(root / "bot_config.json").load()
-    members = read_json(source_path(root, old.get("members_config_file") or "members_config.json"))
+    members_path = source_path(root, old.get("members_config_file") or "members_config.json")
+    members = read_json(members_path)
     llm = read_json(source_path(root, old.get("llm_config_file", "llm_config.json")))
     if old.get("backend", "native_text") != "native_text" or not old.get("wechat_account"):
         raise ValueError("请选择固定账号的群聊机器人配置目录")
@@ -200,7 +201,10 @@ def convert_legacy(root):
         if key in members:
             data[key] = members[key]
     allowed = set(old.get("chat_allowlist") or data["groups"])
-    update_groups(data, [{"id": room, "enabled": room in allowed} for room in data["groups"]])
+    # 旧后端把显式空名单解释为不限，新实例始终受启用群范围约束。
+    images = set(old.get("image_allowlist") or data["groups"])
+    update_groups(data, [{"id": room, "enabled": room in allowed, "images": room in images}
+                         for room in data["groups"]])
     for key in ("memory", "hourly_chat", "text_send_delay"):
         data[key].update(old.get(key, {}))
     data["memory"].pop("seed_file", None)
@@ -232,9 +236,11 @@ def convert_legacy(root):
             ignored.append(name)
             continue
         data["plugins"][name] = options
-    if "stickers" not in data["plugins"]:
-        data["plugins"]["stickers"] = {"enabled": True}
     features = data["plugins"]
+    # 旧宿主默认加载已安装的插件，唯有主动发言要求明确开启。
+    for name in ("mention_chat", "chat_summary", "knowledge", "stickers", "idiom_chain", "proactive_chat"):
+        explicit = old.get("plugins", {}).get(name, {})
+        features.setdefault(name, {})["enabled"] = explicit.get("enabled", name != "proactive_chat")
     use_tools = features["mention_chat"].get("tools", {}).pop("enabled", True)
     proactive = features["proactive_chat"]
     legacy_rooms = proactive.pop("rooms", [])
@@ -245,13 +251,14 @@ def convert_legacy(root):
             proactive["enabled"] = False
     if data["history_enabled"]:
         for name in ("vision", "web_search", "image_generation", "cold_reply", "memory_recall", "voice_reply",
-                     "voice_recognition", "song_request"):
+                     "song_request"):
             enabled = features["mention_chat"].get("enabled", True)
             if name in {"vision", "web_search"}:
                 enabled = enabled and use_tools
-            if name in {"voice_recognition", "song_request"}:
-                enabled = enabled and ("asr" if name == "voice_recognition" else "songs") in media
+            if name == "song_request":
+                enabled = enabled and "songs" in media
             features[name] = {"enabled": enabled}
+        features["voice_recognition"] = {"enabled": "asr" in media}
         repeat_keys = ("enabled", "include_rooms", "exclude_rooms", "quiet_seconds", "max_wait_seconds",
                        "start_hour", "end_hour", "mention_aliases")
         features["repeat"] = {key: proactive[key] for key in repeat_keys if key in proactive}
@@ -260,7 +267,7 @@ def convert_legacy(root):
             features.setdefault(key, {})["enabled"] = False
     if not data["history_enabled"] or data["daily_clear"]:
         data["memory"]["enabled"] = data["hourly_chat"]["enabled"] = False
-    database = source_path(root, members.get("database_file", ".runtime/member_data.sqlite3"))
+    database = source_path(root, members_path.parent / members.get("database_file", ".runtime/member_data.sqlite3"))
     notices = maintenance.get("announcements", [])
     reused = "、".join(label for kind, (_, label) in LEGACY_MEDIA.items() if kind in media)
     details = [f"已启用 {len(data['groups'])} 个群，另有 {len(data['inactive_groups'])} 个停用群",
@@ -269,6 +276,12 @@ def convert_legacy(root):
     missing = [label for kind, (_, label) in LEGACY_MEDIA.items() if kind not in media]
     if missing:
         details.append("未找到可迁移的" + "、".join(missing) + "，可在新实例中手动设置这些目录")
+    if old.get("wechat_pid"):
+        details.append("将按账号连接微信，原进程号仅在旧进程有效。如需指定，可在微信设置中重新选择")
+    if not data["history_enabled"] and features["mention_chat"]["enabled"]:
+        details.append("聊天记录已关闭。新版仍会回复单条艾特，启动前可在插件中心关闭艾特对话")
+    if "image_allowlist" in old:
+        details.append(f"已启用群中允许下载图片的群有 {len(images & data['groups'].keys())} 个，可在群与成员中调整")
     if ignored:
         details.append("以下额外插件需自行审查后安装 " + "、".join(ignored))
     return data, database, details

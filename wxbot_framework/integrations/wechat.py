@@ -105,6 +105,14 @@ class NativeFileHelperBackend:
         return self.raw.stop()
 
 
+def image_rooms(config):
+    rooms = config.get("chat_allowlist")
+    images = config.get("image_allowlist", rooms)
+    if rooms is None:
+        return images
+    return frozenset(rooms).intersection(images)
+
+
 class NativeTextBackend(NativeFileHelperBackend):
     def stop(self):
         result = self.raw.stop()
@@ -124,8 +132,6 @@ class NativeTextBackend(NativeFileHelperBackend):
         if str(native) not in sys.path:
             sys.path.insert(0, str(native))
         from text_service import NativeTextService
-        # 图片目录可按配置覆盖；未配置图片名单时沿用群收发名单，避免下载名单外的图片。
-        image_allowlist = config.get("image_allowlist", config.get("chat_allowlist", ()))
         model = Path(config.get("media", {}).get("asr") or Path(root) / ".runtime/voice-asr")
         self._owns_transcriber = transcriber is None and "ajie_version" not in config
         if self._owns_transcriber and voice_rooms and (model / "model.int8.onnx").is_file() and (model / "tokens.txt").is_file():
@@ -137,7 +143,7 @@ class NativeTextBackend(NativeFileHelperBackend):
                 logger.info("本机群语音转写已启用")
         self.raw = NativeTextService(pid=config.get("wechat_pid"), account=config.get("wechat_account"),
                                      media_directory=config.get("image_directory"),
-                                     image_allowlist=image_allowlist or (),
+                                     image_allowlist=image_rooms(config),
                                      voice_rooms=voice_rooms, transcriber=transcriber, trace_rooms=trace_rooms,
                                      preserve_reports=False)
         self.session_id = uuid.uuid4().hex

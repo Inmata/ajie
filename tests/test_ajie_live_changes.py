@@ -156,18 +156,51 @@ class LiveChanges(unittest.TestCase):
         self.assertEqual(starts.call_count, 1)
         self.assertEqual(self.m.runtime.app.memory_worker.extractor.model, "test/new-main")
 
-    def migrate(self, **plugins):
+    def migrate(self, *, bot_options=None, **plugins):
         source = self.temp / "old"
         source.mkdir()
-        bot = {"wechat_account": fixture.BOT, "backend": "native_text", "plugins": plugins}
+        bot = {"wechat_account": fixture.BOT, "backend": "native_text", "plugins": plugins, **(bot_options or {})}
         members = {"database_file": "missing.db", "groups": {fixture.ROOM: [], fixture.OFF: []}, "history_enabled": True}
         for name, data in (("bot_config", bot), ("members_config", members),
                            ("llm_config", model_settings(self.m.store.path))):
             (source / f"{name}.json").write_text(json.dumps(data), encoding="utf8")
-        with patch("ajie.transfer.find_media", return_value={}):
-            self.api({"action": "migrate", "path": str(source), "preview": False})
+        self.api({"action": "migrate", "path": str(source), "preview": False})
         self.start()
         return self.m.runtime.app
+
+    def test_import_preserves_omitted_enabled_flags_without_starting_unsolicited_messages(self):
+        app = self.migrate(idiom_chain={"target_rounds": 20}, proactive_chat={"quiet_seconds": 8},
+                           stickers={"enabled": False})
+        for name in ("knowledge", "idiom_chain", "chat_summary"):
+            self.assertTrue(app.plugins.is_active(name), name)
+        for name in ("stickers", "proactive_chat", "repeat"):
+            self.assertFalse(app.plugins.is_active(name), name)
+        self.assertFalse(self.receiver.messages)
+
+    def test_import_keeps_voice_transcription_without_mentions(self):
+        paths = self.media("本地转写")
+        app = self.migrate(bot_options={"media": {"asr": paths["media.asr"]}},
+                           mention_chat={"enabled": False})
+        self.assertFalse(app.plugins.is_active("mention_chat"))
+        self.assertTrue(app.plugins.has_feature("media.asr", room=fixture.ROOM))
+
+    def test_import_keeps_images_limited_after_renaming_and_switching_rooms(self):
+        from wxbot_framework.integrations.wechat import NativeTextBackend
+        self.migrate(bot_options={"image_allowlist": [fixture.OFF]})
+        groups = self.m.state()["groups"]
+        self.assertEqual({g["id"]: g["images"] for g in groups}, {fixture.ROOM: False, fixture.OFF: True})
+        self.save({}, groups=[dict(g, name="改名") for g in groups])
+        with self.assertRaisesRegex(ValueError, "停止"):
+            self.save({}, groups=[dict(g, images=True) for g in groups])
+        self.api({"action": "stop"})
+        self.save({}, groups=[dict(g, enabled=g["id"] == fixture.ROOM) for g in groups])
+        def allowed():
+            return NativeTextBackend(Path(__file__).resolve().parents[1], self.m.store.load()).raw.image_allowlist
+        self.assertEqual(allowed(), frozenset())
+        self.save({}, groups=[dict(g, enabled=True) for g in self.m.state()["groups"]])
+        self.assertEqual(allowed(), frozenset({fixture.OFF}))
+        self.save({}, groups=[dict(g, images=True) for g in groups])
+        self.assertEqual(allowed(), frozenset({fixture.ROOM, fixture.OFF}))
 
     def test_import_maps_legacy_tool_switch_without_leaving_hidden_veto(self):
         app = self.migrate(mention_chat={"enabled": True, "tools": {"enabled": False, "vision_threshold": 0.8}})

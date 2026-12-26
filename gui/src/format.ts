@@ -44,5 +44,5 @@ export function runtime(state: State) {
 }
 
 export const roomName = (room: Room) => room.name || room.id
-export const trimRoom = ({id, name, enabled}: Room): Room => ({id, name, enabled})
+export const trimRoom = ({id, name, enabled, images}: Room): Room => ({id, name, enabled, images})
 export const idPattern = '[0-9]+@chatroom'

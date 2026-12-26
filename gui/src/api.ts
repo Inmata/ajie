@@ -45,7 +45,7 @@ export type Plugin = {
   exclude_rooms: string[]
 }
 
-export type Room = {id: string; name: string; enabled: boolean}
+export type Room = {id: string; name: string; enabled: boolean; images: boolean}
 export type Task = {
   id: string
   time: string

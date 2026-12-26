@@ -96,7 +96,7 @@ class NativeTextService(NativeFileHelperService):
     _message_type = ReceivedTextMessageV2
     _run = staticmethod(run_text)
 
-    def __init__(self, *, account=None, media_directory=None, image_allowlist=(),
+    def __init__(self, *, account=None, media_directory=None, image_allowlist=None,
                  voice_rooms=(), transcriber=None, trace_rooms=(), **options):
         super().__init__(**options)
         # 启动前按已编译 DLL 的实际导出选定接收协议；V4 未编译时退回 V3/V2。
@@ -117,7 +117,7 @@ class NativeTextService(NativeFileHelperService):
         self.mention_messages = 0
         self.image_messages = 0
         self.media_directory = Path(media_directory or Path(__file__).resolve().parent.parent / ".runtime/images")
-        self.image_allowlist = frozenset(image_allowlist)
+        self.image_allowlist = None if image_allowlist is None else frozenset(image_allowlist)
         self.voice_rooms = frozenset(voice_rooms)
         self.trace_rooms = frozenset(trace_rooms)
         self.transcriber = transcriber
@@ -470,7 +470,7 @@ class NativeTextService(NativeFileHelperService):
         data["image_metadata"] = {}
         data["image_quality"] = "unknown"
         self.image_messages += 1
-        enabled = not self.image_allowlist or data["chat_id"] in self.image_allowlist
+        enabled = self.image_allowlist is None or data["chat_id"] in self.image_allowlist
         if not enabled:
             # 会话不在图片名单：不下载，也不把内部 XML 交给插件；按规范投递 skipped 说明原因。
             data["image_status"] = "skipped"

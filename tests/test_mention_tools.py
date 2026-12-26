@@ -225,7 +225,7 @@ class NativeIndexTests(unittest.TestCase):
         from filehelper_service import ReceivedMediaMessageV4
         from text_service import NativeTextService
         self.message_type = ReceivedMediaMessageV4
-        self.service = NativeTextService(pid=123, image_allowlist=())
+        self.service = NativeTextService(pid=123)
         self.service.router.set_account(ROBOT)
         RECENT_IMAGES.clear()
         self.addCleanup(RECENT_IMAGES.clear)

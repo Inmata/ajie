@@ -49,8 +49,8 @@ export function makeState(overrides: Partial<State> = {}): State {
       'members.history_enabled': false, 'memory.enabled': true, 'media.songs': '', 'test.extra': 3,
     },
     groups: [
-      {id: roomId, name: '测试一群', enabled: true, members: 1},
-      {id: otherId, name: '测试二群', enabled: false, members: 0},
+      {id: roomId, name: '测试一群', enabled: true, images: true, members: 1},
+      {id: otherId, name: '测试二群', enabled: false, images: false, members: 0},
     ],
     plugins: [plugin],
     tasks: [{

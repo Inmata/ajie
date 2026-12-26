@@ -154,6 +154,7 @@ def draft_check(page, app, receiver, picture):
     form = page.get_by_role("dialog", name="编辑群聊")
     form.get_by_label("群名称").fill("周末一起去看展 · 春季场")
     form.get_by_role("switch", name="启用此群").check()
+    form.get_by_role("switch", name="接收群图片").uncheck()
     save = button(form, "保存群聊")
     expect(save).to_be_disabled()
     page.set_viewport_size(PHONE)
@@ -165,7 +166,7 @@ def draft_check(page, app, receiver, picture):
     save.click()
     expect(form).to_have_count(0)
     group = next(g for g in app.state()["groups"] if g["id"] == OTHER)
-    assert group["enabled"] and group["name"] == "周末一起去看展 · 春季场"
+    assert group["enabled"] and not group["images"] and group["name"] == "周末一起去看展 · 春季场"
     assert not receiver.messages and not app.state()["running"]
     page.set_viewport_size(DESKTOP)
     print("账号和群聊两种停机草稿、取消停止、确认停止后继续保存与小屏检查通过")

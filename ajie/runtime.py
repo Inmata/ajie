@@ -13,7 +13,7 @@ from wxbot_framework.app.bootstrap import open_knowledge
 from wxbot_framework.app.checks import check_runtime, check_plugins
 from wxbot_framework.app.runtime import BotApplication
 from wxbot_framework.feature_config import feature_options
-from wxbot_framework.integrations.wechat import TEXT_CAPABILITIES
+from wxbot_framework.integrations.wechat import TEXT_CAPABILITIES, image_rooms
 from wxbot_framework.locking import InstanceLock
 from wxbot_framework.messaging.pacing import TextSendDelay
 from wxbot_framework.plugin_engine.manager import PluginManager
@@ -174,7 +174,7 @@ class Runtime:
                 old = self.store.load()
                 data = self.store.prepare(revision, changes, groups)
                 changed = {k for k in changes if read_field(data, k) != read_field(old, k)}
-                scope_changed = data["groups"] != old["groups"]
+                scope_changed = data["groups"] != old["groups"] or image_rooms(data) != image_rooms(old)
                 if scope_changed or any(FIELDS[key]["apply"] == "stop" for key in changed):
                     raise ValueError("更换账号、群收发范围或记录权限前，请先停止机器人")
                 if not changed and data == old:

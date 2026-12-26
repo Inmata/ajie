@@ -393,6 +393,9 @@ it('群名可运行中编辑，群收发范围修改保留到停止后再保存'
   await click('编辑群聊')
   await enter('#room-name', '测试群改名')
   expect(button('保存群聊').disabled).toBe(false)
+  element('#room-edit .field input[role="switch"]').click()
+  await settle()
+  expect(button('保存群聊').disabled).toBe(true)
   element('#room-edit [role="switch"]').click()
   await settle()
   expect(button('保存群聊').disabled).toBe(true)
@@ -401,7 +404,7 @@ it('群名可运行中编辑，群收发范围修改保留到停止后再保存'
   expect(calls('save')).toHaveLength(0)
   expect(element<HTMLInputElement>('#room-name').value).toBe('测试群改名')
   await click('保存群聊')
-  expect(calls('save')[0]?.groups).toContainEqual({id: roomId, name: '测试群改名', enabled: false})
+  expect(calls('save')[0]?.groups).toContainEqual({id: roomId, name: '测试群改名', enabled: false, images: false})
 })
 
 it('安装可信插件需要勾选、核对来源和明确确认', async () => {
@@ -706,9 +709,9 @@ it('添加群默认停用，停用时不加载资料，启用后只提交群配�
   expect(calls('people').at(-1)?.room).toBe(id)
   expect(calls('save')[1]).toEqual({
     action: 'save', revision: 'r2', changes: {}, groups: [
-      {id: roomId, name: '测试一群', enabled: true},
-      {id: otherId, name: '测试二群', enabled: false},
-      {id, name: '虚构群', enabled: true},
+      {id: roomId, name: '测试一群', enabled: true, images: true},
+      {id: otherId, name: '测试二群', enabled: false, images: false},
+      {id, name: '虚构群', enabled: true, images: true},
     ],
   })
   await click('移除群聊')

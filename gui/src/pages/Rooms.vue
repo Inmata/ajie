@@ -19,11 +19,14 @@ const edit = ref<Room>()
 const original = ref('')
 const revision = ref('')
 const duplicate = computed(() => !original.value && state.value.groups.some(group => group.id === edit.value?.id))
-const editNeedsStop = computed(() => state.value.running && !!edit.value &&
-  edit.value.enabled !== !!state.value.groups.find(group => group.id === original.value)?.enabled)
+const editNeedsStop = computed(() => {
+  if (!state.value.running || !edit.value) return false
+  const current = state.value.groups.find(group => group.id === original.value)
+  return edit.value.enabled !== !!current?.enabled || (edit.value.enabled && edit.value.images !== current?.images)
+})
 
 function open(group?: Room) {
-  edit.value = group ? trimRoom(group) : {id: '', name: '', enabled: false}
+  edit.value = group ? trimRoom(group) : {id: '', name: '', enabled: false, images: true}
   original.value = group?.id || ''
   revision.value = state.value.revision
 }
@@ -93,7 +96,7 @@ async function remove() {
         <div class="row wrap">
           <div class="grow">
             <h2>{{ roomName(selected) }}</h2>
-            <small>{{ selected.id }} · {{ selected.enabled ? '已启用' : '已停用' }}</small>
+            <small>{{ selected.id }} · {{ selected.enabled ? '已启用' : '已停用' }}{{ !selected.images ? ' · 不下载图片' : '' }}</small>
           </div>
           <button @click="open(selected)"><Pencil/>编辑群聊</button>
           <button class="icon negative" aria-label="移除群聊" :disabled="pending.has('save') || (state.running && selected.enabled)"
@@ -126,6 +129,10 @@ async function remove() {
         <input id="room-name" v-model.trim="edit.name" maxlength="128" placeholder="留空显示群 ID">
       </div>
       <label class="check"><input v-model="edit.enabled" type="checkbox" class="toggle" role="switch">启用此群</label>
+      <div class="field">
+        <label class="check"><input v-model="edit.images" type="checkbox" class="toggle" role="switch">接收群图片</label>
+        <small>只在本群启用时生效。关闭后不下载新图片，文字消息照常接收。</small>
+      </div>
       <div v-if="editNeedsStop" class="callout room-pause row wrap">
         <span class="grow">请先停止服务。群聊草稿会保留，停止后可继续编辑并保存。</span>
         <RuntimeControls stop-only/>

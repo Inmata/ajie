@@ -79,8 +79,9 @@ def defaults():
 
 
 def groups_view(data):
+    images = data.get("image_allowlist", data["group_names"])
     return [{"id": room, "name": data["group_names"].get(room) or room,
-             "enabled": room in data["groups"], "members": len(profiles)}
+             "enabled": room in data["groups"], "images": room in images, "members": len(profiles)}
             for room, profiles in (data["groups"] | data["inactive_groups"]).items()]
 
 
@@ -88,7 +89,7 @@ def update_groups(data, groups):
     if not isinstance(groups, list):
         raise ValueError("需要提供群列表")
     current = data["groups"] | data["inactive_groups"]
-    names, active, inactive = {}, {}, {}
+    names, active, inactive, images = {}, {}, {}, []
     for item in groups:
         if not isinstance(item, dict) or type(item.get("enabled")) is not bool:
             raise ValueError("每个群需要明确启用或停用")
@@ -97,12 +98,18 @@ def update_groups(data, groups):
             raise ValueError("群 ID 应为数字加 @chatroom")
         if room in names:
             raise ValueError("同一群不能重复添加")
+        allow_images = item.get("images", room not in current or room in data.get("image_allowlist", current))
+        if type(allow_images) is not bool:
+            raise ValueError("请明确是否接收群图片")
+        if allow_images:
+            images.append(room)
         name = item.get("name", "")
         if not isinstance(name, str) or len(name.strip()) > 128:
             raise ValueError("群名称应为 128 字以内的文字")
         names[room] = name.strip() or room
         (active if item["enabled"] else inactive)[room] = current.get(room, [])
-    data.update(group_names=names, groups=active, inactive_groups=inactive, chat_allowlist=list(active))
+    data.update(group_names=names, groups=active, inactive_groups=inactive, chat_allowlist=list(active),
+                image_allowlist=images)
 
 
 def public_settings(data):
