@@ -73,9 +73,9 @@ async function toggle(item: Plugin) {
           <span class="plugin-copy grow">
             <span class="row wrap">
               <strong>{{ item.title }}</strong>
-              <small>{{ item.category }}{{ item.source === 'local' ? ' · 本地' : '' }}</small>
+              <small>{{ item.category }}{{ item.source === 'local' && item.category !== '本地' ? ' · 本地' : '' }}</small>
             </span>
-            <small class="block">{{ item.description }}</small>
+            <small class="plugin-description" :title="item.description">{{ item.description }}</small>
             <small v-if="item.error" class="negative block">{{ item.error }}</small>
             <small v-else-if="item.missing.length" class="block" :class="{negative: item.enabled}">
               {{ item.enabled ? '缺少 ' : '启用前需要 ' }}{{ item.missing.join('、') }}

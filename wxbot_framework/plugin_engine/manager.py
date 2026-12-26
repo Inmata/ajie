@@ -488,6 +488,26 @@ class PluginManager:
                     continue
                 record.enqueue(message)
 
+    def _busy(self, name, record):
+        retiring = self._retiring.get(name)
+        return bool((retiring and retiring.thread.is_alive()) or (record and record.active and record.busy()))
+
+    def activity(self):
+        """仅查看已加载的实例。状态变化时由管理台重新取完整清单，计数不触发扫描。"""
+        with self._changes:
+            states = {}
+            counts = {}
+            for name in self.records.keys() | self._retiring.keys():
+                record = self.records.get(name)
+                try:
+                    busy = self._busy(name, record)
+                except (Exception, SystemExit) as problem:
+                    busy = str(problem)
+                states[name] = (busy, bool(record and record.active), record.last_error if record else "")
+                if record:
+                    counts[name] = dict(handled=record.handled, dropped=record.dropped, errors=record.errors)
+            return (states, self.load_errors), counts
+
     def status(self):
         with self._changes:
             specs = self.discover()
@@ -504,9 +524,9 @@ class PluginManager:
                 missing_dependencies = sorted(dependencies - participants.keys())
                 options = copy.deepcopy(self.config.get("plugins", {}).get(name, {}))
                 error = errors.get(name, "")
-                busy = name in self._retiring and self._retiring[name].thread.is_alive()
+                busy = False
                 try:
-                    busy = busy or bool(active and record.busy())
+                    busy = self._busy(name, record)
                     if spec:
                         options = validate_options(spec, options)
                 except (Exception, SystemExit) as problem:

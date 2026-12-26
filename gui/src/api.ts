@@ -62,6 +62,9 @@ export type Task = {
 
 export type State = {
   version: string
+  profile: number
+  plugin_version: number
+  log_version: number
   configured: boolean
   theme: Theme
   revision: string
@@ -122,6 +125,11 @@ export type State = {
   }
   backups: {id: string; time: string; size: number}[]
   restart_required: boolean
+}
+
+export type LiveView = 'status' | 'home' | 'tasks' | 'logs' | 'rooms' | 'memory' | 'plugins' | 'backups'
+export type LiveState = Partial<State> & {
+  plugin_counts?: Record<string, Pick<Plugin, 'handled' | 'errors' | 'dropped'>>
 }
 
 export type ChatLine = {role: 'user' | 'assistant'; content: string}
@@ -212,7 +220,7 @@ type Outputs = {
   people: {items: Person[]}
   task: TaskDetail
   media: {items: FileItem[]}
-  migrate: {details?: string[]}
+  migrate: {details: string[]; rollback?: string}
   export_diagnostics: {path: string}
   persona_export: {persona: Values}
 }
@@ -232,13 +240,18 @@ export function sessionToken() {
 }
 
 export function createApi(token: string | null) {
-  async function request<T>(action?: unknown): Promise<T> {
+  async function request<T>(url: string, action?: unknown, previous?: State): Promise<T> {
     if (!token) throw new Error('请从桌面端重新打开管理台，获取本次连接凭据。')
     const headers = new Headers({'X-Ajie-Token': token})
+    if (previous) {
+      headers.set('X-Ajie-Profile', String(previous.profile))
+      headers.set('X-Ajie-Plugins', String(previous.plugin_version))
+      headers.set('X-Ajie-Logs', String(previous.log_version))
+    }
     if (action) headers.set('Content-Type', 'application/json')
     let response: Response
     try {
-      response = await fetch(action ? '/api/action' : '/api/state', {
+      response = await fetch(url, {
         method: action ? 'POST' : 'GET',
         headers,
         body: action ? JSON.stringify(action) : undefined,
@@ -258,8 +271,9 @@ export function createApi(token: string | null) {
   }
 
   return {
-    state: () => request<State>(),
+    state: () => request<State>('/api/state'),
+    live: (view: LiveView, previous: State) => request<LiveState>('/api/live?view=' + view, undefined, previous),
     post: <A extends Action>(action: A, data: Input<A>) =>
-      request<Output<A>>({action, ...data}),
+      request<Output<A>>('/api/action', {action, ...data}),
   }
 }

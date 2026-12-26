@@ -1,4 +1,5 @@
 """用隔离浏览器验证正式构建和真实本机服务。"""
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -198,6 +199,80 @@ def sample_events():
     return patch("ajie.management.overview", return_value=(metrics, tasks))
 
 
+def long_plugin_check(page, app, picture):
+    description = ("周三放映室的排片助手。群成员可以登记新片、补充片长和场地，发起多人投票，"
+                   "按场次统计可参加的成员，并在放映前再次确认时间。可按群设置影片类型、日历和提醒间隔。")
+    with TemporaryDirectory(dir=app.directory.parent) as temp:
+        source = Path(temp) / "movie_calendar"
+        source.mkdir()
+        manifest = {"name": source.name, "description": description}
+        (source / "plugin.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        (source / "__init__.py").write_text("class Plugin:\n    def on_message(self, message, ctx): pass\n", encoding="utf-8")
+        app.action({"action": "install", "path": str(source), "trusted": True})
+    button(page, "刷新状态").click()
+    page.get_by_label("搜索名称或功能").fill("movie_calendar")
+    summary = page.locator(".plugin-description")
+    expect(summary).to_have_attribute("title", description)
+    expect(page.locator(".plugin-copy .row small")).to_have_text("本地")
+    assert summary.evaluate("el => el.scrollHeight > el.clientHeight")
+    picture("plugin-long-100")
+    page.get_by_text("movie_calendar", exact=True).click()
+    expect(page.get_by_role("dialog")).to_contain_text("本地安装 · movie_calendar")
+    expect(page.get_by_role("dialog").get_by_text(description, exact=True)).to_be_visible()
+    picture("plugin-text-100")
+    page.keyboard.press("Escape")
+
+
+def migration_check(page, app, picture):
+    with TemporaryDirectory(dir=app.directory.parent) as temp:
+        source = Path(temp)
+        account = "wxid_example_migration_" + "0123456789" * 3
+        bot = {"backend": "native_text", "wechat_account": account, "media": {"songs": "示例曲库"},
+               "plugins": {"custom_filter": {"enabled": True}}}
+        for name, data in (("bot_config", bot), ("members_config", {"groups": {ROOM: []}}), ("llm_config", {})):
+            (source / (name + ".json")).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        button(page, "系统设置").click()
+        button(page, "备份与迁移").click()
+        button(page, "导入旧配置").click()
+        page.locator("#legacy-path").fill(str(source))
+        button(page, "预览").click()
+        expect(page.locator("dialog li").filter(has_text="未找到可迁移的")).to_contain_text("曲库")
+        # 在预览和导入之间补上曲库，确认展示的是实际返回值。
+        library = source / "示例曲库"
+        library.mkdir()
+        (library / "曲库.json").write_text("[]", encoding="utf-8")
+        button(page, "应用导入").click()
+        with page.expect_response(lambda r: r.url.endswith("/api/action") and r.request.post_data_json["action"] == "migrate") as response:
+            button(page, "确认导入").click()
+        result = response.value.json()
+        dialog = page.get_by_role("dialog", name="迁移结果")
+        expect(dialog.locator("li")).to_have_text(result["details"])
+        expect(dialog).to_contain_text(result["rollback"])
+        expect(dialog).to_contain_text("custom_filter")
+        expect(dialog.locator("li").filter(has_text="复用")).to_contain_text("曲库")
+        expect(dialog).not_to_contain_text(str(library))
+        expect(dialog.locator("li").filter(has_text="未找到可迁移的")).not_to_contain_text("曲库")
+        assert app.store.load()["media"]["songs"] == str(library) and not app.runtime.running
+        picture("migration-small")
+        page.set_viewport_size(PHONE)
+        picture("migration-mobile")
+        button(page, "完成").click()
+        expect(page.locator(".account")).to_have_attribute("title", account)
+        assert page.locator(".account span").evaluate("el => el.scrollWidth > el.clientWidth")
+        page.set_viewport_size(SMALL)
+        button(page, "模型连接").click()
+        model = page.locator('[name="llm.model"]')
+        model.fill("未保存的测试模型")
+        with page.expect_response(lambda r: r.url.endswith("/api/live?view=status"), timeout=8000) as update:
+            app.action({"action": "theme", "theme": "dark"})
+        payload = update.value.json()
+        assert not {"config", "avatar", "plugins", "logs", "tasks"} & payload.keys()
+        expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+        expect(model).to_have_value("未保存的测试模型")
+        picture("live-draft")
+        print("迁移预览与实际曲库差异、备份编号、低分辨率长账号与五秒轮询草稿保留通过")
+
+
 def check(label="screens", review=None, photo=None):
     folder = Path.cwd() / ".runtime" / label
     folder.mkdir(parents=True, exist_ok=True)
@@ -207,13 +282,17 @@ def check(label="screens", review=None, photo=None):
         browser = browser_api.chromium.launch(headless=True)
         try:
             with serve(app) as service, patch("ajie.community.LocalVoice.available_voices", return_value=("星瞳", "炫神")):
-                page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="zh-CN", color_scheme="light",
-                                        device_scale_factor=1.5)
                 problems = []
-                page.on("pageerror", lambda error: problems.append(str(error)))
-                page.on("console", lambda entry: problems.append(entry.text) if entry.type == "error" else None)
-                page.on("response", lambda res: problems.append((res.status, res.url.split("#")[0])) if res.status >= 400 else None)
-                page.set_default_timeout(6000)
+
+                def new_page(size, scale):
+                    page = browser.new_page(viewport=size, locale="zh-CN", color_scheme="light", device_scale_factor=scale)
+                    page.on("pageerror", lambda error: problems.append(str(error)))
+                    page.on("console", lambda entry: problems.append(entry.text) if entry.type == "error" else None)
+                    page.on("response", lambda res: problems.append((res.status, res.url.split("#")[0])) if res.status >= 400 else None)
+                    page.set_default_timeout(6000)
+                    return page
+
+                page = new_page(DESKTOP, 1.5)
                 def picture(name):
                     page.evaluate("document.fonts.ready")
                     expect(page.get_by_text("正在读取群音色…", exact=True)).to_have_count(0)
@@ -333,6 +412,21 @@ def check(label="screens", review=None, photo=None):
                 expect(page.locator(".room-item")).to_have_count(60)
                 assert page.locator(".room-list").bounding_box()["y"] < 300
                 picture("long-list")
+                page.close()
+                app.action({"action": "theme", "theme": "light"})
+                page = new_page(SMALL, 1)
+                page.goto(service.url, wait_until="networkidle")
+                button(page, "群与成员").click()
+                long_name = "周三放映室" * 9 + "0"
+                expect(page.locator(".room-item button").first).to_have_attribute("title", long_name + " · " + ROOM)
+                expect(page.locator(".room-caption").first).to_contain_text("#0010")
+                expect(page.locator(".room-caption").nth(1)).to_contain_text("#0011")
+                expect(page.locator(".rooms-grid section h2").first).to_have_text(long_name)
+                picture("long-list-100")
+                button(page, "插件中心").click()
+                picture("plugins-100")
+                long_plugin_check(page, app, picture)
+                migration_check(page, app, picture)
                 assert not problems, problems
                 print("管理台全部导航、插件开关与详情、3 种尺寸及主题持久化通过")
         finally:

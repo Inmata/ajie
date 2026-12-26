@@ -9,7 +9,7 @@ import mimetypes
 from pathlib import Path
 import secrets
 import threading
-from urllib.parse import urlsplit, unquote
+from urllib.parse import parse_qs, urlsplit, unquote
 
 from .runtime import ROOT
 from .settings import Conflict
@@ -46,7 +46,8 @@ class Handler(BaseHTTPRequestHandler):
         server = self.server
         if self.headers.get("Host") != server.address or self.headers.get("Origin", server.origin) != server.origin:
             return self.output(403, {"error": "仅接受本机管理台请求"})
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         if path.startswith("/api/"):
             token = self.headers.get("X-Ajie-Token", "")
             if not hmac.compare_digest(token.encode(), server.token.encode()):
@@ -54,6 +55,11 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if method == "GET" and path == "/api/state":
                     response = server.management.state()
+                elif method == "GET" and path == "/api/live":
+                    view = parse_qs(url.query).get("view", ["status"])[0]
+                    response = server.management.state(view, profile=self.headers.get("X-Ajie-Profile", ""),
+                                                       plugin_version=self.headers.get("X-Ajie-Plugins", ""),
+                                                       log_version=self.headers.get("X-Ajie-Logs", ""))
                 elif method == "POST" and path == "/api/action":
                     if self.headers.get_content_type() != "application/json":
                         return self.output(415, {"error": "需要 JSON 请求"})

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { FolderInput } from '@lucide/vue'
+import { CircleCheck, FolderInput } from '@lucide/vue'
 import { useConsole } from '../console'
 import type { Output } from '../api'
 import Sheet from './Sheet.vue'
@@ -10,6 +10,7 @@ const {state, pending, ask, run} = useConsole()
 const open = ref(false)
 const path = ref('')
 const preview = ref<Output<'migrate'>>()
+const imported = ref<Output<'migrate'>>()
 watch(path, () => preview.value = undefined)
 async function inspect() {
   preview.value = await run('migrate', {path: path.value, preview: true}, '', false)
@@ -20,33 +21,50 @@ async function apply() {
     body: '将按预览更新当前本机配置。请核对来源目录，导入后再启动服务。\n' + path.value,
     ok: '确认导入', danger: true,
   })) return
-  if (await run('migrate', {path: path.value, preview: false}, '旧配置已导入')) {
-    open.value = false
-    path.value = ''
-    emit('done')
-  }
+  imported.value = await run('migrate', {path: path.value, preview: false})
+}
+function close() {
+  if (pending.has('migrate')) return
+  open.value = false
+  if (!imported.value) return
+  imported.value = undefined
+  path.value = ''
+  emit('done')
 }
 </script>
 
 <template>
   <button type="button" @click="open = true"><FolderInput/>导入旧配置</button>
-  <Sheet v-if="open" title="从 helper 导入" @close="open = false">
-    <p>选择原有配置所在的本机目录。管理台会先读取内容供你核对，保持源目录不变。</p>
-    <form id="preview-migration" class="field" @submit.prevent="inspect">
-      <label for="legacy-path">原配置目录</label>
-      <input id="legacy-path" v-model.trim="path" required autocomplete="off" placeholder="填写本机完整目录"
-        :disabled="pending.has('migrate')">
-    </form>
-    <div v-if="preview" class="callout stack">
-      <strong>{{ preview.message || '导入预览' }}</strong>
-      <ul v-if="preview.details?.length"><li v-for="(line, i) in preview.details" :key="i">{{ line }}</li></ul>
-    </div>
-    <p v-if="state.running" class="negative">请在运行概览停止服务后再应用导入。</p>
+  <Sheet v-if="open" :title="imported ? '迁移结果' : '从 helper 导入'" @close="close">
+    <template v-if="!imported">
+      <p>选择原有配置所在的本机目录。管理台会先读取内容供你核对，保持源目录不变。</p>
+      <form id="preview-migration" class="field" @submit.prevent="inspect">
+        <label for="legacy-path">原配置目录</label>
+        <input id="legacy-path" v-model.trim="path" required autocomplete="off" placeholder="填写本机完整目录"
+          :disabled="pending.has('migrate')">
+      </form>
+    </template>
+    <strong v-if="imported" role="status" class="row"><CircleCheck/>{{ imported.message || '旧配置已导入' }}</strong>
+    <strong v-else-if="preview">{{ preview.message || '导入预览' }}</strong>
+    <ul v-if="imported || preview" class="stack compact">
+      <li v-for="(line, i) in (imported || preview)?.details" :key="i">{{ line }}</li>
+    </ul>
+    <small v-if="imported?.rollback">迁移前的备份编号　<code>{{ imported.rollback }}</code></small>
+    <p v-if="!imported && state.running" class="negative">请在运行概览停止服务后再应用导入。</p>
     <template #actions>
-      <button :disabled="pending.has('migrate') || !path" :class="{primary: !preview}" form="preview-migration" type="submit">
-        {{ preview ? '重新预览' : '预览' }}
-      </button>
-      <button v-if="preview" :disabled="state.running || pending.has('migrate')" class="primary" @click="apply">应用导入</button>
+      <button v-if="imported" class="primary" @click="close">完成</button>
+      <template v-else>
+        <button :disabled="pending.has('migrate') || !path" :class="{primary: !preview}" form="preview-migration" type="submit">
+          {{ preview ? '重新预览' : '预览' }}
+        </button>
+        <button v-if="preview" :disabled="state.running || pending.has('migrate')" class="primary" @click="apply">应用导入</button>
+      </template>
     </template>
   </Sheet>
 </template>
+
+<style scoped>
+strong svg { color: var(--focus); }
+ul { margin: 0; padding-left: 1.4em; overflow-wrap: anywhere; }
+li::marker { color: var(--focus); }
+</style>

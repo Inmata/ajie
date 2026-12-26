@@ -2,7 +2,9 @@ import {
   computed, inject, onMounted, onUnmounted, provide, reactive, ref,
   shallowRef, watch, type InjectionKey,
 } from 'vue'
-import { createApi, sessionToken, type Action, type ChatLine, type Input, type ModelCall, type State, type Theme } from './api'
+import {
+  createApi, sessionToken, type Action, type ChatLine, type Input, type LiveView, type ModelCall, type State, type Theme,
+} from './api'
 
 export const titles = {
   setup: '初次设置',
@@ -37,6 +39,16 @@ function createConsole() {
   const question = ref<Question>()
   const route = ref<Route>('home')
   const section = ref('')
+  const hidden = ref(document.hidden)
+  const view = computed<LiveView>(() => {
+    if (hidden.value) return 'status'
+    switch (route.value) {
+      case 'tasks': return section.value === '日志' ? 'logs' : 'tasks'
+      case 'settings': return section.value === '备份与迁移' ? 'backups' : 'status'
+      case 'home': case 'rooms': case 'memory': case 'plugins': return route.value
+      default: return 'status'
+    }
+  })
   const room = ref('')
   const trial = reactive({history: [] as ChatLine[], input: '', sending: '', last: null as ModelCall | null})
   const theme = computed(() => snapshot.value?.theme || 'system')
@@ -45,6 +57,9 @@ function createConsole() {
   let noticeTimer: number
   let interval: number
   let requestId = 0
+  let polling = false
+  let lastFull = 0
+  const period = 5000
   const guards = new Set<() => boolean>()
 
   watch(theme, value => {
@@ -67,12 +82,29 @@ function createConsole() {
     resolveQuestion(result)
   }
 
-  async function refresh() {
+  async function update(live = false) {
     const id = ++requestId
+    const previous = live && snapshot.value
+    polling = !!previous
     refreshing.value = true
     try {
-      const result = await api.state()
-      if (id !== requestId) return
+      let result: State
+      if (previous) {
+        const {plugin_counts, ...changes} = await api.live(view.value, previous)
+        if (id !== requestId) return
+        result = {...previous, ...changes}
+        if (plugin_counts) {
+          result.plugins = result.plugins.map(plugin => {
+            const counts = plugin_counts[plugin.name]
+            return counts ? {...plugin, ...counts} : plugin
+          })
+        }
+        if (changes.config) lastFull = Date.now()
+      } else {
+        result = await api.state()
+        if (id !== requestId) return
+        lastFull = Date.now()
+      }
       if (!snapshot.value && !result.configured) route.value = 'setup'
       if (!result.groups.some(group => group.id === room.value)) {
         room.value = result.groups.find(group => group.enabled)?.id || result.groups[0]?.id || ''
@@ -82,9 +114,15 @@ function createConsole() {
     } catch (e) {
       if (id === requestId) offline.value = errorText(e)
     } finally {
-      if (id === requestId) refreshing.value = false
+      if (id === requestId) refreshing.value = polling = false
     }
   }
+
+  const refresh = () => update()
+  watch(view, current => {
+    // 换页时替换仍在路上的旧视图请求，完整快照可供所有页面共用。
+    if (polling || (!refreshing.value && current !== 'status' && Date.now() - lastFull >= period)) void update(true)
+  })
 
   async function run<A extends Action>(
     action: A, data: Input<A>, fallback = '', updateState = true,
@@ -122,17 +160,23 @@ function createConsole() {
     if (dirty()) event.preventDefault()
   }
 
+  function visibility() {
+    hidden.value = document.hidden
+  }
+
   onMounted(() => {
     void refresh()
     interval = window.setInterval(() => {
-      if (!refreshing.value) void refresh()
-    }, 5000)
+      if (!refreshing.value) void update(true)
+    }, period)
+    document.addEventListener('visibilitychange', visibility)
     window.addEventListener('beforeunload', beforeUnload)
   })
 
   onUnmounted(() => {
     window.clearInterval(interval)
     window.clearTimeout(noticeTimer)
+    document.removeEventListener('visibilitychange', visibility)
     window.removeEventListener('beforeunload', beforeUnload)
   })
 

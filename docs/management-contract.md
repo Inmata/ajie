@@ -7,6 +7,7 @@ type Field = {key:string,label:string,type:'bool'|'text'|'number'|'select'|'secr
 type Plugin = {name:string,title:string,description:string,version:string,source:'builtin'|'local',category:string,enabled:boolean,active:boolean,state:string,error:string,missing:string[],requires:string[],handled:number,dropped:number,errors:number,fields:Field[],settings:Record<string,unknown>,include_rooms:string[],exclude_rooms:string[]}
 type Task = {id:string,time:string,stage:string,status:string,duration_ms:number|null,room:string,summary:string,model?:string}
 type State = {
+  profile:number,plugin_version:number,log_version:number,
   version:string,configured:boolean,revision:string, running:boolean,connected:boolean,mode:'wechat'|'offline',
   theme:'system'|'light'|'dark',
   account:string,started_at:string|null, error:string,avatar:string, data_dir:string,
@@ -20,6 +21,23 @@ type State = {
 
 config 与 settings 均为平铺键，内容示例是 {"wechat.account":"wxid_demo","wechat.owner":"wxid_owner","llm.model":"agy-tui/gemini-helium","llm.api_key":true,"persona.name":"A 姐"}。密钥只返回是否配置。list 为字符串数组，json 为对象或数组，number 为数，bool 为布尔。avatar 为可直接用在 img 的内联图片或空串。field.group 用于分区，可选值 微信、模型、人格、聊天、记忆、定时、媒体、系统、日志。界面覆盖全部，不要丢弃不熟悉的键。版本为字符串，时间是带时区 ISO 字符串，空值用空串。
 
+## 增量刷新
+
+首次打开、手动刷新和保存成功后读取完整的 `GET /api/state`。日常每 5 秒取 `GET /api/live?view=status`，与完整请求共用会话凭据。用 `X-Ajie-Profile`、`X-Ajie-Plugins`、`X-Ajie-Logs` 分别传上次取得的 `profile`、`plugin_version`、`log_version` 十进制值。三个值只用于刷新，保存冲突检测仍用 `revision`。
+
+所有视图均返回当前运行、连接、错误、主题、重启提示及配置版本。未提供或已过期的 `profile` 会拿到完整状态，包括配置、头像、插件和日志。其余情况将返回的字段合并进上一次状态，未返回的字段保持不变。插件忙碌、错误等状态变化时返回完整插件列表。仅计数变化时，插件页按 `plugin_counts[插件名]` 合并 `handled`、`dropped` 和 `errors`。
+
+| view | 额外数据 |
+| --- | --- |
+| status | 编辑、匿名评审、隐藏窗口等场景使用 |
+| home、tasks | 指标与任务 |
+| logs | 日志版本变化时返回最新日志 |
+| rooms、memory | 群成员数及学习进度 |
+| plugins | 运行中插件的计数 |
+| backups | 当前备份清单 |
+
+切换视图后丢弃仍在途的旧视图响应。发现版本变化时保留用户手中未保存的输入，提交前需解决冲突。
+
 ## 操作
 
 - theme {theme}。保存管理台配色，不改变配置版本。
@@ -31,6 +49,6 @@ config 与 settings 均为平铺键，内容示例是 {"wechat.account":"wxid_de
 - people {room:string,query?:string} 返回 {items:{id:number,name:string,aliases:string[],wxid:string,relation:string}[]}。person {room,op:'bind'|'unbind'|'rename'|'alias'|'creator'|'friend'|'clear_creator'|'clear_friend',id?:number,wxid?:string,name?:string,alias?:string}。别名以 + 或 - 开始。绑定传 wxid 和 name。改名和关系操作用 id。
 - task {id:string} 返回 {task:Task,events:{time:string,stage:string,message:string,duration_ms?:number}[]}。cancel {id} 仅支持仍运行且可取消的任务，Task.cancellable 可选。
 - media {} 返回 {items:{name:string,type:string,path:string,available:boolean,size:number}[]}。文件位置用媒体分组保存。avatar {data:string} 传 data URL，空串清除。
-- backup {} / restore {id} / migrate {path:string,preview:boolean} 旧 helper 已有配置目录，本机只读来源，预览返回 {message,details:string[]}，需停机应用。export_diagnostics {} 返回 {message,path}。
+- backup {} / restore {id} / migrate {path:string,preview:boolean} 旧 helper 已有配置目录，本机只读来源，预览返回 {message,details:string[]}，需停机应用。应用后显示新返回的 message、details 和迁移前备份编号 rollback，核对复用的媒体路径及缺失项。export_diagnostics {} 返回 {message,path}。
 - persona_export {} 返回 {persona:object}，前端保存为 JSON。persona_import {persona:object,revision:string}。前端需确认。
 - 桌面端由我负责托盘与关窗。正式 UI 允许窄屏、深浅色、仅键盘操作。所有删除、恢复、迁移、安装和密钥清除应有中文上下文确认，正常保存不需要多次确认。

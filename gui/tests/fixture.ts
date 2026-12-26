@@ -39,6 +39,7 @@ const plugin: Plugin = {
 export function makeState(overrides: Partial<State> = {}): State {
   return structuredClone({
     configured: true, version: '0.0.0-test', revision: 'r1', running: false, connected: false, theme: 'system',
+    profile: 1, plugin_version: 0, log_version: 1,
     mode: 'wechat', account: 'wxid_fixture_only', started_at: null, error: '', avatar: '',
     data_dir: 'D:\\fixture-data', restart_required: false, fields,
     config: {

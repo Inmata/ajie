@@ -262,9 +262,10 @@ def convert_legacy(root):
         data["memory"]["enabled"] = data["hourly_chat"]["enabled"] = False
     database = source_path(root, members.get("database_file", ".runtime/member_data.sqlite3"))
     notices = maintenance.get("announcements", [])
+    reused = "、".join(label for kind, (_, label) in LEGACY_MEDIA.items() if kind in media)
     details = [f"已启用 {len(data['groups'])} 个群，另有 {len(data['inactive_groups'])} 个停用群",
                f"历史公告 {len(notices)} 条和启动问候不会重发", "保留原模型与推理档位，密钥使用当前 Windows 账号保存",
-               f"复用 {len(media)} 个本机媒体目录的路径，未复制外部模型和素材"]
+               f"复用 {len(media)} 个本机媒体目录的路径" + (f"（{reused}）" if reused else "") + "，未复制外部模型和素材"]
     missing = [label for kind, (_, label) in LEGACY_MEDIA.items() if kind not in media]
     if missing:
         details.append("未找到可迁移的" + "、".join(missing) + "，可在新实例中手动设置这些目录")

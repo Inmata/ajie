@@ -66,11 +66,15 @@ async function remove() {
       <Search v-model="query" label="查找群名或群 ID"/>
       <div v-if="groups.length" class="room-list">
         <div v-for="group in groups" :key="group.id" class="row room-item" :class="{selected: group.id === room}">
-          <button class="grow" :aria-pressed="group.id === room" @click="room = group.id">
+          <button class="grow" :aria-pressed="group.id === room" :title="roomName(group) + ' · ' + group.id"
+            @click="room = group.id">
             <UsersRound/>
             <span class="grow">
               <strong class="ellipsis block">{{ roomName(group) }}</strong>
-              <small>{{ group.members }} 位成员</small>
+              <small class="room-caption">
+                <span>{{ group.members }} 位成员</span>
+                <span v-if="group.name && group.name !== group.id" :title="group.id">#{{ group.id.split('@')[0]?.slice(-4) }}</span>
+              </small>
             </span>
           </button>
           <input type="checkbox" role="switch" class="toggle" :checked="group.enabled" :disabled="state.running || pending.has('save')"
@@ -136,4 +140,9 @@ async function remove() {
 
 <style scoped>
 .room-pause { background: var(--hover); color: var(--ink); }
+.room-caption { display: flex; gap: 7px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.room-caption > span { white-space: nowrap; }
+@media (min-width: 820px) and (max-width: 1080px) {
+  .room-caption { font-size: 12px; gap: 0 5px; }
+}
 </style>

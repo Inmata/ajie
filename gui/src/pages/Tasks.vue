@@ -10,7 +10,7 @@ import Empty from '../common/Empty.vue'
 import Search from '../common/Search.vue'
 
 const { state, section, run, pending } = useConsole()
-const page = ref(section.value || '任务')
+const page = computed(() => section.value || '任务')
 const status = ref<Task['status'] | ''>('')
 const room = ref('')
 const level = ref('')
@@ -38,7 +38,7 @@ async function exportDiagnostics() {
   <div class="row wrap between">
     <div class="tabs" aria-label="诊断分类">
       <button v-for="tab in ['任务', '日志']" :key="tab" :aria-pressed="page === tab"
-        @click="page = tab; query = ''">{{ tab }}</button>
+        @click="section = tab; query = ''">{{ tab }}</button>
     </div>
     <button :disabled="pending.has('export_diagnostics')" @click="exportDiagnostics"><FolderOutput/>导出诊断</button>
   </div>

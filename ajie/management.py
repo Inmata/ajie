@@ -16,6 +16,7 @@ from .runtime import Runtime
 from .settings import Settings, public_settings, groups_view, require_model
 
 THEMES = ("system", "light", "dark")
+LIVE_VIEWS = ("status", "home", "tasks", "logs", "rooms", "memory", "plugins", "backups")
 EVENTS = {
     "start": "启动机器人", "stop": "停止机器人", "restart": "重启机器人", "reconnect": "重连微信",
     "save": "更新设置", "plugin": "变更插件", "install": "安装本地插件", "chat": "本机试聊",
@@ -40,6 +41,8 @@ class Management:
         self.log = Logbook(self.directory, data["logs"]["retention_days"], data["log_level"])
         self.log.write(f"管理台已就绪 · {VERSION}")
         self._last_connection = False
+        self._source = self._activity = self._last_log = None
+        self._profile = self._plugin_version = self._log_version = 0
 
     def close(self):
         self.runtime.stop()
@@ -62,29 +65,64 @@ class Management:
                 return result
         return community.learning_status(None, data, worker)
 
-    def state(self):
+    def _display_source(self):
+        avatar = self.directory / "avatar.png"
+        local = self.directory / "local_plugins"
+        return (self.store.path.stat().st_mtime_ns, avatar.stat().st_mtime_ns if avatar.is_file() else None,
+                local.stat().st_mtime_ns if local.is_dir() else None, self.runtime.running, self.runtime.started_at)
+
+    def state(self, view=None, *, profile="", plugin_version="", log_version=""):
+        if view is not None and view not in LIVE_VIEWS:
+            raise ValueError("未知的状态视图")
         rt = self.runtime
         with rt.lock:
-            data = self.store.load()
-            groups = groups_view(data)
-            metrics, tasks = overview(self.store, data, extensions.cancellable_tasks(rt))
+            source = self._display_source()
+            if view is None or source != self._source:
+                self._display_config = self.store.load()
+                if source != self._source:
+                    self._source = source
+                    self._profile += 1
+            data = self._display_config
+            full = view is None or profile != str(self._profile)
             if self._last_connection != rt.connected:
                 self._last_connection = rt.connected
                 self.log.write("微信已连接" if rt.connected else "微信连接已断开")
             error = rt.error
             if rt.running and rt.app._last_connection_error and not rt.connected:
                 error = "等待微信连接，请检查客户端版本与账号。程序会按设定间隔重试。"
-            return {
-                "version": VERSION, "configured": bool(data.get("wechat_account") or data["llm"].get("api_key")),
-                "revision": data["revision"], "running": rt.running, "connected": rt.connected,
-                "mode": "offline" if rt.backend_factory else "wechat",
-                "account": data.get("wechat_account", ""), "started_at": rt.started_at, "error": error,
-                "avatar": assets.avatar(self.directory), "data_dir": str(self.directory), "theme": self.theme,
-                "config": public_settings(data), "fields": list(FIELDS.values()), "groups": groups,
-                "plugins": extensions.present_plugins(rt.plugins), "tasks": tasks, "logs": self.log.tail(),
-                "metrics": metrics, "learning": self._learning(data, groups),
-                "backups": transfer.read_backups(self.directory), "restart_required": rt.restart_required,
-            }
+            result = dict(profile=self._profile, revision=data["revision"], running=rt.running, connected=rt.connected,
+                          started_at=rt.started_at, error=error, theme=self.theme, restart_required=rt.restart_required)
+            if full:
+                result.update(version=VERSION, configured=bool(data.get("wechat_account") or data["llm"].get("api_key")),
+                              mode="offline" if rt.backend_factory else "wechat", account=data.get("wechat_account", ""),
+                              avatar=assets.avatar(self.directory), data_dir=str(self.directory),
+                              config=public_settings(data), fields=list(FIELDS.values()))
+            activity, counts = rt.plugins.activity() if rt.running else (None, {})
+            if activity != self._activity:
+                self._activity = activity
+                self._plugin_version += 1
+            result["plugin_version"] = self._plugin_version
+            if full or plugin_version != str(self._plugin_version):
+                result["plugins"] = extensions.present_plugins(rt.plugins)
+            elif view == "plugins" and counts:
+                result["plugin_counts"] = counts
+            if full or view in ("home", "tasks"):
+                result["metrics"], result["tasks"] = overview(self.store, data, extensions.cancellable_tasks(rt))
+            if full or view in ("rooms", "memory"):
+                result["groups"] = groups_view(data)
+                result["learning"] = self._learning(data, result["groups"])
+            if full or view == "logs":
+                logs = self.log.tail()
+                latest = logs[0] if logs else None
+                if latest is not self._last_log:
+                    self._last_log = latest
+                    self._log_version += 1
+                result["log_version"] = self._log_version
+                if full or log_version != str(self._log_version):
+                    result["logs"] = logs
+            if full or view == "backups":
+                result["backups"] = transfer.read_backups(self.directory)
+            return result
 
     def _model(self, body):
         data = self.store.load()
@@ -176,7 +214,10 @@ class Management:
             return {"message": "已保存，部分设置需要重启" if rt.restart_required else "设置已保存",
                     "revision": saved["revision"]}
         if action in ("plugin", "install"):
-            return extensions.operate(rt, action, body)
+            with rt.lock:
+                result = extensions.operate(rt, action, body)
+                self._source = None
+                return result
         if action in ("people", "person", "memories", "memory_detail", "edit_memory", "forget_memory",
                       "restore_memory", "room_persona", "change_room_persona", "room_voice", "change_room_voice"):
             return community.operate(rt, action, body)

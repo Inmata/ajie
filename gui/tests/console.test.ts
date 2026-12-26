@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import App from '../src/App.vue'
-import type { Action, State, Values } from '../src/api'
+import type { Action, LiveState, State, Values } from '../src/api'
 import { fixtureTime, makeState, otherId, roomId, taskId } from './fixture'
 import { exportProgress, readPacket, readProgress, type Progress, type Review } from '../src/review'
 
 let app: ReturnType<typeof createApp>
 let state: State
 let respond: (data: Values) => unknown
+let live: (url: string) => LiveState | Promise<LiveState>
 let offline: boolean
 const requests: {url: string; headers: Headers; body?: Values}[] = []
 const calls = (action: Action) => requests.flatMap(r => r.body?.action === action ? [r.body] : [])
@@ -22,12 +23,13 @@ beforeEach(() => {
   offline = false
   requests.length = 0
   respond = () => ({})
+  live = () => state
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const headers = new Headers(init.headers)
     const body = init.body ? JSON.parse(String(init.body)) : undefined
     requests.push({url, headers, body})
     if (offline) throw new TypeError('offline')
-    const result = body ? await respond(body) : state
+    const result = body ? await respond(body) : url.startsWith('/api/live?') ? await live(url) : state
     const reply = body?.action === 'room_voice' && result && !(result instanceof Response) &&
       typeof result === 'object' && !('choices' in result)
       ? {voice: '星瞳', override: null, default_voice: '星瞳', choices: []}
@@ -108,6 +110,84 @@ it('无会话凭据时提示从桌面打开，保持本机服务未调用', asyn
   await mount()
   expect(requests).toHaveLength(0)
   expect(page()).toContain('请从桌面端重新打开管理台')
+})
+
+it('五秒轮询只请求当前视图，轻量结果保留配置和草稿，主动刷新仍取完整快照', async () => {
+  live = () => ({theme: 'dark', running: true, connected: true, log_version: 12})
+  await mount()
+  await click('模型连接')
+  await enter('[name="llm.model"]', '仍在编辑')
+  await settle(10000)
+  expect(requests.map(r => r.url)).toEqual(['/api/state', '/api/live?view=status', '/api/live?view=status'])
+  const headers = requests.at(-1)!.headers
+  expect(headers.get('X-Ajie-Token')).toBe('local-test')
+  expect(headers.get('X-Ajie-Profile')).toBe('1')
+  expect(headers.get('X-Ajie-Plugins')).toBe('0')
+  expect(headers.get('X-Ajie-Logs')).toBe('12')
+  expect(document.documentElement.dataset.theme).toBe('dark')
+  expect(page()).toContain('offline-fixture')
+  expect(element<HTMLInputElement>('[name="llm.model"]').value).toBe('仍在编辑')
+  await click('刷新状态')
+  expect(requests.at(-1)?.url).toBe('/api/state')
+  expect(element<HTMLInputElement>('[name="llm.model"]').value).toBe('仍在编辑')
+})
+
+it('任务与日志分开读取，迟到的旧页面响应不会覆盖新页面状态', async () => {
+  let finish: (result: LiveState) => void = () => {}
+  live = url => url.endsWith('logs')
+    ? {theme: 'light', logs: [{time: fixtureTime, level: 'INFO', message: '新日志'}]}
+    : new Promise(resolve => { finish = resolve })
+  await mount()
+  await click('任务与诊断')
+  await settle(5000)
+  expect(requests.at(-1)?.url).toBe('/api/live?view=tasks')
+  await click('日志')
+  expect(requests.at(-1)?.url).toBe('/api/live?view=logs')
+  expect(page()).toContain('新日志')
+  finish({theme: 'dark', logs: []})
+  await settle()
+  expect(document.documentElement.dataset.theme).toBe('light')
+  expect(page()).toContain('新日志')
+  live = () => ({})
+  await click('运行概览')
+  expect(requests.at(-1)?.url).toBe('/api/live?view=home')
+  await click('系统设置')
+  await click('备份与迁移')
+  expect(requests.at(-1)?.url).toBe('/api/live?view=backups')
+})
+
+it('插件计数和忙碌状态轮询保留当前参数草稿', async () => {
+  const plugin = state.plugins[0]!
+  live = () => ({plugin_counts: {[plugin.name]: {handled: 81, errors: 2, dropped: 1}}})
+  await mount()
+  await click('插件中心')
+  element('.plugin-link').click()
+  await settle(5000)
+  expect(requests.at(-1)?.url).toBe('/api/live?view=plugins')
+  expect(element('dialog .facts').textContent).toContain('已处理81')
+  await click('插件参数')
+  await enter('[name="count"]', '4')
+  live = () => ({plugins: [{...plugin, state: 'busy', active: true}], plugin_version: 2})
+  await settle(5000)
+  expect(element('dialog .mark').classList.contains('busy')).toBe(true)
+  expect(element<HTMLInputElement>('[name="count"]').value).toBe('4')
+})
+
+it('窗口隐藏时只维持连接，重新可见立即取当前页面动态数据', async () => {
+  live = () => ({})
+  await mount()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  try {
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle(5000)
+    expect(requests.at(-1)?.url).toBe('/api/live?view=status')
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(requests.at(-1)?.url).toBe('/api/live?view=home')
+  } finally {
+    hidden.mockRestore()
+  }
 })
 
 it('首次配置只提交改动的模型值，保存后不自动启动微信', async () => {
@@ -546,7 +626,10 @@ it('从任务详情取消运行任务并导出本机诊断路径', async () => {
 })
 
 it('旧配置按目录预览，修改路径立即使旧预览失效，确认后才应用', async () => {
-  respond = data => data.preview ? {details: ['导入离线夹具']} : {}
+  respond = data => data.preview ? {details: ['导入离线夹具']} : {
+    message: '迁移完成，服务仍保持停止', rollback: 'before-migration-fixture',
+    details: ['复用 2 个本机媒体目录的路径', '未找到可迁移的曲库、语音识别模型', '需自行审查后安装 <本地插件>'],
+  }
   await mount()
   await click('系统设置')
   await click('备份与迁移')
@@ -561,6 +644,44 @@ it('旧配置按目录预览，修改路径立即使旧预览失效，确认后�
   expect(calls('migrate')).toHaveLength(2)
   await click('确认导入')
   expect(calls('migrate').at(-1)).toEqual({action: 'migrate', path: 'D:\\second', preview: false})
+  await settle(5000)
+  const dialog = element('dialog')
+  expect(dialog.textContent).toContain('迁移完成，服务仍保持停止')
+  expect(dialog.textContent).not.toContain('导入离线夹具')
+  expect(dialog.textContent).not.toContain('应用导入')
+  expect(dialog.textContent).toContain('before-migration-fixture')
+  expect(Array.from(dialog.querySelectorAll('li'), line => line.textContent)).toEqual([
+    '复用 2 个本机媒体目录的路径', '未找到可迁移的曲库、语音识别模型', '需自行审查后安装 <本地插件>',
+  ])
+  await click('完成', 'dialog')
+  await click('导入旧配置')
+  expect(element<HTMLInputElement>('#legacy-path').value).toBe('')
+  expect(page()).not.toContain('应用导入')
+})
+
+it('初次设置导入失败可重试，读完迁移结果后进入概览', async () => {
+  state.configured = false
+  respond = data => {
+    if (data.preview) return {details: ['找到旧目录']}
+    if (calls('migrate').length === 2) return Response.json({error: '目录正在使用'}, {status: 400})
+    state.configured = true
+    return {details: ['复用曲库路径，未复制外部素材']}
+  }
+  await mount()
+  await click('导入旧配置')
+  await enter('#legacy-path', 'D:\\sample')
+  await click('预览')
+  await click('应用导入')
+  await click('确认导入')
+  expect(page()).toContain('目录正在使用')
+  expect(page()).not.toContain('迁移结果')
+  await click('应用导入')
+  await click('确认导入')
+  expect(element('dialog').textContent).toContain('复用曲库路径')
+  expect(element('h1').textContent).toBe('初次设置')
+  await click('关闭窗口', 'dialog')
+  expect(element('h1').textContent).toBe('运行概览')
+  expect(calls('start')).toHaveLength(0)
 })
 
 it('添加群默认停用，停用时不加载资料，启用后只提交群配置', async () => {

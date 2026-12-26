@@ -118,7 +118,7 @@ async function remove() {
   <Sheet wide :title="plugin.title" @close="close">
     <div class="row wrap">
       <span class="mark" :class="plugin.state">{{ pluginLabels[plugin.state] }}</span>
-      <small>{{ plugin.source === 'local' ? '本地安装' : '内置' }} · {{ plugin.version }} · {{ plugin.name }}</small>
+      <small>{{ [plugin.source === 'local' ? '本地安装' : '内置', plugin.version, plugin.name].filter(Boolean).join(' · ') }}</small>
     </div>
     <p>{{ plugin.description }}</p>
     <div v-if="plugin.error" class="callout error">{{ plugin.error }}</div>

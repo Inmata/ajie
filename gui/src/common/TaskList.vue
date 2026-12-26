@@ -43,7 +43,7 @@ async function cancel() {
     <button v-for="task in items" :key="task.id" class="task-row" @click="open(task.id)">
       <span class="task-main">
         <strong class="ellipsis" :title="task.summary">{{ task.summary || task.stage }}</strong>
-        <small v-if="task.issue" class="negative ellipsis">{{ task.issue }}</small>
+        <small v-if="task.issue" class="negative ellipsis" :title="task.issue">{{ task.issue }}</small>
         <small class="ellipsis">{{ stamp(task.time, !compact) }} · {{ task.stage }}{{ task.room ? ' · ' + groupName(task.room) : '' }}</small>
       </span>
       <span v-if="!compact" class="task-model muted ellipsis" :title="task.model">{{ task.model || '—' }}</span>
