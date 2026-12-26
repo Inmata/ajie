@@ -143,11 +143,6 @@ class PluginManager:
                          "contributors": contributors, "description": spec.description})
         return rows
 
-    def contribution_rows(self, names=None):
-        """供公告使用；指定插件时严格保持声明顺序。"""
-        by_name = {row["plugin"]: row for row in self.contributions()}
-        return [by_name.get(name, {"plugin": name}) for name in (names if names is not None else by_name)]
-
     def _participants(self, specs):
         if self.dormant:
             return {n: spec for n, spec in specs.items() if self._enabled(n, spec)}
