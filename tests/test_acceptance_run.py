@@ -35,8 +35,10 @@ class AcceptanceRunTest(unittest.TestCase):
                     gateway_tries="", provider_account_key="a")
         self.assertTrue(route_audit(dict(baseline=[call], candidate=[call]), route)["valid"])
         for mutation in (dict(served_model="alternate"), dict(tier_sent="priority"), dict(gateway_tries="2"),
-                         dict(provider_account_key="different"), dict(status="failed", served_model="alternate",
-                                                                     route_mismatch=True)):
+                         dict(provider_account_key="different"), dict(provider_account_key=None),
+                         dict(pinned_route=False, served_model="remote-judge"),
+                         dict(status="failed", served_model=None),
+                         dict(status="failed", served_model="alternate", route_mismatch=True)):
             with self.subTest(mutation=mutation):
                 candidate = [call, dict(call, **mutation)]
                 self.assertFalse(route_audit(dict(baseline=[call], candidate=candidate), route)["valid"])

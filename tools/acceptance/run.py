@@ -48,7 +48,7 @@ def route_audit(events_by_side, route):
         success = [e for e in calls if e.get("status") == "ok"]
         confirmed = [e for e in success if route.verified(e)]
         missing = sorted({e["case_id"] for e in calls if e.get("route_mismatch")
-                          or (e.get("status") == "ok" and not route.verified(e))})
+                          or e.get("status") != "ok" or not route.verified(e)})
         accounts.update(e["provider_account_key"] for e in confirmed if e.get("provider_account_key"))
         effective.update((e.get("reasoning_effort"), e.get("tier_sent")) for e in confirmed)
         judge_models.update(e["served_model"] for e in events if e["kind"] == "model" and not e.get("pinned_route")
@@ -56,8 +56,8 @@ def route_audit(events_by_side, route):
         summaries[side] = dict(successful=len(success), verified=len(confirmed), unverified_cases=missing,
                                failed_calls=sum(e.get("status") != "ok" for e in calls),
                                account_evidence=sum(bool(e.get("provider_account_key")) for e in confirmed))
-    valid = (all(s["verified"] > 0 and not s["unverified_cases"] for s in summaries.values())
-             and len(accounts) <= 1 and len(effective) == 1 and len(judge_models) <= 1)
+    valid = (all(s["account_evidence"] == s["verified"] > 0 and not s["unverified_cases"] for s in summaries.values())
+             and len(accounts) == len(effective) == 1 and not judge_models)
     return dict(valid=valid, fixed_route=asdict(route), sides=summaries, known_account_count=len(accounts),
                 judge_models=sorted(judge_models))
 
