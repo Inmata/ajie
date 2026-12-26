@@ -156,6 +156,37 @@ class CompareTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             score(self.out)
 
+    def test_blind_third_vote_only_changes_disputed_fields(self):
+        from eval import tiebreak
+        self.paired(["TONE01"])
+        def grade(_, side, turn, order):
+            if turn == 2:
+                return dict(verdict="fail", flags=["wrong_person"], style={"关系与情绪": order})
+            return dict(verdict="pass" if side == "candidate" or order == 1 else "fail",
+                        style={"关系与情绪": order, "承接上下文": 2})
+        self.mark(grade)
+        self.assertEqual(tiebreak.prepare(self.out), 4)
+        packets = list(rows(self.out / "review-3.jsonl"))
+        self.assertEqual(sorted(len(p["turns"]) for p in packets), [1, 1, 2, 2])
+        for packet in packets:
+            self.assertEqual(len(packet["turns"]), len(packet["outputs"]))
+            self.assertTrue({"id", "side", "ratings"}.isdisjoint(packet))
+        path = self.out / "ratings-3.jsonl"
+        marks = list(rows(path))
+        with self.assertRaisesRegex(ValueError, "尚未判分"):
+            tiebreak.resolve(self.out)
+        for mark in marks:
+            mark.update(verdict="fail", style={"关系与情绪": 0, "承接上下文": 0})
+        write(path, marks[::-1])
+        self.assertEqual(tiebreak.resolve(self.out), 4)
+        pair = score(self.out, self.out / "decisions.jsonl")["cases"][0]
+        self.assertEqual(pair["baseline"]["turns"][0]["state"], "fail")
+        first, second = pair["candidate"]["turns"]
+        self.assertEqual(first["state"], "pass")
+        self.assertEqual(first["style"]["承接上下文"], 2)
+        self.assertEqual(first["style"]["关系与情绪"], 0)
+        self.assertEqual(second["flags"], ["wrong_person"])
+
     def test_media_and_event_evidence_require_more_than_copy_or_a_label(self):
         self.paired(["VOICE01", "PIC01", "ACK09"])
         self.mark(lambda *_: {"verdict": "pass"})

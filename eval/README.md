@@ -99,6 +99,15 @@ python -B -X utf8 -m eval.compare score --dir out/round1 --json
 {"id":"ACK01","side":"candidate","turn":1,"rating":{"verdict":"pass","style":{"自然程度":2},"flags":[]}}
 ~~~
 
+使用第三位匿名评审时，在两份评分表完成后运行以下命令。只向复核者提供 review-3.jsonl 和空白 ratings-3.jsonl。逐条评最后一轮，当时还没提出的要求不纳入判分。前两票一致的结论和每项分数分别保留，分歧项采用复核结果，严重失误逐项取多数。需要人工改判时单独保留裁决文件。
+
+~~~powershell
+python -B -X utf8 -m eval.tiebreak prepare --dir out/round1
+# 复核者填妥 ratings-3.jsonl 后
+python -B -X utf8 -m eval.tiebreak resolve --dir out/round1
+python -B -X utf8 -m eval.compare score --dir out/round1 --resolve out/round1/decisions.jsonl
+~~~
+
 默认汇总不输出答复原文。加 --reveal 可逐条查看已完成双向判分的新旧答复。JSON 的 overall 和 topics 给出全部盲评与按主题进展，fixed 和 fixed_topics 单列路由核实通过的结果。只有两版所有回合均已裁定的题才进入 paired。repair_rate 为原失败中修复的比例，retention_rate 为原通过中保留的比例。分母为空时返回 null。风格均分只取双方都适用的配对回合。critical 逐项列出严重失误。
 
 ### 在管理台投票
