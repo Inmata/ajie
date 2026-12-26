@@ -1,0 +1,42 @@
+"""用验收工具实际输出的字段核对收件与模型归属。"""
+from copy import deepcopy
+from unittest import TestCase
+
+from eval.from_replay import prelude, response, with_context
+from tools.acceptance.scenes import scenarios
+
+
+class ReviewImport(TestCase):
+    def setUp(self):
+        record = dict(provider="agy-tui", model="agy-tui/gemini-helium", served_model="gemini-helium",
+                      purpose="写回复", response_id="local-receipt", status="ok")
+        self.data = dict(cohort="synthetic", calls=[dict(**record, gateway_tries="", evidence="live",
+                                                        reasoning_effort="low")],
+                         ingress_ns=100, end_ns=5000100, confirmed_answers=2)
+        self.stream = [dict(cohort="synthetic", kind="model", pinned_route=True, **record)]
+        for n, purpose, text in ((1, "progress", "我去翻翻。"), (2, "answer", "在园区。"), (3, "answer", "东门。")):
+            self.stream.append(dict(cohort="synthetic", kind="received", purpose=purpose, body=text,
+                                    at_ns=n*1000000+100, verified=True, medium="text"))
+
+    def test_public_answer_uses_received_pieces_and_includes_history(self):
+        result = response(self.data, self.stream)
+        self.assertNotIn("local-receipt", str(result))
+        self.assertEqual([(e["kind"], e["text"], e["at_ms"]) for e in result["events"]],
+                         [("progress", "我去翻翻。", 1), ("answer", "在园区。", 2), ("answer", "东门。", 3)])
+        request = next(q for q in scenarios() if q["case_id"] == "TONE01-1")
+        context = with_context({"context": "本轮提问"}, prelude(request))["context"]
+        self.assertIn("提问者：" + request["snapshot"][0]["text"], context)
+        self.assertIn("A 姐：" + request["snapshot"][1]["text"], context)
+        self.assertNotIn("wxid_", context)
+
+    def test_rejects_incomplete_or_misattributed_evidence(self):
+        for key, value in (("gateway_tries", "2"), ("response_id", "another"), ("reasoning_effort", "high"),
+                           ("evidence", "fixture"), ("provider", "other")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bad = deepcopy(self.data)
+                bad["calls"][0][key] = value
+                response(bad, self.stream)
+        with self.assertRaises(ValueError):
+            response(self.data, self.stream[:-1])
+        with self.assertRaises(ValueError):
+            response({**self.data, "cohort": "history"}, self.stream)

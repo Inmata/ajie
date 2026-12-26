@@ -51,6 +51,14 @@ python -B -X utf8 -m eval.compare next --id ACK13 --answers out/partial.jsonl
 
 ### 交叉盲评
 
+普通文字题跑完双版本回放后，可以从真实收件记录直接生成评审包。命令会核对合成题面、群聊前情和网关回执，保留多段答复与时间。两侧都须使用已核实的 Helium low，每轮只有一次主答，不混入重试、私有样本或外部工具。
+
+~~~powershell
+python -B -X utf8 -m eval.from_replay .runtime/paired-chat --out .runtime/anonymous
+~~~
+
+其他题型可使用已准备好的答卷。
+
 ~~~powershell
 python -B -X utf8 -m eval.compare prepare --baseline out/old.jsonl --candidate out/new.jsonl --baseline-version old-ref --candidate-version new-ref --out out/round1 --recorded
 python -B -X utf8 -m eval.compare score --dir out/round1
