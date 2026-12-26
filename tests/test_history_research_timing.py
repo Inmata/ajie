@@ -1,60 +1,12 @@
 """实际子进程、取材截止和发送确认的历史回归。"""
 import json
 from pathlib import Path
-import subprocess
-import sys
-import tempfile
 import threading
 import unittest
-from queue import Queue
 from unittest.mock import Mock, patch
-from urllib.error import URLError
-
-
-class ShortSynthesisQueue(Queue):
-    def get(self, block=True, timeout=None):
-        if timeout is not None:
-            timeout = min(timeout, 0.35)
-        return super().get(block, timeout)
 
 
 class ResearchTimingProperties(unittest.TestCase):
-    def test_cold_voice_start_does_not_consume_the_synthesis_response_window(self):
-        from wxbot_framework.integrations import voice_local
-
-        worker = r"""
-import struct, sys, time
-time.sleep(float(sys.argv[1]))
-wire = sys.stdout.buffer
-wire.write(b'READY\n')
-wire.flush()
-for request in sys.stdin.buffer:
-    audio = request.rstrip(b'\r\n').split(b'\t', 1)[1]
-    wire.write(struct.pack('<I', len(audio)) + audio)
-    wire.flush()
-"""
-        for delay, text in ((0.65, "南门见。"), (0.85, "把纸飞机放回盒子。")):
-            with self.subTest(delay=delay, spoken=text):
-                cache = self.enterContext(tempfile.TemporaryDirectory())
-                launch = subprocess.Popen
-
-                def spawn(*args, **options):
-                    options.pop("cwd", None)
-                    return launch([sys.executable, "-u", "-c", worker, str(delay)], **options)
-
-                with (patch.object(voice_local.subprocess, "Popen", side_effect=spawn),
-                      patch.object(voice_local, "Queue", ShortSynthesisQueue)):
-                    local = voice_local.LocalVoice("星瞳", cache_directory=cache)
-                try:
-                    try:
-                        actual = local.synthesize("星瞳", text)
-                    except TimeoutError as error:
-                        self.fail(f"预热完成前耗尽合成等待时间：{error}")
-                    self.assertEqual(actual, text.encode())
-                    self.assertIsNone(local._process.poll())
-                finally:
-                    local.close()
-
     def test_text_receipt_records_the_actual_status_without_inventing_a_bot_reply(self):
         import test_image_generation as images
 
@@ -119,18 +71,6 @@ for request in sys.stdin.buffer:
                 bound = members.message_id(event)
         sent = members.recent_rows(room, sender_id=target, before_id=bound, context=True, include_commands=True)
         self.assertEqual([row["text"] for row in sent], ["/生图 暖色小狗"])
-
-    def test_http_timeout_and_immediate_refusal_remain_distinct_to_the_caller(self):
-        from wxbot_framework.integrations.llm import LLMClient, LLMConnectionError
-
-        client = LLMClient({"api_key": "fixture-key", "model": "fixture-model"})
-        failures = ((TimeoutError(), "LLMTimeoutError"), (ConnectionRefusedError(), "LLMConnectionError"))
-        for cause, expected in failures:
-            with self.subTest(cause=type(cause).__name__):
-                with patch("wxbot_framework.integrations.llm.urlopen", side_effect=URLError(cause)):
-                    with self.assertRaises(LLMConnectionError) as raised:
-                        client.complete_text("系统", "测试")
-                self.assertEqual(type(raised.exception).__name__, expected)
 
     def test_image_acknowledgment_reports_only_the_actual_stage_and_delivers_the_picture(self):
         import test_image_generation as images

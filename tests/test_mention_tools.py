@@ -951,7 +951,8 @@ class MentionChatToolTests(unittest.TestCase):
             release.set()
             self.assertTrue(followed.wait(3), "同一人的后续问题没有恢复")
             texts = [text.split("\u2005")[-1] for text in sent]
-            self.assertLess(texts.index("帮我搜一下第一条"), texts.index("接着问"))
+            same_sender = ["帮我搜一下第一条", "接着问"]
+            self.assertEqual([text for text in texts if text in same_sender], same_sender)
         finally:
             release.set()
             worker.join(5)
@@ -1045,11 +1046,17 @@ class MentionChatToolTests(unittest.TestCase):
                 record.join()
 
     def test_links_the_model_copies_are_removed_from_the_sent_reply(self):
-        plugin, ctx = self.build("3.14 发了（[官网](https://www.python.org/downloads/)）。见 https://docs.python.org/3/",
-                                 jev=FakeJev(search=0.9))
-        plugin.on_message(mention("Python 最新版本是多少"), ctx)
-        self.assertEqual(ctx.sent, [("reply_at", "3.14 发了（官网）。见")])
-        self.assertNotIn("http", ctx.sent[0][1])
+        for candidate, expected in (
+            ("3.14 发了（[官网](https://www.python.org/downloads/)）。见 https://docs.python.org/3/", "3.14 发了（官网）。见"),
+            ("新版已发布。可看[发布说明](https://example.org/releases)。", "新版已发布。可看发布说明。"),
+            ("新版已发布。详情 https://example.org/releases", "新版已发布。详情"),
+        ):
+            with self.subTest(candidate=candidate):
+                plugin, ctx = self.build(candidate, jev=FakeJev(search=0.9))
+                plugin.on_message(mention("Python 最新版本是多少"), ctx)
+                self.assertIn("【联网搜索结果】", ctx.last_user)
+                self.assertEqual(ctx.sent, [("reply_at", expected)])
+                self.assertNotIn("http", ctx.sent[0][1])
 
     def test_another_members_search_finishes_while_first_search_is_waiting(self):
         started, release, second_sent = (threading.Event() for _ in range(3))

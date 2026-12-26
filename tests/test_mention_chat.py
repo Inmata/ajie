@@ -923,13 +923,23 @@ class MentionDeliveryTests(unittest.TestCase):
                 self.assertEqual(ctx.jev.noul.call_count, int(relevance is not None))
 
     def test_meaning_followup_prefers_explicit_bot_text_quote(self):
-        plugin, ctx = self.build("就是说换了个音箱")
-        message = mention("什么意思")
-        message.data["quote"] = {"text": "现在这台桌子会唱歌了", "ref_type": "1", "chatusr": "wxid_robot","svrid":"8041"}
-        self.members.rows=[{"context_message_id":"8041","sender_id":"wxid_robot","bot_generated":1,
-                            "text":"现在这台桌子会唱歌了","id":2,"reply_to":0,"is_self":1,"context_kind":""}]
-        plugin.on_message(message, ctx)
-        self.assertIn("本轮要解释的原话由你自己说出：现在这台桌子会唱歌了", ctx.last_user)
+        source, answer = "现在这台桌子会唱歌了", "就是说换了个音箱"
+        for question, sender, verified in (("啥意思？", "wxid_robot", True), ("什么意思", "wxid_robot", True),
+                                            ("啥意思？", "wxid_other", False), ("什么意思", "wxid_robot", False)):
+            with self.subTest(question=question, sender=sender, verified=verified):
+                self.members.rows = []
+                plugin, ctx = self.build(answer)
+                message = mention(question)
+                message.data["quote"] = {"text": source, "ref_type": "1", "chatusr": sender}
+                if verified:
+                    message.data["quote"]["svrid"] = "8041"
+                    self.members.rows = [{"context_message_id": "8041", "sender_id": sender, "bot_generated": 1,
+                                          "text": source, "id": 2, "reply_to": 0, "is_self": 1, "context_kind": ""}]
+                plugin.on_message(message, ctx)
+                self.assertEqual(ctx.sent, [("reply_at", answer)])
+                self.assertEqual(f"本轮要解释的原话由你自己说出：{source}" in ctx.last_user, verified)
+                if not verified and sender == "wxid_robot":
+                    self.assertIn(f"本轮要解释的是所引用的本账号原话：{source}", ctx.last_user)
 
     def test_quote_without_text_still_carries_the_referrer(self):
         plugin, ctx = self.build("这个呢")
@@ -941,18 +951,20 @@ class MentionDeliveryTests(unittest.TestCase):
         self.assertIn("机器人", ctx.last_user)
 
     def test_quote_of_a_reply_uses_its_title_instead_of_treating_it_as_a_forward(self):
-        inner = ("<msg><appmsg><type>57</type><title>我八点到</title>"
-                 "<refermsg><type>1</type><content>几点来</content></refermsg></appmsg></msg>")
-        source = ("<msg><appmsg><type>57</type><title>他几点到</title><refermsg><type>49</type>"
-                  "<svrid>123</svrid><displayname>甲</displayname>"
-                  f"<content>{escape(inner)}</content></refermsg></appmsg></msg>")
-        plugin, ctx = self.build("八点到")
-        message = mention("他几点到")
-        message.data["quote"] = parse_quote(source)
-        plugin.on_message(message, ctx)
-        self.assertEqual(ctx.sent, [("reply_at", "八点到")])
-        self.assertIn("【引用】甲：我八点到", ctx.last_user)
-        self.assertNotIn("几点来", ctx.last_user)
+        for number, author, title in ((123, "甲", "我八点到"), (456, "乙", "换到明天")):
+            with self.subTest(number=number, author=author):
+                inner = (f"<msg><appmsg><type>57</type><title>{title}</title>"
+                         "<refermsg><type>1</type><content>几点来</content></refermsg></appmsg></msg>")
+                source = ("<msg><appmsg><type>57</type><title>他几点到</title><refermsg><type>49</type>"
+                          f"<svrid>{number}</svrid><displayname>{author}</displayname>"
+                          f"<content>{escape(inner)}</content></refermsg></appmsg></msg>")
+                plugin, ctx = self.build("原话已核对")
+                message = mention("他几点到")
+                message.data["quote"] = parse_quote(source)
+                plugin.on_message(message, ctx)
+                self.assertEqual(ctx.sent, [("reply_at", "原话已核对")])
+                self.assertIn(f"【引用】{author}：{title}", ctx.last_user)
+                self.assertNotIn("几点来", ctx.last_user)
 
     def test_missing_quotes_are_described_to_model_for_natural_clarification(self):
         for ref_type, ref_app_type, expected in (

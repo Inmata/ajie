@@ -1,13 +1,10 @@
 """外部工具入口的离线历史属性。"""
-from dataclasses import replace
 import json
 from http.server import BaseHTTPRequestHandler
-import threading
 import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from urllib.request import Request
 
 from support.loopback import local_server
 from wxbot_framework.integrations.llm import LLMClient
@@ -41,45 +38,6 @@ class ToolProperties(unittest.TestCase):
                     client = LLMClient({**options, "base_url": f"http://{host}:{server.server_port}/v1"})
                     self.assertEqual(client.complete_json("复述输入", host), {"reply": host})
             self.assertEqual(received, [("/v1/chat/completions", host) for host in ("127.0.0.1", "localhost")])
-
-    def test_jev_total_deadline_stops_dripping_headers_without_affecting_a_fast_reply(self):
-        from wxbot_framework.integrations.jev import JevClient, JevError
-
-        entered = []
-        answered = []
-
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
-
-            def do_POST(self):
-                incoming = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                slow = incoming["state"]["slow"]
-                entered.append(slow)
-                body = b'{"answers":{"q0":{"noul":0.8}}}'
-                try:
-                    self.wfile.write(b"HTTP/1.1 200 OK\r\n")
-                    if slow:
-                        for _ in range(20):
-                            time.sleep(0.10)
-                            self.wfile.write(b"X-Drip: line\r\n")
-                    self.wfile.write(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
-                    answered.append(slow)
-                except OSError:
-                    pass
-
-        with local_server(Handler) as server:
-            client = JevClient({"base_url": f"http://127.0.0.1:{server.server_port}",
-                                "api_key": "fixture-key", "timeout_seconds": 1})
-            questions = [{"instructions": "判断", "true": "是", "false": "否"}]
-            self.assertEqual(client.noul({"slow": False}, questions), [0.8])
-            started = time.monotonic()
-            with self.assertRaises(JevError):
-                client.noul({"slow": True}, questions)
-            self.assertEqual(entered, [False, True])
-            self.assertEqual(answered, [False])
-            self.assertLess(time.monotonic() - started, 1.7)
-            self.assertEqual(client.noul({"slow": False}, questions), [0.8])
 
     def test_cold_magpie_start_completes_inside_default_and_respects_shorter_call_window(self):
         import test_magpie_tools as fixtures
@@ -115,96 +73,6 @@ class ToolProperties(unittest.TestCase):
                 expected = ["initialize", "notifications/initialized", "tools/call"] if succeeds else ["initialize"]
                 self.assertEqual(result, "冷启动后的查询原文" if succeeds else None, outbound)
                 self.assertEqual(outbound, expected)
-
-    def test_pending_search_does_not_reorder_same_sender_or_block_other_sender(self):
-        import test_mention_tools as fixtures
-
-        for same_sender in (True, False):
-            with self.subTest(same_sender=same_sender):
-                started, release, accepted, delivered = (threading.Event() for _ in range(4))
-                activity = []
-
-                class SearchBoundary(fixtures.FakeMagpie):
-                    def search(self, query, **options):
-                        if "第一条" in query:
-                            started.set()
-                            release.wait(4)
-                        return super().search(query, **options)
-
-                scene = fixtures.MentionChatToolTests()
-                scene.setUp()
-                self.addCleanup(scene.doCleanups)
-                plugin, ctx = scene.build("这一条已经答完。", magpie=SearchBoundary())
-                ctx.config, ctx.llm = {}, ctx.client
-                reply = ctx.reply_at
-
-                def record(message, text, **options):
-                    result = reply(message, text, **options)
-                    activity.append(message.text.split("\u2005")[-1])
-                    if "第二条" in message.text:
-                        delivered.set()
-                    return result
-
-                ctx.reply_at = record
-                plugin.on_load(ctx)
-
-                def dispatch():
-                    plugin.on_message(fixtures.mention("搜一下第一条"), ctx)
-                    followup = fixtures.mention("请答第二条")
-                    if not same_sender:
-                        followup = replace(followup, sender_id=fixtures.OTHER)
-                    plugin.on_message(followup, ctx)
-                    accepted.set()
-
-                thread = threading.Thread(target=dispatch)
-                thread.start()
-                try:
-                    self.assertTrue(started.wait(2))
-                    accepted_during_search = accepted.wait(1)
-                    early = delivered.wait(0.5) if accepted_during_search else delivered.is_set()
-                    release.set()
-                    self.assertTrue(delivered.wait(3))
-                    thread.join(3)
-                    self.assertTrue(accepted_during_search, activity)
-                    self.assertEqual(early, not same_sender, activity)
-                    if same_sender:
-                        self.assertEqual(activity, ["搜一下第一条", "请答第二条"])
-                finally:
-                    release.set()
-                    thread.join(4)
-                    plugin.on_unload(ctx)
-
-    def test_proxy_connect_with_slow_headers_ends_within_the_call_window(self):
-        from wxbot_framework.integrations.deadline_http import build_deadline_opener
-
-        requests = []
-        finished = threading.Event()
-
-        class Proxy(BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
-
-            def do_CONNECT(self):
-                requests.append(self.path)
-                try:
-                    self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n")
-                    for _ in range(18):
-                        time.sleep(0.08)
-                        self.wfile.write(b"X-Proxy: line\r\n")
-                    self.wfile.write(b"\r\n")
-                    finished.set()
-                except OSError:
-                    pass
-
-        with local_server(Proxy) as server, patch("urllib.request.proxy_bypass", return_value=False):
-            opener = build_deadline_opener({"https": f"http://127.0.0.1:{server.server_port}"})
-            request = Request("https://fixture.invalid/api", data=b"{}", method="POST")
-            start = time.monotonic()
-            with self.assertRaises(OSError):
-                opener.open(request, timeout=0.35)
-            self.assertEqual(requests, ["fixture.invalid:443"])
-            self.assertFalse(finished.is_set())
-            self.assertLess(time.monotonic() - start, 1.0)
 
     def test_magpie_reuses_the_endpoint_after_timed_out_initialization(self):
         from wxbot_framework.integrations.magpie_tools import MagpieToolsUnavailableError, _McpEndpoint

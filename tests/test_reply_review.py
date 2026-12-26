@@ -84,6 +84,22 @@ class ReplyReviewTests(unittest.TestCase):
                 self.assertEqual((result.status, result.error, answer, batches, checked, cited),
                                  (REJECTED, "段落缺依据需重写", "", 1, 2, 0))
 
+        records += ({"来源编号": "E3", "内容": "还有一种常见情况。"},)
+        claims.append(("这是单独补充。", ["E3"]))
+        for mode, removed, expected in (("人物详析", 1, REJECTED), ("人物详析", 2, REJECTED),
+                                        ("常规", 2, ACCEPTED)):
+            with self.subTest(mode=mode, removed=removed):
+                material = SimpleNamespace(local=records, coverage={"本轮已读条数": 3, "答复方式": mode})
+                judge = Mock()
+                judge.noul.side_effect = [[0.95 if index == removed else 0.01 for index in range(3)], [0.01]]
+                result, answer, *_ = review_cited_reply(
+                    judge, "怎么看这个问题？", "".join(text for text, _ in claims), claims, material)
+                self.assertEqual(result.status, expected)
+                if expected == ACCEPTED:
+                    self.assertEqual(answer, "\n".join(text for text, _ in claims[:2]))
+                else:
+                    self.assertEqual((result.error, answer), ("段落缺依据需重写", ""))
+
     def test_each_judgment_keeps_its_support_and_counterexample_without_a_fixed_citation_count(self):
         from wxbot_framework.conversation.evidence_answer import extract_references, review_packets
         records = [{"来源编号":f"E{i}", "类别":"群友原话","内容":f"日期{i}的本人观察"} for i in range(1,19)]
@@ -165,6 +181,8 @@ class OrdinaryReplyTests(unittest.TestCase):
         self.assertEqual(ctx.magpie.queries, [])
         self.assertEqual(ctx.sent, [("reply_at", "你觉得最拉的是哪一段？")])
         self.assertEqual(jev.reviews, [])
+        self.assertEqual(ctx.completions, 1)
+        self.assertNotIn("【联网搜索结果】", ctx.last_user)
 
     def test_essential_public_fact_search_runs_before_the_first_answer(self):
         jev = ReviewJev([[0.01, 0.02, 0.01]], search=0.98)
@@ -175,6 +193,7 @@ class OrdinaryReplyTests(unittest.TestCase):
         self.assertIn("这本书评分多少", ctx.magpie.queries[0])
         self.assertEqual(ctx.sent, [("reply_at", "这个站显示是7.2分。")])
         self.assertIn("【联网搜索结果】", ctx.last_user)
+        self.assertIn("官网本书评分7.2分。", ctx.last_user)
         self.assertEqual(ctx.completions, 1)
 
     def test_failed_search_is_not_repeated_and_reply_can_ask_for_missing_material(self):

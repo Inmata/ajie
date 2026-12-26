@@ -52,24 +52,3 @@ class PublicEvidenceProperties(unittest.TestCase):
                 finally:
                     evidence.doCleanups()
                     evidence.tearDown()
-
-    def test_essential_fact_reaches_the_writer_but_opinion_does_not_search(self):
-        from tests import test_reply_review as fixtures
-
-        for question, fact, score in (("这本书官方评分多少", "本书评分7.2分。", 0.98),
-                                      ("这本书今晚适合读吗", "适合，读几页刚好。", 0.02)):
-            with self.subTest(question=question):
-                case = fixtures.OrdinaryReplyTests()
-                jev = fixtures.ReviewJev([[0.01, 0.02, 0.01]], search=score)
-                magpie = fixtures.FakeMagpie(search="官网：" + fact)
-                plugin, ctx = case.build(fact, jev=jev, magpie=magpie)
-                plugin.on_message(fixtures.mention(question), ctx)
-                self.assertEqual(ctx.sent, [("reply_at", fact)])
-                self.assertEqual(ctx.completions, 1)
-                if score > 0.5:
-                    self.assertEqual(len(magpie.queries), 1)
-                    self.assertIn(question, magpie.queries[0])
-                    self.assertIn("官网：" + fact, ctx.last_user)
-                else:
-                    self.assertEqual(magpie.queries, [])
-                    self.assertNotIn("【联网搜索结果】", ctx.last_user)
