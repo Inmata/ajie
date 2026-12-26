@@ -358,6 +358,12 @@ class StrategyTests(unittest.TestCase):
         compared = ev.history_stats(person=target,group_by="speaker")
         self.assertEqual(compared["比较人数"],2)
         self.assertEqual([(r["名次"],r["条数"]) for r in compared["排名"]],[(2,1)])
+        self.assertEqual(compared["排名"][0]["人物编号"], target)
+        for data in (single, compared):
+            source, = data["资料"]
+            self.assertEqual(source["范围"]["person"], "测试成员")
+            self.assertNotIn(target, json.dumps(source, ensure_ascii=False))
+        self.assertEqual(json.loads(source["内容"])["排名"], [{"名次": 2, "名字": "测试成员", "条数": 1}])
         self.assertEqual(len(ev.reading.sources),0)
 
     def test_send_reserve_uses_the_mention_and_each_actual_part(self):

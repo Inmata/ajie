@@ -347,6 +347,19 @@ class ConversationEvidence:
         named = self.people[person]["name"] if person and person in self.people else person
         data = {"总条数": sum(days.values()), "发言日数": len(days), "范围": {**self.bounds, **filters},
                 "计数对象": named or "本轮允许范围内的发言者"}
+
+        def result():
+            # 工具还要用人物编号继续查人。写回复引用的统计资料只保留称呼和数字。
+            scope = data["范围"].copy()
+            for field in ("person", "speaker"):
+                if self._people and scope.get(field) in self._people:
+                    scope[field] = self._people[scope[field]]["name"]
+            visible = {**data, "范围": scope}
+            if "排名" in data:
+                visible["排名"] = [{k: v for k, v in row.items() if k != "人物编号"} for row in data["排名"]]
+            entry = self.record("群聊统计", json.dumps(visible, ensure_ascii=False), **visible)
+            return {"状态": "已查全", "消息": [], "资料": [entry], **data}
+
         if group_by == "day":
             data["日期分布"] = days
         if group_by == "speaker":
@@ -358,8 +371,7 @@ class ConversationEvidence:
                     if trace.enabled():
                         diag.emit("history.stats", parent=trace.ACTION.get(), phase="person", total=data["总条数"],
                                   count=None, returned=0)
-                    entry = self.record("群聊统计", json.dumps(data,ensure_ascii=False), **data)
-                    return {"状态":"已查全", "资料":[entry], "消息":[], **data}
+                    return result()
                 sender = self.people[key]["wxid"]
                 population = {k:v for k,v in filters.items() if k!="person"}
                 q, _ = self._query(**population, compare_room=True)
@@ -377,8 +389,7 @@ class ConversationEvidence:
         if trace.enabled():
             diag.emit("history.stats", parent=trace.ACTION.get(), phase=group_by, total=data["总条数"],
                       count=data.get("比较人数"), returned=len(data.get("排名", ())), actual=len(days))
-        entry = self.record("群聊统计", json.dumps(data, ensure_ascii=False), **data)
-        return {"状态": "已查全", "消息": [], "资料": [entry], **data}
+        return result()
 
     def search_messages(self, keywords=None, speaker="any", days=None, person=None, all_history=False, period=None,
                         order=None, limit=None, cursor=None, date_from=None, date_to=None):
