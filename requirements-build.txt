@@ -1,0 +1,4 @@
+-r requirements-desktop.txt
+-r requirements-voice.txt
+numpy==2.5.5
+pyinstaller==6.22.3

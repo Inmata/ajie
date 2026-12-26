@@ -14,9 +14,11 @@ MAX_DURATION_MS = 60_000
 
 def song_voice_clip(path):
     # 音乐解码器会加载本地扩展；隔离首次加载，避免它卡住机器人及其超时线程。
+    command = ([str(Path(sys.executable).with_name("AjieAudio.exe"))] if getattr(sys, "frozen", False)
+               else [sys.executable, "-X", "utf8", "-B", "-m", "wxbot_framework.integrations.voice_encode"])
     try:
         result = subprocess.run(
-            [sys.executable, "-X", "utf8", "-B", "-m", "wxbot_framework.integrations.voice_encode", str(path.resolve())],
+            [*command, str(path.resolve())],
             cwd=Path(__file__).resolve().parents[2], stdin=subprocess.DEVNULL, capture_output=True,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=10)
     except subprocess.TimeoutExpired as exc:

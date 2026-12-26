@@ -1,5 +1,7 @@
 # 第三方组件
 
+A 姐是基于 helper 的修改版，调整了运行宿主、插件、管理界面、对话流程及数据存放位置。保留原项目已有的 [非商业使用许可](native/UPSTREAM-LICENSE.txt) 与各组件单独的授权。
+
 原生桥接使用 MinHook 1.3.4，并保留构建所需的源码、头文件、作者信息及原始许可证：
 
 - `native/vendor/minhook-1.3.4/LICENSE.txt`
@@ -14,7 +16,9 @@
 
 图片发送适配自 [Prometheus-first/helper 的原生图片发送](https://github.com/Prometheus-first/helper/blob/bb2df75f19ebc00d5f4fefb1c429a215d0c2d09e/native/image_send.h)，沿用已核对构建的地址和图片暂存流程。上游许可同上。
 
-语音接收参考 [Prometheus-first/helper 的 b6d35f4](https://github.com/Prometheus-first/helper/commit/b6d35f41c58c9144a06bf39bfa42cab6193cc5c2) 的内联 SILK 布局。解码依赖 silk-python，转写依赖 sherpa-onnx 和独立安装的 SenseVoice 模型，均未随仓库分发。
+语音接收参考 [Prometheus-first/helper 的 b6d35f4](https://github.com/Prometheus-first/helper/commit/b6d35f41c58c9144a06bf39bfa42cab6193cc5c2) 的内联 SILK 布局。Windows 包包含 silk-python、sherpa-onnx 和 miniaudio 运行依赖。SenseVoice 模型、本地音色、曲库和个人媒体需自行配置。
+
+桌面管理台使用 Python、Vue、Lucide、pywebview、pystray 以及 WebView2，使用 PyInstaller 构建。安装目录的 `_internal/licenses` 收录随依赖提供的许可证。另见 [silk-python](https://github.com/synodriver/pysilk)（synodriver，BSD）、[proxy_tools](https://github.com/jtushman/proxy_tools)（Jonathan Tushman，MIT）、[ONNX Runtime](https://github.com/microsoft/onnxruntime)（Microsoft，MIT）及 [pywin32](https://github.com/mhammond/pywin32)（Mark Hammond 等，PSF）。
 
 语音发送适配自 [Prometheus-first/helper 的原生语音发送](https://github.com/Prometheus-first/helper/blob/be370c10b3ebe0f725fe173517e2c947d9d2f364/native/voice_send.h)及其 [WAV/SILK 准备实现](https://github.com/Prometheus-first/helper/blob/be370c10b3ebe0f725fe173517e2c947d9d2f364/wxbot_framework/voices.py)。本项目改为在内存中编码并交给现有发送队列；WAV 编码沿用 silk-python。上游许可同上。
 
