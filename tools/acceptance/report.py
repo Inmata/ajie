@@ -232,7 +232,7 @@ def analyze_case(events, plan):
     if source not in ("offline", "history", "wechat"):
         source = "unknown"
         gaps.append("unknown_source")
-    if cohort not in ("sample", "history"):
+    if cohort not in ("sample", "history", "synthetic"):
         cohort = "unknown"
         gaps.append("unknown_cohort")
     calls = [model_call(event, source) for event in valid if event["kind"] == "model"]

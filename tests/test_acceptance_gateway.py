@@ -2,22 +2,31 @@ import json
 import unittest
 from urllib.request import Request
 
-from tools.acceptance.gateway import CODEX_FAST, reconcile_billing
+from tools.acceptance.gateway import HELIUM_LOW, offline_judge, reconcile_billing
 
 
 class GatewayBillingTest(unittest.TestCase):
-    def test_fixed_fast_request_overrides_group_and_logs_must_confirm_the_route(self):
+    def test_helium_request_overrides_group_and_logs_must_confirm_the_route(self):
         request = Request("http://127.0.0.1:3425/v1/chat/completions")
         payload = dict(model="group/bot", messages=[{"role": "user", "content": "测试"}], reasoning_effort="none")
-        CODEX_FAST.pin(request, payload)
-        self.assertEqual(json.loads(request.data), dict(model="codex/gpt-6.2-sol", messages=payload["messages"],
-                                                       reasoning_effort="low", service_tier="priority"))
-        evidence = dict(pinned_route=True, model=payload["model"], provider="codex", served_model="gpt-6.2-sol",
-                        reasoning_effort="low", tier_sent="priority", gateway_tries="")
-        self.assertTrue(CODEX_FAST.verified(evidence))
-        self.assertFalse(CODEX_FAST.verified(dict(evidence, tier_sent="")))
-        self.assertFalse(CODEX_FAST.verified(dict(evidence, provider="agy-cli")))
-        self.assertFalse(CODEX_FAST.verified(dict(evidence, gateway_tries="2")))
+        HELIUM_LOW.pin(request, payload)
+        self.assertEqual(json.loads(request.data), dict(model="agy-tui/gemini-helium", messages=payload["messages"],
+                                                       reasoning_effort="low"))
+        evidence = dict(pinned_route=True, model=payload["model"], provider="agy-tui", served_model="gemini-helium",
+                        reasoning_effort="low", tier_sent="", gateway_tries="")
+        self.assertTrue(HELIUM_LOW.verified(evidence))
+        for changes in (dict(reasoning_effort="high"), dict(provider="agy-cli"), dict(gateway_tries="2")):
+            self.assertFalse(HELIUM_LOW.verified(dict(evidence, **changes)))
+
+    def test_real_comparison_uses_offline_decisions(self):
+        inputs = {"questions": {"a": {"type": "noul"}, "b": {"type": "choice", "criteria": {"x": "", "y": ""}}}}
+        self.assertEqual(offline_judge(None, inputs),
+                         {"a": {"noul": 0.0}, "b": {"probabilities": {"x": .5, "y": .5}}})
+
+    def test_judge_for_plain_chat_does_not_trigger_lookup_by_combining_uncertain_votes(self):
+        labels = ("topic", "person", "bot", "material", "none")
+        inputs = {"questions": {"history": {"type": "choice", "criteria": dict.fromkeys(labels)}}}
+        self.assertEqual(offline_judge(None, inputs)["history"]["probabilities"]["none"], 1)
 
     def test_matches_only_an_unambiguous_response_id_and_request_route(self):
         def model(case, response):

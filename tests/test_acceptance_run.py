@@ -5,7 +5,7 @@ import sys
 import unittest
 
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
-from tools.acceptance.gateway import CODEX_FAST, FixedRoute
+from tools.acceptance.gateway import HELIUM_LOW, FixedRoute
 from tools.acceptance.run import route_audit, schedule
 
 
@@ -40,7 +40,7 @@ class AcceptanceRunTest(unittest.TestCase):
             with self.subTest(mutation=mutation):
                 candidate = [call, dict(call, **mutation)]
                 self.assertFalse(route_audit(dict(baseline=[call], candidate=candidate), route)["valid"])
-        self.assertFalse(route_audit(dict(baseline=[], candidate=[]), CODEX_FAST)["valid"])
+        self.assertFalse(route_audit(dict(baseline=[], candidate=[]), HELIUM_LOW)["valid"])
 
     def test_one_command_runs_both_versions_and_separates_case_cohorts(self):
         with RecyclableTemporaryDirectory() as directory:
@@ -48,7 +48,7 @@ class AcceptanceRunTest(unittest.TestCase):
             manifest = workspace / "cases.json"
             out = workspace / "run"
             cases = [dict(case_id=f"case-{i}", source_id=100 + i, cohort=cohort, arrived_at=f"2026-01-01T00:00:0{i}Z",
-                          room="12345678@chatroom", sender="wxid_test", mode="command", body="echo 保密正文",
+                          room="12345678@chatroom", sender="wxid_test", mode="command", body="/人格 保密正文",
                           expectation=["text"], context_message_id="", reply_to=0, snapshot=[], receipts=[])
                      for i, cohort in enumerate(("sample", "sample", "history"))]
             manifest.write_text(json.dumps(dict(schema=1, cases=cases)), encoding="utf-8")

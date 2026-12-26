@@ -43,12 +43,12 @@ class FixedRoute:
                 and event.get("gateway_tries") in ("", "1"))
 
 
-CODEX_FAST = FixedRoute("codex/gpt-6.2-sol", "low", "priority")
+HELIUM_LOW = FixedRoute("agy-tui/gemini-helium", "low")
 
 
 def add_route_options(parser):
     route = parser.add_mutually_exclusive_group()
-    route.add_argument("--codex-fast", action="store_true", help="直连 Codex GPT-6.2 Sol，low 推理与 priority 快速档")
+    route.add_argument("--helium-low", action="store_true", help="直连 agy-tui/gemini-helium，low 推理")
     route.add_argument("--fixed-model", help="直连模型，格式为供应商/模型")
     parser.add_argument("--reasoning-effort", help="为 --fixed-model 固定推理档")
     parser.add_argument("--service-tier", help="为 --fixed-model 固定服务档")
@@ -57,10 +57,10 @@ def add_route_options(parser):
 def route_from_args(parser, args):
     if (args.reasoning_effort or args.service_tier) and not args.fixed_model:
         parser.error("推理档和服务档须与 --fixed-model 一起传入")
-    if (args.codex_fast or args.fixed_model) and args.gateway_config is None:
+    if (args.helium_low or args.fixed_model) and args.gateway_config is None:
         parser.error("直连模型须与 --gateway-config 一起传入")
-    if args.codex_fast:
-        return CODEX_FAST
+    if args.helium_low:
+        return HELIUM_LOW
     if args.fixed_model:
         try:
             return FixedRoute(args.fixed_model, args.reasoning_effort, args.service_tier)
@@ -96,6 +96,20 @@ class ObservedResponse:
         chunk = getattr(self.response, "read1", self.response.read)(*args, **kwargs)
         self.data.extend(chunk)
         return chunk
+
+
+def offline_judge(client, payload, *, timeout=None):
+    """合成普通对话的判断器固定为无附加动作。均匀投票会让历史四类的合计过线。"""
+    answers = {}
+    for key, item in payload["questions"].items():
+        if item["type"] == "noul":
+            answers[key] = {"noul": 0.0}
+        else:
+            labels = item["criteria"]
+            neutral = next((name for name in ("none", "no", "other", "skip") if name in labels), None)
+            answers[key] = {"probabilities": {label: float(label == neutral) if neutral else 1 / len(labels)
+                                              for label in labels}}
+    return answers
 
 
 def monitor_gateway(stack, events, current_case, anchors, *, route=None):
@@ -159,6 +173,8 @@ def monitor_gateway(stack, events, current_case, anchors, *, route=None):
                             status="failed" if error else "ok", error=error, **evidence)
         return open_request
 
+    if route is not None:
+        stack.enter_context(patch.object(jev.JevClient, "_post", offline_judge))
     for module, kind in ((llm, "回复模型"), (jev, "意图判断")):
         stack.enter_context(patch.object(module, "_opener", build_deadline_opener(proxies={})))
         stack.enter_context(patch.object(module, "urlopen", observed(module.urlopen, kind)))

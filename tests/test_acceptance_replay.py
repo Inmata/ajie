@@ -89,7 +89,7 @@ class AcceptanceReplayTest(unittest.TestCase):
 
     def test_real_ingress_routes_commands_and_fixture_mentions_without_faking_blocked_cases(self):
         cases = [
-            dict(sample(0, "echo 保密输入"), expectation=["text"]),
+            dict(sample(0, "/人格 保密输入"), expectation=["text"]),
             sample(1, "请讲保密输入的问题。", "mention", room=2),
             dict(sample(2, "/清空", room=3), expectation=["text"]),
             sample(3, "请用语音讲保密输入。", "mention", receipts=("voice",), room=4),

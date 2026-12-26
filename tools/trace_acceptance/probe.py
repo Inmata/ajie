@@ -63,6 +63,8 @@ def observe_queue(record, lookup):
 
     def witnessed_put(message):
         put(message)
+        if message is None:  # 插件退出信号不属于业务消息
+            return
         row = lookup().get(message.data.get("acceptance_id"))
         if row is not None:
             row["accepted_ns"] = clock()

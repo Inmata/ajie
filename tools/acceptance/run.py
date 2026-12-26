@@ -111,7 +111,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("baseline", "candidate", "manifest", "out"):
         parser.add_argument(f"--{name}", type=lambda path: Path(path).resolve(), required=True)
-    parser.add_argument("--cohort", action="append", choices=("sample", "history"))
+    parser.add_argument("--cohort", action="append", choices=("synthetic", "sample", "history"))
     parser.add_argument("--limit", type=int)
     parser.add_argument("--batch-size", type=int, default=3)
     parser.add_argument("--timeout", type=float, default=240)
@@ -124,7 +124,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     args.route = route_from_args(parser, args)
     if args.gateway_config and args.route is None:
-        parser.error("真实模型对比须指定 --fixed-model 或 --codex-fast")
+        parser.error("真实模型对比须指定 --fixed-model 或 --helium-low")
     if args.batch_size < 1 or (args.limit is not None and args.limit < 1) or not isfinite(args.timeout) or args.timeout <= 0:
         parser.error("样本数、并发数量和等待上限须为正数")
     cases = [c for c in read_cases(args.manifest, None) if not args.cohort or c["cohort"] in args.cohort][:args.limit]

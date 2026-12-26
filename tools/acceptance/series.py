@@ -157,7 +157,7 @@ def main(argv=None):
     parser.add_argument("--source", type=Path, default=Path.cwd())
     parser.add_argument("--out", type=Path, required=True, help="新建证据目录")
     parser.add_argument("--gateway-config", type=Path, help="真实实验用的本机网关配置")
-    parser.add_argument("--fixed-model", choices=["agy-tui/gemini-4-hydrogen"])
+    parser.add_argument("--fixed-model", choices=["agy-tui/gemini-helium"])
     parser.add_argument("--reasoning-effort", choices=["low"])
     parser.add_argument("--timeout", type=float, default=45)
     parser.add_argument("--echo-first", action="store_true", help="离线模拟首轮微信回显先于正式回执入库")

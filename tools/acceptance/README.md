@@ -15,15 +15,15 @@ python -B -X utf8 -m tools.acceptance.corpus `
 
 ## 比较两版
 
-把 `$baseline`、`$candidate` 设为两版工作树的绝对路径。把 `$manifest` 设为冻结用例文件，把 `$gatewayConfig` 设为现用 `llm_config.json`。`$out` 指向 `.runtime` 下一个新的目录。
+把 `$baseline`、`$candidate` 设为两版工作树的绝对路径。真实模型仅用虚构题面，`$manifest` 指向单独的合成用例清单，`$gatewayConfig` 指向本机隔离网关配置。`$out` 指向 `.runtime` 下一个新目录。历史记录请用下方的离线回放。
 
 ```powershell
 python -B -X utf8 -m tools.acceptance.run `
   --baseline $baseline --candidate $candidate --manifest $manifest --out $out `
-  --cohort sample --batch-size 3 --gateway-config $gatewayConfig --codex-fast --local-voice
+  --cohort synthetic --batch-size 3 --gateway-config $gatewayConfig --helium-low
 ```
 
-- `--codex-fast` 直连 `codex/gpt-6.2-sol`，使用 low 推理和 priority 服务档。换模型时使用 `--fixed-model`，可加 `--reasoning-effort` 和 `--service-tier`。
+- `--helium-low` 固定直连 `agy-tui/gemini-helium`，使用 low 推理。判断器使用离线替身。实际响应、路由与重试次数按网关记录核对。
 - 以批次边界切分用例，前半先跑基线，后半先跑候选。少于两批时按基线、候选的顺序运行。`sample` 和 `history` 各自运行并出表。
 - 使用 `--recorded-response` 可做无网关调用的回放诊断。使用 `--song-catalog` 指向现有点歌曲库，可验证历史点歌的实际歌曲音频路径。
 - `--local-voice` 在两版工作树分别使用本机星瞳资源，并把语音合成纳入请求耗时。
@@ -49,7 +49,7 @@ python -B -X utf8 -m unittest discover -s tests -p 'test_acceptance_*.py'
 
 ```powershell
 python -B -X utf8 -m tools.acceptance.series --out .runtime/mention-series-offline
-python -B -X utf8 -m tools.acceptance.series --out .runtime/mention-series-hydrogen --gateway-config $gatewayConfig --fixed-model agy-tui/gemini-4-hydrogen --reasoning-effort low
+python -B -X utf8 -m tools.acceptance.series --out .runtime/mention-series-helium --gateway-config $gatewayConfig --fixed-model agy-tui/gemini-helium --reasoning-effort low
 ```
 
 离线首条答复由本机 HTTP 替身现场生成，第二、三轮写回复请求必须包含本次生成的名字。真实入口只使用工具内置的虚构群和问题。真实网关的账号、会话续接及用量以独立网关证据核对。
@@ -71,9 +71,9 @@ python -B -X utf8 tools/evaluate_mention_planning.py
 python -B -X utf8 tools/evaluate_personality.py
 ```
 
-原有冻结清单在本机 `D:/git-repo/helper/.runtime/reply-acceptance-20261205/manifest.json`，SHA-256 为 `ed4272be90d5a095eec00b30e8429fa1b87d33f1333bca6d1b3a332adc89f9b8`。该清单的 50 条抽样和 8 条历史使用录制正文离线重放，原文、生成的子清单和日志都留在本机 `.runtime`。两类用例在配对表中各自标记。
+冻结清单使用录制正文离线重放，原文、子清单和日志都留在本机 `.runtime`。两类用例在配对表中各自标记。
 
 ```powershell
-$manifest = 'D:/git-repo/helper/.runtime/reply-acceptance-20261205/manifest.json'
+$manifest = '.runtime/reply-acceptance-cases.json'
 python -B -X utf8 -m tools.acceptance.run --baseline . --candidate . --manifest $manifest --out .runtime/mention-history-offline --cohort sample --cohort history --recorded-response
 ```

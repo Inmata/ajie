@@ -30,8 +30,7 @@ from tools.acceptance.gateway import add_route_options, route_from_args
 BOT = "wxid_acceptance_bot"
 CASE = ContextVar("acceptance_case", default=None)
 HISTORICAL_CLOCK = ContextVar("acceptance_history_clock", default=None)
-PLUGINS = {"chat_records", "echo", "id_responder", "knowledge", "member_identity",
-           "mention_chat", "personality", "chat_summary", "idiom_chain", "stickers"}
+PLUGINS = {"knowledge", "mention_chat", "chat_summary", "idiom_chain", "stickers"}
 
 
 def timestamp(value):
@@ -190,7 +189,7 @@ class Events:
                 purpose = "progress"
             self.sequence += 1
             fields = dict(purpose=purpose, medium=medium, fixture="隔离收件端", delivery_id=self.sequence, **details)
-            if self.capture_http and medium == "text":
+            if medium == "text" and (self.capture_http or self.cases[key].get("cohort") == "synthetic"):
                 fields["body"] = payload
             if purpose == "progress":
                 self._emit(key, "progress", **fields)
@@ -697,7 +696,9 @@ def replay(args, source, cases, events, home, *, echo_first=False):
             app.maintenance_router.start()
             mention = app.plugins.records["mention_chat"].instance
             if events.capture_http:
-                observe_speech(stack, events, anchors, sys.modules[type(mention).__module__])
+                package = type(mention).__module__
+                delivery = sys.modules.get(package + ".reply_delivery", sys.modules[package])
+                observe_speech(stack, events, anchors, delivery)
             mention.songs.directory = args.song_catalog or home
             if args.song_catalog and song_receipts:
                 targets = set(song_receipts.values())
@@ -864,7 +865,7 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                 schedule = ("serial" if args.batch_size == 1 else "batch") if args.time_scale is None else "scaled"
                 events.emit(key, "ingress", schedule=schedule, batch_size=args.batch_size,
                             time_scale=args.time_scale, max_gap=args.max_gap, source_id=case["source_id"],
-                            fixture="虚构消息与隔离接收端" if events.capture_http else "历史消息与隔离接收端")
+                            fixture="虚构消息与隔离接收端" if case.get("cohort") == "synthetic" else "历史消息与隔离接收端")
                 ingress_started = monotonic_ns()
                 with bound(CASE, key), bound(HISTORICAL_CLOCK, at):
                     receiver.ingress(message)
@@ -941,6 +942,9 @@ def main(argv=None, *, series=False, offline_gateway=False, echo_first=False):
         parser.error("--max-gap 须为正数并与 --time-scale 一起使用")
     source = args.source.resolve()
     cases = read_cases(args.manifest, args.limit)
+    if args.gateway_config and not offline_gateway:
+        if not args.route or any(c.get("cohort") != "synthetic" for c in cases):
+            parser.error("真实模型验收须固定路由并仅用合成案例。历史记录请用 --recorded-response 离线回放")
     if args.time_scale is not None and arrival_offsets(cases, args.time_scale, args.max_gap)[-1] > 3600:
         parser.error("缩放后的回放窗口超过一小时，请缩小 --time-scale")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
