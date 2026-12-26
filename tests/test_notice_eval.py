@@ -5,6 +5,7 @@ import json
 import unittest
 
 from tools.notice_eval import BOT, CASES, EDIT, HISTORY, PUBLIC, ROOM, USER, WORKED, Replay
+from wxbot_framework.integrations.magpie_tools import MagpieToolsToolError
 
 
 def select(out, kind, **match):
@@ -75,6 +76,46 @@ class NoticeEvalTests(unittest.TestCase):
                 self.assertEqual(answer["text"], PUBLIC.answer)
                 cutoff = out["events"].index(answer)
                 self.assertFalse([e for e in out["events"][cutoff + 1:] if e["kind"] in ("judge", "tool")])
+
+    def test_search_failure_closes_with_status_and_no_first_answer(self):
+        def unavailable(query, **options):
+            self.session.model.wait_for_notice()
+            raise MagpieToolsToolError("搜索服务报错")
+
+        self.session.model.search = unavailable
+        turn = replace(PUBLIC, question="帮我查下图书馆今天几点关门。", lookup="图书馆 今日 闭馆",
+                       notice="我看看图书馆今天的公告。", answer="搜索报错了，闭馆时间没查到。")
+        out = self.session.run(turn)
+        self.assertEqual(out["delivery"]["progress_count"], 1)
+        self.assertEqual(out["delivery"]["status_count"], 1)
+        self.assertEqual(out["delivery"]["answer_parts"], 0)
+        self.assertIsNone(out["delivery"]["first_answer_ms"])
+        self.assertEqual(len(select(out, "receipt", verified=True)), 2)
+        self.assertEqual(len(select(out, "end", status="no_result")), 1)
+        self.assertEqual(len(select(out, "trace", stage="final_notice", purpose="status", status="submitted")), 1)
+        status, = select(out, "status")
+        self.assertEqual(status["text"], turn.answer)
+        facts, = [json.loads(u)["实际状态"] for tag, _, u in self.session.model.prompts if tag == "status"]
+        self.assertIn("搜索失败", facts["公开查询状态"])
+        followup = self.session.run(replace(CASES["writer-timeout"][1], answer="查了，搜索报错，没核实到。"))
+        self.assertFalse(select(followup, "tool"))
+        self.assertEqual(followup["delivery"]["status_count"], 1)
+        latest = json.loads(self.session.model.prompts[-1][2])["实际状态"]
+        self.assertEqual(latest["结果"], facts["公开查询状态"])
+        self.assertIn("已结束", latest["联网"])
+
+    def test_history_writer_failure_reports_status_without_counting_an_answer(self):
+        turn = replace(HISTORY, fault="writer", answer="我翻到记录了，整理时没连上。")
+        out = self.session.run(turn)
+        self.assertEqual(len(select(out, "failure", stage="writer", status="timeout")), 2)
+        self.assertEqual(len(select(out, "end", status="no_result")), 1)
+        self.assertEqual(out["delivery"]["progress_count"], 1)
+        self.assertEqual(out["delivery"]["status_count"], 1)
+        self.assertEqual(out["delivery"]["answer_parts"], 0)
+        self.assertIsNone(out["delivery"]["first_answer_ms"])
+        status, = select(out, "status")
+        self.assertEqual(status["text"], turn.answer)
+        self.assertEqual(len(select(out, "receipt", verified=True)), 2)
 
     def test_writer_timeout_and_followup_report_one_known_outcome_without_searching_again(self):
         failed, followup = self.run_case("writer-timeout")

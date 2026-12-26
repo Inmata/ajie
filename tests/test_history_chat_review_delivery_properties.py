@@ -26,6 +26,7 @@ class ReviewDeliveryProperties(unittest.TestCase):
                     evidence.ctx._jev = Mock()
                     evidence.ctx._jev.noul.side_effect = failure
                     evidence._reply(message, message.text)
+                    evidence.fixture.wait_done()
                     self.assertTrue(model.complete_text.called)
                     texts = [text for _, text in evidence.fixture.backend.texts]
                     self.assertLessEqual(len(texts), 1)
@@ -219,6 +220,7 @@ class ReviewDeliveryProperties(unittest.TestCase):
                         [0.92, 0.01] if "本群资料核对" in state.get("实际状态", {}) else [0.95] * len(questions))
                     model.complete_text.side_effect = write
                     evidence._reply(message, message.text)
+                    evidence.fixture.wait_done()
                     self.assertEqual(len(status_reasons), 1)
                     self.assertIn("没能核实", status_reasons[0])
                     texts = [text for _, text in evidence.fixture.backend.texts]

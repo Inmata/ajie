@@ -102,7 +102,20 @@ class ReplyTurn:
             self.marks.append(f"{label}={self.budget.clock() - self.budget.arrived:.1f}")
 
     def public_limit(self):
-        return self.status({"公开资料核对": "已取得搜索资料，缺少支持本次结论的依据"})
+        self.no_result({"公开资料核对": "已取得搜索资料，缺少支持本次结论的依据"})
+
+    def no_result(self, facts: dict[str, str]):
+        """没有可交付的结论时，沿用原请求的状态回执和追问记录。"""
+        if self.before_send is not None:
+            self.before_send()
+        if self.budget is not None and self.plugin._wait is not None:
+            reason = "；".join(facts.values())
+            self.plugin._wait.finish(self.budget, reason, outcome="no_result", notice_facts=facts)
+        elif self.plugin._status:
+            self.plugin._status.submit(
+                self.message, self.ctx, facts, question=self.question, personality=self.personality,
+                guard=lambda: self.plugin._delivery_guard(self.message, self.ctx.response_guard, self.snapshot, self.personality),
+                final=True, source_id=self.snapshot.anchor_id)
 
     def status(self, facts, *, choices=()):
         if not self.plugin._status or self.budget and self.budget.closed:

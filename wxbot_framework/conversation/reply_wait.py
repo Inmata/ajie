@@ -45,7 +45,7 @@ def _failure_notice(budget, reason):
             or state.reason == "interrupted" and budget.stage != "排队"):
         return "刚才这条我没答上。"
     if state.reason == "no_result":
-        return "我查了一圈，还是没核实清楚。"
+        return "这次没核实清楚。"
     return reason
 
 
@@ -490,7 +490,7 @@ class ReplyWait:
                 _release_trace(budget, budget.reply_state.reason)
                 self._closed(budget)
 
-    def finish(self, budget, reason, *, blocked=False, quiet=False, expired=False, outcome="interrupted"):
+    def finish(self, budget, reason, *, blocked=False, quiet=False, expired=False, outcome="interrupted", notice_facts=None):
         with self.lock:
             job = self.jobs.pop(id(budget), None)
             if job is None:
@@ -570,7 +570,8 @@ class ReplyWait:
                         raise SnapshotExpired("原问题已被替换或撤回")
                     yield
             with trace.message_scope(message):
-                self.status.submit(message, ctx, facts, personality=personality, guard=current_request,
+                # 首次回执沿用对应取材阶段的核对规则，后续追问仍读完整结果。
+                self.status.submit(message, ctx, notice_facts or facts, personality=personality, guard=current_request,
                                    question="" if blocked else message.text, final=True, source_id=budget.source_id,
                                    failure_notice=_failure_notice(budget, reason))
         self._closed(budget, interrupted=True, blocked=blocked)

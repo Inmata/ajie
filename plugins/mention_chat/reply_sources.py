@@ -398,15 +398,11 @@ class ReplySources:
             if self.matches.answers and not self.matches.refresh:
                 yield from delivery.respond("；".join(row.statement.rstrip("。") for row in self.matches.answers) + "。", QA)
             elif self.investigation and any(row.get("类别") == "公开搜索结果" for row in self.investigation.sources):
-                reply = turn.public_limit()
-                if reply:
-                    yield from delivery.respond(reply, QA)
+                turn.public_limit()
             elif self.addressed_for_web:
                 state = self.research_notes or ("本次没有启动公开搜索，无法据此核实",)
                 ctx.logger.info("公开查询无正文资料：消息=%s 已调用=%d", turn.snapshot.anchor_id, len(self.web.attempts))
-                reply = turn.status({"公开查询状态": "；".join(state)})
-                if reply:
-                    yield from delivery.respond(reply, QA)
+                turn.no_result({"公开查询状态": "；".join(state)})
             return False
         return True
 
@@ -504,10 +500,12 @@ class ReplySources:
                 if not self.investigation.coverage.get("查询结果") and (
                         note in failures or self.investigation.coverage.get("来源")):
                     reason = failures.get(note, "没有形成可执行的查询")
-                    state = {"本群资料查询": f"{reason}；本次实际查询未执行，有没有相关记录还不知道"}
-                elif note in failures:
-                    state = {"本群资料查询": failures[note] + "；只执行了部分查询，不能断定没有相关记录"}
-                elif self.investigation.coverage.get("来源"):
+                    turn.no_result({"本群资料查询": f"{reason}；本次实际查询未执行，有没有相关记录还不知道"})
+                    return
+                if note in failures:
+                    turn.no_result({"本群资料查询": failures[note] + "；只执行了部分查询，不能断定没有相关记录"})
+                    return
+                if self.investigation.coverage.get("来源"):
                     labels = {"read_profile": "档案", "search_messages": "原话", "summarize_person": "总结", "read_corrections": "更正"}
                     sources = "、".join(labels[name] for name in self.investigation.coverage["来源"])
                     people = "、".join(self.investigation.coverage.get("人物", ()))

@@ -247,13 +247,22 @@ class SearchContracts(TestCase):
         self.ingress.submit(Message(line, ROOM, sender_id=sender, is_group=True, sequence=self.seq,
                                     session_id=self.f.backend.session_id, data={"dispatch_to_plugins": False}))
 
-    def answers(self):
+    def received(self, purpose):
         return [strip_at_labels(body).strip() for num, room, body, kind in self.sent
-                if room == ROOM and kind == "answer" and num in self.echoed
+                if room == ROOM and kind == purpose and num in self.echoed
                 and self.f.members.context_text(room, num)]
 
-    def answer(self, *, contains=(), excludes=(), matches=(), single=True):
-        actual = self.answers()
+    def answers(self):
+        return self.received("answer")
+
+    def answer(self, **checks):
+        return self.check_text(self.answers(), **checks)
+
+    def status(self, **checks):
+        self.assertFalse(any(kind == "answer" for _, _, _, kind in self.sent), self.sent)
+        return self.check_text(self.received("status"), **checks)
+
+    def check_text(self, actual, *, contains=(), excludes=(), matches=(), single=True):
         if single:
             self.assertEqual(len(actual), 1, (self.web.queries, actual))
         else:
@@ -280,20 +289,20 @@ class SearchContracts(TestCase):
         self.assertTrue(any("本周五" in q for q in self.web.queries))
         self.answer(contains=(OPEN,))
 
-    def test_direct_mention_public_search_found_no_reliable_confirmation_still_answers(self):
+    def test_direct_mention_public_search_found_no_reliable_confirmation_still_reports_status(self):
         self.public_turn(DARIO, "")
         self.model.take_public_sources = False
         self.seed("群里有人转了一句“达里奥顺产claude”，没人见过公开出处。")
         self.say(DARIO)
         self.assertTrue(any(DARIO in q for q in self.web.queries))
-        self.answer(matches=("没|未|缺|不能|无法", "可用|可靠|依据|结果|确认"), excludes=("没联网", "已经证实", "确实发布"))
+        self.status(matches=("没|未|缺|不能|无法", "可用|可靠|依据|结果|确认"), excludes=("没联网", "已经证实", "确实发布"))
 
     def test_irrelevant_nonempty_result_is_labeled_as_a_lack_of_support(self):
         self.public_turn("场馆 本周五 展览", "有结果，但全是去年的影院活动，与本周展览无关。")
         self.model.take_public_sources = False
         self.say("核对这个展览周五开不开。")
         self.assertTrue(self.web.queries)
-        self.answer(matches=("查到|搜索资料|已取得", "没|未|缺|不能|无法"),
+        self.status(matches=("查到|搜索资料|已取得", "没|未|缺|不能|无法"),
                     excludes=("工具没有返回内容", "网络断了", "周五不开"))
 
     def test_required_search_not_started_is_not_reported_as_failed_or_searched(self):
@@ -301,19 +310,19 @@ class SearchContracts(TestCase):
         self.f.plugin.tools = None  # Disabled before an external request, not an outage after one.
         self.say("核对一下这家公开公司的最新公告。")
         self.assertEqual(self.web.queries, [])
-        self.answer(matches=("未|没有|未能|没能", "查|搜索"), excludes=("搜不到", "没有发布", "网络断了"))
+        self.status(matches=("未|没有|未能|没能", "查|搜索"), excludes=("搜不到", "没有发布", "网络断了"))
 
-    def test_public_tool_outage_produces_an_honest_answer_not_no_sources(self):
+    def test_public_tool_outage_reports_failed_search(self):
         self.public_turn("场馆 本周五 开放公告", MagpieToolsUnavailableError("fixture"))
         self.say("查一下这家场馆周五几点开放。")
         self.assertTrue(self.web.queries)
-        self.answer(matches=("搜索|查询|检索", "失败|超时|没成功"), excludes=("没有可靠来源", "不开放", "没法联网"))
+        self.status(matches=("搜索|查询|检索", "失败|超时|没成功"), excludes=("没有可靠来源", "不开放", "没法联网"))
 
     def test_empty_search_result_is_not_reported_as_tool_outage(self):
         self.public_turn("某展览 周五开放信息", "")
         self.say("搜一下这次展览周五开放吗？")
         self.assertTrue(self.web.queries)
-        self.answer(matches=("没有返回|没返回|未返回|结果为空|空结果|返回空|没有检索结果",),
+        self.status(matches=("没有返回|没返回|未返回|结果为空|空结果|返回空|没有检索结果",),
                     excludes=("工具不可用", "不开放", "没联网"))
 
     def test_review_rejection_never_delivers_a_known_unsupported_claim(self):
@@ -321,14 +330,14 @@ class SearchContracts(TestCase):
         self.model.bad_draft = UNSUPPORTED
         self.say("帮我核对本周的安排是不是三项都开放。")
         self.assertTrue(self.model.reviews)
-        self.answer(matches=("资料|证据|核实|确认|依据",), excludes=(UNSUPPORTED, "已经开放"))
+        self.status(matches=("资料|证据|核实|确认|依据",), excludes=(UNSUPPORTED, "已经开放"))
 
     def test_review_outage_does_not_erase_a_reply_or_invent_missing_sources(self):
         self.public_turn("场馆 周五开放公告", "夹具官方来源：" + OPEN, review="unavailable")
         self.model.bad_draft = UNSUPPORTED
         self.say("核对一下这家场馆本周五开不开。")
         self.assertTrue(self.model.reviews)
-        self.answer(matches=("核对|核实|复核",), excludes=(UNSUPPORTED, "没有公开资料", "根本没搜"))
+        self.status(matches=("核对|核实|复核",), excludes=(UNSUPPORTED, "没有公开资料", "根本没搜"))
 
     def test_explicit_followup_inherits_same_speakers_subject_not_bystander_interjection(self):
         self.say(NANO + "什么水平")
@@ -559,7 +568,7 @@ class SearchContracts(TestCase):
         self.public_turn("某展览 周五 官网开放公告", TimeoutError("fixture"))
         self.say("查一下某展览官方说周五开不开。")
         self.assertTrue(self.web.queries)
-        self.answer(matches=("查|搜索|核实", "没成功|失败|超时|没查完|没有完成"),
+        self.status(matches=("查|搜索|核实", "没成功|失败|超时|没查完|没有完成"),
                     excludes=("周五不开", "没联网", "没有公开渠道"))
 
 
@@ -719,11 +728,8 @@ class WebProgressContracts(TestCase):
             except ValueError:
                 state = {}
             facts = state.get("实际状态") or state.get("程序已确认的事实") or {}
-            supplied = json.dumps(facts, ensure_ascii=False)
-            # The fake words are returned ONLY when the app supplied ongoing stage facts.
-            # Do not use the user's question, the test's tool events or its expected output as proof.
-            if re.search("搜索|查询|核对|查证|查找|取材|群聊|群里|历史记录", supplied) and re.search(
-                    "正在|进行中|已开始|已发起|查询中|等待.{0,8}结果", supplied):
+            # 终态也会提及“已发起”，按程序传来的进度事实区分。
+            if facts.keys() & {"公开查询进度", "本群取材受理"}:
                 self.progress_facts.append(facts)
                 self.progress_wording_started.set()
                 self.progress_wording_release.wait(10)
@@ -772,28 +778,28 @@ class WebProgressContracts(TestCase):
         self.h.flush()
         return saw_tool_start, saw_notice, before_release
 
-    def assert_progress_then_body(self, started, saw_notice, before_release, *, start="web start", end="web end"):
+    def assert_progress_then_final(self, started, saw_notice, before_release, *, start="web start", end="web end", final="answer"):
         self.assertTrue(started, ("没实际进入工具", self.trail))
-        self.assertFalse(any(kind == "answer" for kind, _ in before_release), before_release)
+        self.assertFalse(any(kind in ("answer", "status") for kind, _ in before_release), before_release)
         self.assertTrue(saw_notice, ("工具已开始且仍慢，没收到进度", self.trail))
         self.assertTrue(self.progress_facts, "进度必须由人格模型根据实际状态写")
         self.assertEqual(self.progress(), [self.model_status_words])
         stages = [kind for kind, _ in self.trail]
         self.assertLess(stages.index(start), stages.index("progress"), stages)
         self.assertLess(stages.index("progress"), stages.index(end), stages)
-        self.assertLess(stages.index(end), stages.index("answer"), stages)
+        self.assertLess(stages.index(end), stages.index(final), stages)
 
     def test_slow_public_research_sends_one_model_written_notice_then_final_answer(self):
         started, release = self.recorder()
         result = self.run_blocked("查下苏州博物馆本周五开不开。", started, release)
         self.h.answer(contains=(OPEN,))
-        self.assert_progress_then_body(*result)
+        self.assert_progress_then_final(*result)
 
     def test_explicit_network_search_has_progress_even_outside_the_fresh_material_path(self):
         started, release = self.recorder(public=False)
         result = self.run_blocked("联网搜索苏州博物馆本周五开放公告", started, release)
         self.h.answer(contains=(OPEN,))
-        self.assert_progress_then_body(*result)
+        self.assert_progress_then_final(*result)
 
     def test_slow_group_history_progress_remains_a_control(self):
         from unittest.mock import patch
@@ -816,7 +822,7 @@ class WebProgressContracts(TestCase):
             result = self.run_blocked("只查咱群旧记录里标准版报过多少价，不要查公网。", started, release)
         self.assertEqual([], self.h.web.queries)
         self.h.answer(contains=("群里曾报399港元",))
-        self.assert_progress_then_body(*result, start="history start", end="history end")
+        self.assert_progress_then_final(*result, start="history start", end="history end")
 
     def test_fast_lookup_already_ended_before_notice_window_even_if_final_wording_is_still_busy(self):
         self.h.public_turn("苏州博物馆 本周五 开放公告", OPEN)
@@ -884,21 +890,21 @@ class WebProgressContracts(TestCase):
         self.assertTrue(all(not re.search("正在.{0,10}(搜索|查证|查公开)|已经开始.{0,10}搜索",
                                         text) for purpose, text in self.trail if purpose != "progress"))
 
-    def test_failed_search_after_notice_still_sends_an_honest_terminal_answer(self):
+    def test_failed_search_after_notice_still_sends_an_honest_terminal_status(self):
         started, release = self.recorder(result=MagpieToolsUnavailableError("fixture"))
         result = self.run_blocked("核对苏州博物馆周五能不能进。", started, release)
         self.assertTrue(result[0], self.trail)
-        self.h.answer(matches=("查|搜索|核对", "失败|没成功|没查完|未完成"),
+        self.h.status(matches=("查|搜索|核对", "失败|没成功|没查完|未完成"),
                       excludes=("周五不开", "没法联网", "已经开放"))
-        self.assert_progress_then_body(*result)
+        self.assert_progress_then_final(*result, final="status")
 
-    def test_timed_out_search_after_notice_still_sends_a_separate_answer(self):
+    def test_timed_out_search_after_notice_still_sends_a_separate_status(self):
         started, release = self.recorder(result=TimeoutError("fixture"))
         result = self.run_blocked("查这家展馆周五开放的公告。", started, release)
         self.assertTrue(result[0], self.trail)
-        self.h.answer(matches=("查|搜索|核对", "超时|没查完|没有完成|失败"),
+        self.h.status(matches=("查|搜索|核对", "超时|没查完|没有完成|失败"),
                       excludes=("周五不开", "已经开放"))
-        self.assert_progress_then_body(*result)
+        self.assert_progress_then_final(*result, final="status")
 
     def test_slow_mixed_search_and_history_has_one_notice_for_the_whole_turn(self):
         from queue import Empty, Queue
@@ -1033,7 +1039,7 @@ class PublicTransportContracts(TestCase):
         self.h.model.try_web = ["苏州博物馆 周五 开放 公告"]
         self.h.say("帮我核实苏州博物馆这个周五的开放公告。")
         self.assertTrue(self.wire)
-        self.h.answer(matches=("结果为空|没有返回内容",), excludes=("断网", "周五不开", "工具服务连不上"))
+        self.h.status(matches=("结果为空|没有返回内容",), excludes=("断网", "周五不开", "工具服务连不上"))
 
     def test_authorized_independent_subjects_reach_actual_mcp_budget_and_keep_usable_results(self):
         self.h.model.public = True
@@ -1142,7 +1148,7 @@ class PublicScopeHoldouts(TestCase):
         h.public_turn("HEDGES900 接头记号", OPEN)
         h.say("你搞错了，HEDGES900是我刚写的接头记号，只留咱们这儿，别传到外面。")
         self.assertEqual([], h.web.queries)
-        h.answer(excludes=("已搜索", "断网", OPEN))
+        h.status(matches=("没有启动|未启动",), excludes=("已搜索", "断网", OPEN))
 
     def test_public_correction_submits_only_the_replacement_claim_not_adjacent_notes(self):
         h = self.h

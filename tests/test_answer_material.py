@@ -176,6 +176,7 @@ class ChatEvidenceTests(unittest.TestCase):
         with (patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(True, "按需")),
               patch.object(MentionTools, "search", return_value=ToolResult("search", True, "2021 年的旧任职简介"))):
             self._reply(message, message.text)
+            self.fixture.wait_done()
         self.assertEqual(self.fixture.backend.texts, [])
 
     def test_public_gaps_are_written_for_each_question_and_generic_reply_is_rejected(self):
@@ -207,6 +208,7 @@ class ChatEvidenceTests(unittest.TestCase):
               patch.object(MentionTools, "search", return_value=ToolResult("search", True, "只找到去年的公告。"))):
             for question, expected in answers.items():
                 self._reply(self.fixture.message(question), question)
+                self.fixture.wait_done()
                 self.assertEqual(self.fixture.backend.texts[-1][1].split("\n")[-1], expected)
         self.assertEqual(len(self.fixture.backend.texts), 2)
         self.assertEqual(len(seen), 4)
@@ -461,6 +463,7 @@ class ChatEvidenceTests(unittest.TestCase):
               patch.object(self.plugin._status, "compose", wraps=self.plugin._status.compose) as limit):
             request = self.fixture.message("本周五开吗？")
             self._reply(request, request.text)
+            self.fixture.wait_done()
             limit.assert_not_called()
         self.assertEqual(self.fixture.backend.texts, [])
 
@@ -649,6 +652,7 @@ class ChatEvidenceTests(unittest.TestCase):
         self.ctx._jev = Mock()
         self.ctx._jev.noul.side_effect = JevError("复核连接中断")
         self._reply(message,message.text)
+        self.fixture.wait_done()
         texts = [v for _,v in self.fixture.backend.texts]
         self.assertEqual(texts, [])
 
@@ -668,6 +672,7 @@ class ChatEvidenceTests(unittest.TestCase):
         self.ctx._jev.noul.side_effect = [[0.95], [0.95], [0.92, 0.02]]
         with patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(False, "人物详析")):
             self._reply(message, message.text)
+            self.fixture.wait_done()
         texts = [v for _, v in self.fixture.backend.texts]
         self.assertEqual(len(texts), 1)
         self.assertIn("不好下定论", texts[0])
@@ -745,6 +750,7 @@ class ChatEvidenceTests(unittest.TestCase):
               patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(False, "人物详析")),
               patch.object(self.fixture.backend, "send_text", side_effect=capture_delivery)):
             self._reply(message, message.text)
+            self.fixture.wait_done()
         self.assertTrue(ack_delivered.is_set())
         self.assertEqual([text.rsplit("\n", 1)[-1] for _, text in self.fixture.backend.texts], [ack, answer])
 
@@ -796,6 +802,7 @@ class ChatEvidenceTests(unittest.TestCase):
                 self.ctx._jev.noul.return_value = [0.95, 0.02]
                 with patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(False, "人物详析")):
                     self._reply(message, message.text)
+                    self.fixture.wait_done()
                 self.assertIn("卡住了", self.fixture.backend.texts[-1][1])
                 self.assertIn(expected, model.complete_text.call_args.args[1])
 

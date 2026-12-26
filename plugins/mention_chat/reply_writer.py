@@ -50,7 +50,7 @@ class ReplyWriter:
         yield from self._tools()
         self._writing_options()
         self._continuation()
-        draft = yield from self._draft()
+        draft = self._draft()
         if draft is None:
             return
         reviewed = self._review(*draft)
@@ -301,7 +301,6 @@ class ReplyWriter:
     def _draft(self):
         turn = self.turn
         sources = self.sources
-        delivery = self.delivery
         plugin, ctx, budget = turn.plugin, turn.ctx, turn.budget
         try:
             try:
@@ -325,10 +324,8 @@ class ReplyWriter:
             raise
         except LLMConnectionError:
             if sources.personal or sources.cited_local:
-                text = turn.status(person_status(sources.personal, unverified=True) if sources.personal and not sources.cited_local else {
+                turn.no_result(person_status(sources.personal, unverified=True) if sources.personal and not sources.cited_local else {
                     "本群资料核对": "查到了部分群内资料，但生成回复时连接失败，没能给出核实结论"})
-                if text:
-                    yield from delivery.respond(text, QA)
                 return
             raise
         except (LLMError, ReplyExpired) as error:
@@ -341,9 +338,7 @@ class ReplyWriter:
             else:
                 state = person_status(sources.personal, unverified=True) if sources.personal and not sources.cited_local else {
                     "本群资料核对": "查到了部分群内资料，但没能完成核实回复"}
-            text = turn.status(state)
-            if text:
-                yield from delivery.respond(text, QA)
+            turn.no_result(state)
             return
         return reply, voice_preference
 
@@ -403,9 +398,11 @@ class ReplyWriter:
             fact = ("这次给我的模型调用预算不够用，查到的资料还没来得及核实完，不是不想查"
                     if decision.error == "ReplyCallLimit" else
                     "查到了部分群内资料，但没能核实出可以回答当前问题的可靠结论")
-            reply = turn.status({"本群资料核对": fact})
+            turn.no_result({"本群资料核对": fact})
+            return
         elif sources.personal:
-            reply = turn.status(person_status(sources.personal, unverified=True))
+            turn.no_result(person_status(sources.personal, unverified=True))
+            return
         elif (decision.correction or 0) >= 0.7 and sources.matches.answers:
             reply = "；".join(row.statement.rstrip("。") for row in sources.matches.answers) + "。"
         elif sources.fresh:
@@ -415,9 +412,11 @@ class ReplyWriter:
                     "本群找到的独立原话": [row["内容"][:180] for row in sources.investigation.local[:3]],
                 })
             elif decision.status == REJECTED:
-                reply = turn.public_limit()
+                turn.public_limit()
+                return
             elif sources.addressed_for_web:
-                reply = turn.status({"公开查询核对": "本次找到公开资料，但没能完成核对，不能确认结论"})
+                turn.no_result({"公开查询核对": "本次找到公开资料，但没能完成核对，不能确认结论"})
+                return
             else:
                 return
         else:
