@@ -44,5 +44,12 @@ export function runtime(state: State) {
 }
 
 export const roomName = (room: Room) => room.name || room.id
+export function taskRoomName(groups: Room[], id: string) {
+  const room = groups.find(group => group.id === id)
+  if (!room) return id
+  const name = roomName(room)
+  return groups.some(group => group.id !== id && roomName(group) === name)
+    ? name + '（' + id.split('@')[0] + '）' : name
+}
 export const trimRoom = ({id, name, enabled, images}: Room): Room => ({id, name, enabled, images})
 export const idPattern = '[0-9]+@chatroom'

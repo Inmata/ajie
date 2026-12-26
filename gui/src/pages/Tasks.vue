@@ -2,7 +2,7 @@
 import { FolderOutput } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { useConsole } from '../console'
-import { matches, roomName, stamp, taskLabels } from '../format'
+import { matches, stamp, taskLabels, taskRoomName } from '../format'
 import type { Task } from '../api'
 import TaskList from '../common/TaskList.vue'
 import UsageCounts from '../common/UsageCounts.vue'
@@ -18,13 +18,12 @@ const query = ref('')
 const path = ref('')
 const levels = computed(() => [...new Set(state.value.logs.map(log => log.level))])
 const labels: Record<string, string> = {DEBUG: '调试', INFO: '信息', WARNING: '警告', ERROR: '错误', CRITICAL: '严重'}
-const taskRooms = computed(() => [...new Set(state.value.tasks.map(task => task.room).filter(Boolean))].map(id => {
-  const group = state.value.groups.find(item => item.id === id)
-  return {id, name: group ? roomName(group) : id}
-}))
+const taskRooms = computed(() => [...new Set(state.value.tasks.map(task => task.room).filter(Boolean))]
+  .map(id => ({id, name: taskRoomName(state.value.groups, id)})))
 const tasks = computed(() => state.value.tasks.filter(task =>
   (!status.value || task.status === status.value) && (!room.value || task.room === room.value)
-  && matches(query.value, task.id, task.stage, task.summary, task.room, task.model || '', task.issue || '')))
+  && matches(query.value, task.id, task.stage, task.summary, task.room, taskRoomName(state.value.groups, task.room),
+    task.model || '', task.issue || '')))
 const logs = computed(() => state.value.logs.filter(log =>
   (!level.value || log.level === level.value) && matches(query.value, log.message, log.level)))
 

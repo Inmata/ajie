@@ -247,7 +247,7 @@ def summarize(rows, config, now, cancellable=()):
                             issue=item.get("issue") if status in ("failed", "partial", "cancelled") else None,
                             first_answer_ms=round(item["first"]) if item.get("first") is not None else None,
                             summary=summary, duration_ms=round((item["last"] - item["start"]) / 1e6),
-                            room=config["group_names"].get(item["room"], item["room"]), cancellable=ident in cancellable))
+                            room=item["room"], cancellable=ident in cancellable))
     if first_times:
         metrics["p50_ms"] = round(median(first_times))
         metrics["p95_ms"] = round(sorted(first_times)[ceil(.95 * len(first_times)) - 1])

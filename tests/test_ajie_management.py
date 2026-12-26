@@ -136,6 +136,31 @@ class ManagementTest(unittest.TestCase):
             self.api(dict(action="save",revision=state["revision"],changes={}))
         self.assertEqual(0, self.receiver.starts)
 
+    def test_browsing_empty_group_allows_account_correction_until_first_binding(self):
+        self.save({"wechat.account": "wxid_typo", "persona.name": "小汐", "persona.voice": "七海"}, groups=GROUPS)
+        for action in ("people", "memories", "room_voice", "room_persona"):
+            with self.assertRaisesRegex(ValueError, "未启用"):
+                self.api({"action": action, "room": OFF})
+        self.assertEqual(self.api({"action": "people", "room": ROOM})["items"], [])
+        self.assertEqual(self.api({"action": "memories", "room": ROOM})["items"], [])
+        with self.assertRaisesRegex(ValueError, "记忆"):
+            self.api({"action": "memory_detail", "room": ROOM, "id": 1})
+        voice = self.api({"action": "room_voice", "room": ROOM})
+        self.assertEqual((voice["voice"], voice["default_voice"], voice["override"]), ("七海", "七海", None))
+        persona = self.api({"action": "room_persona", "room": ROOM})
+        self.assertEqual((persona["spoken_name"], persona["voice"], persona["versions"]), ("小汐", "七海", []))
+        self.save({"members.history_enabled": True})
+        with self.assertRaisesRegex(ValueError, "没有.*发言"):
+            self.api({"action": "preview_room_persona", "room": ROOM, "revision": persona["revision"]})
+        self.assertFalse(self.m.store.database.exists())
+
+        self.save({"wechat.account": BOT})
+        self.api({"action": "person", "room": ROOM, "op": "bind", "wxid": FRIEND, "name": "松子"})
+        with self.assertRaisesRegex(ValueError, "已有该账号的数据"):
+            self.save({"wechat.account": "wxid_other"})
+        self.assertEqual(self.m.store.load()["wechat_account"], BOT)
+        self.assertEqual(self.api({"action": "people", "room": ROOM})["items"][0]["name"], "松子")
+
     def test_group_voice_override_follows_global_again_after_clear(self):
         groups = [{**group, "enabled": True} for group in GROUPS]
         directory = self.temp / "fixture-voices"
@@ -356,6 +381,21 @@ class ManagementTest(unittest.TestCase):
         self.assertIsNone(app.hourly_scheduler)
         self.assertTrue(self.receiver.connected.is_set())
         self.assertEqual(self.target.inputs,[])
+
+    def test_export_keeps_task_identifier_and_strips_room_identifier(self):
+        self.save({"wechat.account": BOT}, groups=GROUPS)
+        state = self.m.state()
+        task = dict(id="a" * 32, room=ROOM, summary=GROUPS[0]["name"], time=state["logs"][0]["time"],
+                    events=[], status="pending")
+        path = self.m.log.export(state, [task])["path"]
+        with zipfile.ZipFile(path) as archive:
+            exported, = json.loads(archive.read("tasks.json"))
+            self.assertEqual(exported["id"], task["id"])
+            self.assertNotIn("room", exported)
+            for name in archive.namelist():
+                text = archive.read(name).decode()
+                self.assertNotIn(ROOM, text)
+                self.assertNotIn(GROUPS[0]["name"], text)
 
     def test_tasks_report_backend_confirmation_and_export_no_messages(self):
         self.configure(history=True)

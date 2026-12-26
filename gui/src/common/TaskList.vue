@@ -2,7 +2,7 @@
 import { ChevronRight, CircleStop, RefreshCw } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { useConsole, useResult } from '../console'
-import { duration, roomName, stamp, taskLabels } from '../format'
+import { duration, stamp, taskLabels, taskRoomName } from '../format'
 import type { Task, TaskDetail } from '../api'
 import Sheet from './Sheet.vue'
 import Empty from './Empty.vue'
@@ -17,8 +17,7 @@ const keySteps = computed(() => result.value?.events.filter(event => event.key_s
 const visibleSteps = computed(() => allSteps.value || !keySteps.value.length ? result.value?.events : keySteps.value)
 const current = computed(() => state.value.tasks.find(item => item.id === selected.value))
 function groupName(id: string) {
-  const group = state.value.groups.find(item => item.id === id)
-  return group ? roomName(group) : id
+  return taskRoomName(state.value.groups, id)
 }
 function open(id: string) {
   if (id !== selected.value) allSteps.value = false

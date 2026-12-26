@@ -26,6 +26,14 @@ class Dashboard(unittest.TestCase):
     def summary(self):
         return summarize(self.rows, {"group_names": {"room": "测试群"}}, self.now)
 
+    def test_identically_named_rooms_keep_distinct_task_ids_for_local_filtering(self):
+        names = {"123000@chatroom": "测试群", "223000@chatroom": "测试群"}
+        utc = int(self.now.timestamp()) * 1_000_000_000
+        rows = [(utc, 0, root, "ingress.received", room, {"mentioned": True})
+                for root, room in zip(("A", "B"), names)]
+        _, tasks = summarize(rows, {"group_names": names}, self.now)
+        self.assertEqual({task["id"]: task["room"] for task in tasks}, {"A": "123000@chatroom", "B": "223000@chatroom"})
+
     def test_progress_status_and_repeat_never_substitute_for_answer(self):
         self.receive()
         self.send("progress", 1)

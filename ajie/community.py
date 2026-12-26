@@ -5,7 +5,8 @@ import re
 from wxbot_framework.authorization import LOCAL_EDITOR
 from wxbot_framework.conversation.dialogue import CHAT_STYLE_PROMPT
 from wxbot_framework.conversation.members import parse_json_list
-from wxbot_framework.conversation.personality import DEFAULT_VOICE, VOICE_FEATURE, room_voice, system_with_personality
+from wxbot_framework.conversation.personality import (DEFAULT_VOICE, VOICE_FEATURE, PersonalityState, room_voice,
+                                                      system_with_personality)
 from wxbot_framework.integrations.jev import JevClient
 from wxbot_framework.integrations.llm import LLMClient
 from wxbot_framework.integrations.media_resources import media_paths
@@ -16,11 +17,14 @@ from . import VERSION
 from .settings import require_model
 
 
-def room_persona(knowledge, room):
-    members = knowledge.members
-    with knowledge.lock:
-        state = members.personality(room)
-        versions = members.persona_versions(room)
+def room_persona(runtime, knowledge, room):
+    if knowledge is None:
+        state = PersonalityState(room, **runtime.store.load()["persona"])
+        versions = []
+    else:
+        with knowledge.lock:
+            state = knowledge.members.personality(room)
+            versions = knowledge.members.persona_versions(room)
     return {
         "revision": state.revision, "version": state.generation, "supplement": state.supplement,
         "max_chars": MAX_TEXT_CHARS, "name": state.name, "spoken_name": state.spoken_name, "voice": state.voice,
@@ -34,10 +38,12 @@ def room_persona(knowledge, room):
 
 def preview_room_persona(runtime, body):
     room = body.get("room")
-    with runtime.knowledge(room) as knowledge:
+    with runtime.knowledge(room, create=False) as knowledge:
         data = runtime.store.load()
         if not data["history_enabled"] or data["daily_clear"]:
             raise ValueError("试生成需要保存聊天记录，并关闭每日清空")
+        if knowledge is None:
+            raise ValueError("观察期内没有可用于归纳的群友发言")
         if knowledge.members.persona_revision(room) != body.get("revision"):
             raise ValueError("本群人格已有变化，请刷新后再操作")
         require_model(data)
@@ -88,8 +94,12 @@ def change_room_persona(knowledge, room, body):
 
 
 def manage_room_voice(runtime, knowledge, room, action, body):
+    data = runtime.store.load()
+    voices = LocalVoice.available_voices(media_paths(data, runtime.store.path.parent)["voice"])
+    if knowledge is None:
+        voice = data["persona"]["voice"]
+        return {"voice": voice, "override": None, "default_voice": voice, "choices": voices}
     members = knowledge.members
-    voices = LocalVoice.available_voices(media_paths(runtime.store.load(), runtime.store.path.parent)["voice"])
     if action == "change_room_voice":
         if "voice" not in body or (body["voice"] is not None and body["voice"] not in voices):
             raise ValueError("请选择已安装的音色，或恢复继承全局默认")
@@ -108,6 +118,8 @@ def memories(knowledge, room, query="", limit=50, *, forgotten=False):
         raise ValueError("每次可以查看 1 到 250 项记忆")
     if not isinstance(query, str):
         raise ValueError("请输入搜索内容")
+    if knowledge is None:
+        return {"items": []}
     with knowledge.lock:
         rows = knowledge.connection().execute("""
             SELECT i.id, e.name, i.kind, i.content, i.updated_at, i.status, i.revision
@@ -161,6 +173,8 @@ def memory_action(knowledge, room, action, body):
     ident = body.get("id")
     if type(ident) is not int:
         raise ValueError("请选择记忆条目")
+    if knowledge is None:
+        raise ValueError("这条记忆已不在当前资料中，请刷新列表")
     with knowledge.lock:
         item = knowledge.admin_item(room, ident)
         entity = knowledge.admin_entity(room, item["entity_id"])
@@ -190,6 +204,8 @@ def memory_action(knowledge, room, action, body):
 def people(knowledge, room, query=""):
     if not isinstance(query, str):
         raise ValueError("请输入人物名、别名或微信 ID")
+    if knowledge is None:
+        return {"items": []}
     with knowledge.lock:
         state = knowledge.members.personality(room)
         result = []
@@ -250,12 +266,13 @@ def person(knowledge, room, op, *, id=None, wxid="", name="", alias=""):
 
 def operate(runtime, action, body):
     room = body.get("room")
-    with runtime.knowledge(room) as knowledge:
+    read_only = action in ("people", "memories", "memory_detail", "room_voice", "room_persona")
+    with runtime.knowledge(room, create=not read_only) as knowledge:
         if action == "memories":
             return memories(knowledge, room, body.get("query", ""), body.get("limit", 50),
                             forgotten=body.get("forgotten") is True)
         if action == "room_persona":
-            return room_persona(knowledge, room)
+            return room_persona(runtime, knowledge, room)
         if action == "change_room_persona":
             return change_room_persona(knowledge, room, body)
         if action in ("room_voice", "change_room_voice"):

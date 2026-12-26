@@ -966,6 +966,28 @@ it('任务筛选支持后台提供的群名称，截断明细保留说明', asyn
   expect(page()).toContain('当前记录不完整，下方只统计已读取的步骤')
 })
 
+it('群名和末四位都相同时，任务列表、筛选、详情仍能区分两个群', async () => {
+  const second = '20001@chatroom'
+  state.groups[1] = {...state.groups[0]!, id: second}
+  state.tasks.push({...state.tasks[0]!, id: 'second', room: second, summary: '另一群的任务'})
+  respond = data => ({task: state.tasks.find(item => item.id === data.id), events: []})
+  await mount()
+  expect(element('.tasks').textContent).toContain('测试一群（10001）')
+  expect(element('.tasks').textContent).toContain('测试一群（20001）')
+  await click('任务与诊断')
+  const filter = '[aria-label="任务所在群"]'
+  expect(Array.from(element<HTMLSelectElement>(filter).options, o => o.text))
+    .toEqual(['全部群聊', '测试一群（10001）', '测试一群（20001）'])
+  await enter('[aria-label="搜索模型、原因或编号"]', '测试一群')
+  expect(document.querySelectorAll('.task-row')).toHaveLength(2)
+  await enter(filter, second)
+  expect(document.querySelectorAll('.task-row')).toHaveLength(1)
+  expect(element('.task-row').textContent).toContain('另一群的任务')
+  element('.task-row').click()
+  await settle()
+  expect(element('dialog .facts').textContent).toContain('测试一群（20001）')
+})
+
 it('主题随桌面偏好保存并同步更新，不替换正在编辑的配置', async () => {
   state.theme = 'dark'
   respond = data => {

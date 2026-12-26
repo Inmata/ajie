@@ -168,7 +168,7 @@ class Runtime:
             raise ValueError("请先停止机器人，等待正在运行的任务结束")
 
     @contextmanager
-    def knowledge(self, room):
+    def knowledge(self, room, *, create=True):
         with self.lock:
             if self.running:
                 if room not in self.app.members.groups:
@@ -180,6 +180,10 @@ class Runtime:
             require_account(data)
             if room not in data["groups"]:
                 raise ValueError("当前实例未启用这个群")
+            # 首次浏览空群时不要建库。已有库会锁定实例账号，阻止纠正填错的微信 ID。
+            if not create and not self.store.database.exists() and not any(data["groups"].values()):
+                yield None
+                return
             members, knowledge = open_knowledge(data, self.store.path.parent, seed=False)
             try:
                 yield knowledge
