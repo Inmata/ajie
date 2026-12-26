@@ -23,7 +23,7 @@ QUESTIONS = (
 def cases():
     return [dict(case_id=f"T{index}", cohort="synthetic", source_id=900_000 + index,
                  arrived_at=f"2026-01-01T10:00:{index:02d}+08:00",
-                 room="acceptance_series@chatroom", sender="wxid_acceptance_gardener",
+                 room="60342001@chatroom", sender="wxid_acceptance_gardener",
                  mode="mention", body=question, expectation="text")
             for index, question in enumerate(QUESTIONS, 1)]
 

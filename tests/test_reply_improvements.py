@@ -3,6 +3,7 @@ import hashlib
 import json
 import threading
 import time
+from support.media import bind_media
 from support.observed_reply import observed_reply
 import unittest
 from contextlib import closing, nullcontext
@@ -207,6 +208,7 @@ class ReplyImprovements(unittest.TestCase):
         observed_reply(self.store, daily.ROOM, "未来：我说过要选小林")
         self.assertEqual([row["text"] for row in self.store.own_replies(self.store.conversation_snapshot(message))], [original])
 
+        bind_media(self.ctx)
         plugin = MentionPlugin()
         plugin.members, plugin.room_state = self.store, self.store.room_state
         self.backend.send_at_text = lambda room, text, ids: self.backend.send_text(room, text)
@@ -231,6 +233,7 @@ class ReplyImprovements(unittest.TestCase):
         self.assertIn(original, provider.call_args.args[1])
         self.assertEqual(len(verified), 2)
         self.assertEqual(verified[0], verified[1])
+        self.assertEqual([row["原话"] for row in verified[0]["机器人原话"]], [original])
         self.assertEqual(len(self.backend.sent), 1)
         self.assertTrue(self.backend.sent[0][1].endswith(corrected))
         self.store.reset_context(daily.ROOM)
@@ -252,6 +255,7 @@ class ReplyImprovements(unittest.TestCase):
         current = self.message("我啥时候是农村户口", sequence=2)
         self.store.record(current)
         self.backend.send_at_text = lambda room, text, ids: self.backend.send_text(room, text)
+        bind_media(self.ctx)
         plugin = MentionPlugin()
         plugin.members, plugin.room_state = self.store, self.store.room_state
         self.ctx._jev = Mock()
@@ -327,6 +331,7 @@ class ReplyImprovements(unittest.TestCase):
                                data={"quote": {"fromusr": daily.ROBOT, "ref_type": "1", "text": original,"svrid":original_number}})
         self.store.record(current)
         self.backend.send_at_text = lambda room, text, ids: self.backend.send_text(room, text)
+        bind_media(self.ctx)
         plugin = MentionPlugin()
         plugin.members, plugin.room_state = self.store, self.store.room_state
         excuse = "被你抓包了，我刚才是想给你捧场。"
