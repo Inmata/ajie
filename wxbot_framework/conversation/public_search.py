@@ -243,6 +243,7 @@ class PublicTurn:
         authorized = self._authorized = _public_clause(question)
         self.allowed = bool(authorized)
         self.explicit = self.allowed and _requests_public_source(authorized)
+        self.names_source = bool(re.search(_PUBLIC_SOURCE, authorized))
         self.prior = public_words(prior)
         self.subject = "；".join(dict.fromkeys(filter(None, (self.prior, public_words(question, correction=correction)))))[:420]
         if trace.enabled():

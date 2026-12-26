@@ -13,6 +13,8 @@ class Coverage:
 
 
 REPLAY = {
+    "ACK18": Coverage(("test_eval_development.DevelopmentReplayTests.test_ack18_original_lookup_acknowledges_before_request_and_closes_on_error",),
+                      "指定联网先应声，搜索为空时单独交代，未把提示算作答案", "真实网络和收件耗时", True),
     "ACK10": Coverage(("test_eval_development.DevelopmentReplayTests.test_ack10_original_edit_does_not_send_late_notice",),
                       "原题输入和引用进入生图，图已提交且无迟到进度", "实际媒体交付及生产耗时", True),
     "ACK13": Coverage(("test_eval_development.DevelopmentReplayTests.test_ack13_original_mixed_requests_separate_progress_from_answers",),

@@ -24,6 +24,21 @@ class DevelopmentReplayTests(unittest.TestCase):
         self.assertEqual(len(records(output, "answer", medium="image", status="submitted")), 1)
         self.assertEqual(records(output, "progress"), [])
 
+    def test_ack18_original_lookup_acknowledges_before_request_and_closes_on_error(self):
+        from wxbot_framework.integrations.magpie_tools import MagpieToolsNoText
+
+        def no_result(query, **options):
+            self.session.record("tool", stage="web", status="started")
+            raise MagpieToolsNoText("工具没有返回内容")
+
+        self.session.model.search = no_result
+        question, = self.cases["ACK18"]["turns"]
+        output = self.session.run(replace(PUBLIC, question=question, lookup="脆月齿轮 乐队",
+                                          notice="我连着乐队出处一块儿找。", answer="没查到能核实的出处。"))
+        wire = [row["kind"] for row in output["events"] if row["kind"] in ("progress", "tool", "status", "answer")]
+        self.assertEqual(wire, ["progress", "tool", "status"])
+        self.assertIsNone(output["delivery"]["first_answer_ms"])
+
     def test_ack13_original_mixed_requests_separate_progress_from_answers(self):
         turns = self.cases["ACK13"]["turns"]
         fixtures = (

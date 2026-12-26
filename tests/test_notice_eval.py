@@ -22,6 +22,36 @@ class NoticeEvalTests(unittest.TestCase):
     def run_case(self, name):
         return [self.session.run(turn) for turn in CASES[name]]
 
+    def test_requested_lookup_acknowledges_before_outbound_without_reporting_a_result(self):
+        turn = replace(PUBLIC, question="星沙馆周五几点开啊 帮忙上网查一下开门时间")
+        output = self.session.run(turn)
+        stages = [e["kind"] for e in output["events"] if e["kind"] in ("progress", "tool", "answer")]
+        self.assertEqual(stages, ["progress", "tool", "tool", "answer"])
+        prompt, = (value for stage, _, value in self.session.model.prompts if stage == "progress")
+        state = json.JSONDecoder().raw_decode(prompt)[0]["实际状态"]["公开查询进度"]
+        self.assertIn("准备", state)
+        self.assertNotIn("已发起", state)
+
+    def test_requested_lookup_outpaces_slow_acknowledgement(self):
+        turn = replace(PUBLIC, question="联网搜一下星沙馆周五几点开", fault="late")
+        output = self.session.run(turn)
+        self.assertEqual([e["text"] for e in select(output, "answer")], [turn.answer])
+        self.assertEqual(select(output, "progress"), [])
+        self.assertEqual(select(output, "failure"), [])
+        self.assertEqual(len(select(output, "model", stage="progress")), 1)
+
+    def test_prepared_notice_stays_private_when_planner_makes_no_tool_request(self):
+        def skip_search(*args, **kwargs):
+            self.assertTrue(self.session.model.notice_started.wait(2))
+            return {"依据": []}
+
+        self.session.model.complete_json = skip_search
+        output = self.session.run(replace(PUBLIC, question="上网看看这周五星沙馆开不开"))
+        self.assertEqual(len(select(output, "model", stage="progress")), 1)
+        self.assertFalse(select(output, "progress"))
+        self.assertFalse(select(output, "tool"))
+        self.assertFalse(select(output, "failure"))
+
     def test_three_tools_address_current_request_and_never_count_progress_as_answer(self):
         deliveries = []
         for turn, subject in zip(CASES["different-tools"], ("星沙馆", "集合点", "窗帘"), strict=True):

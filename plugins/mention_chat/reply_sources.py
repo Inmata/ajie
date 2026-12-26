@@ -428,7 +428,12 @@ class ReplySources:
                 yield RESEARCH_WAIT
             else:
                 yield PUBLIC_WAIT if self.fresh and lookup is not None else None
-            progress = nullcontext() if self.fresh else self.notices.running(clean_query)
+            if not self.fresh:
+                progress = self.notices.running(clean_query)
+            elif lookup and self.web.names_source:
+                progress = self.notices.prepare_public(self.web.subject)
+            else:
+                progress = nullcontext()
             with progress, turn.work("联网查资料" if self.fresh else "查群聊资料", turn.prepare_until,
                       reserve_llm=0 if self.fresh else 2, research=not self.fresh):
                 self.investigation = gather_answer_material(

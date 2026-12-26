@@ -8,7 +8,7 @@
 
   联网、改图、生图、耗时翻记录等任务受理后先回应一次，带上本轮最关键的一个细节。排队、已开始、待核实分清楚。并发、重试不重发，已有结果就直接交付。与原逻辑对照提醒耗时、首答耗时、额外模型调用和同群连发时的重复感。
 
-  关联用例　ACK01、ACK02、ACK03、ACK04、ACK05、ACK06、ACK07、ACK08、ACK09、ACK10、ACK11、ACK12、ACK13、ACK14、ACK15、ACK16、ACK17、ACK18、ACK19、ACK20
+  关联用例　ACK01、ACK02、ACK03、ACK04、ACK05、ACK06、ACK07、ACK08、ACK09、ACK10、ACK11、ACK12、ACK13、ACK14、ACK15、ACK16、ACK17、ACK18、ACK19、ACK20、ACK21
 
 - [ ] **END · P0 · 跟完每件已经接下来的事**
 

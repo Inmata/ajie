@@ -23,6 +23,30 @@ class ResearchNotice:
         self.budget = budget
         self.state = getattr(budget, "reply_state", None) or ReplyState()
         self.delay = delay
+        self._prepared = None
+
+    @contextmanager
+    def prepare_public(self, question):
+        """与查询规划同时拟稿，只有实际请求通过检查后才允许发出。"""
+        if not self.status or self.state.notice != "none":
+            yield
+            return
+        ready, finished, done = Event(), Event(), Event()
+
+        def draft():
+            try:
+                yield from self._compose(question, "public", done, ready)
+            finally:
+                finished.set()
+
+        if self.status.queue.handoff(object(), draft()):
+            self._prepared = ready, finished, done
+        try:
+            yield
+        finally:
+            self._prepared = None
+            done.set()
+            ready.set()
 
     @contextmanager
     def running(self, question, *, public=False):
@@ -30,17 +54,24 @@ class ResearchNotice:
             raise ReplyCancelled
         phase = "public" if public else "history"
         self.state.lookups.add(phase)
-        done = Event()
-        if self.status and self.state.notice == "none":
-            self.status.queue.handoff(object(), self._compose(question, phase, done))
+        if public and self._prepared:
+            ready, finished, done = self._prepared
+            self._prepared = None
+            ready.set()
+            # 只给已经写好的短句一个发送窗口，不等慢模型。
+            finished.wait(self.delay)
+        else:
+            done = Event()
+            if self.status and self.state.notice == "none":
+                self.status.queue.handoff(object(), self._compose(question, phase, done))
         try:
             yield
         finally:
             done.set()
 
-    def _compose(self, question, phase, done):
+    def _compose(self, question, phase, done, ready=None):
         yield
-        if done.wait(self.delay) or self.status.queue.stopped.is_set():
+        if done.wait(0 if ready else self.delay) or self.status.queue.stopped.is_set():
             return
 
         @contextmanager
@@ -51,10 +82,18 @@ class ResearchNotice:
                     raise SnapshotExpired("该阶段已经结束或发过提醒")
                 yield
 
-        facts = ({"公开查询进度": "本次公开搜索已经发起，正在等待结果"} if phase == "public" else
-                 {"本群取材受理": "已收到问题，正在翻本群历史记录"})
+        if ready:
+            facts = {"公开查询进度": "已接下要求，准备查询。只说打算查什么，还没有查询结果。"}
+        elif phase == "public":
+            facts = {"公开查询进度": "本次公开搜索已经发起，正在等待结果"}
+        else:
+            facts = {"本群取材受理": "已收到问题，正在翻本群历史记录"}
         text = self.status.compose(self.message, self.ctx, facts, personality=self.personality,
                                    guard=active, question=question, recent=self.recent)
+        if ready and text:
+            ready.wait()
+            if done.is_set() or self.status.queue.stopped.is_set():
+                return
         if not text or not self.state.claim_notice.acquire(blocking=False):
             return
         token = DELIVERY_PURPOSE.set("progress")
