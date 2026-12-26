@@ -95,7 +95,7 @@ class MaintenanceService:
                 return "已配置群：\n" + "\n".join(sorted(self.members.groups))
             room = self.room(explicit_room, current_room)
             if words == ["同步"]:
-                synced = self.control.sync_directory(room) if self.control else {"members": 0, "names": 0}
+                synced = self._sync_members(room)
                 return f"已同步微信内存群成员缓存：成员 {synced['members']} 人，有效微信昵称 {synced['names']} 个。"
             if words == ["状态"]:
                 return self._status_text(room)
@@ -444,9 +444,19 @@ class MaintenanceService:
                 return "\n".join(lines) if rows else "本页没有记录。"
         raise MemberError("记忆命令参数不正确，请发送 /管理 帮助")
 
+    def _sync_members(self, room):
+        if not self.control or not self.control.connected:
+            raise MemberError("微信未连接，无法同步群成员。可用「成员 列表」查看本机记录。")
+        counts = self.control.sync_directory(room)
+        if not (counts["members"] or counts["names"]):
+            raise MemberError("本次没有读到群成员或微信昵称。可用「成员 列表」查看本机记录。")
+        return counts
+
     def _members(self, room, words, editor):
         if not words or words in (["列表"], ["未绑定"], ["已绑定"], ["同步"]):
-            if self.control and self.control.connected:
+            if words == ["同步"]:
+                self._sync_members(room)
+            elif self.control and self.control.connected:
                 self.control.sync_directory(room)
             directory = self.members.room_member_directory(room)
             if not directory:

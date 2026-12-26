@@ -64,6 +64,21 @@ def check_audio(directory):
         raise RuntimeError("本机音频编码时长异常")
 
 
+def manage(directory, command, room):
+    from .settings import Settings, require_account
+    from wxbot_framework.app.bootstrap import open_knowledge
+    from wxbot_framework.app.maintenance import MaintenanceService
+    from wxbot_framework.authorization import LOCAL_EDITOR
+    from wxbot_framework.feature_config import maintenance_options
+
+    data = Settings(directory).load()
+    require_account(data)
+    members, knowledge = open_knowledge(data, directory, seed=False, rollover=False)
+    with closing(members):
+        service = MaintenanceService(knowledge, options=maintenance_options(data))
+        return service.execute(command, LOCAL_EDITOR, explicit_room=room)
+
+
 def main(argv=None):
     multiprocessing.freeze_support()
     parser = argparse.ArgumentParser(description=__doc__)
@@ -72,18 +87,34 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--serve", action="store_true", help="只启动本机网页管理台，适用于命令行")
     mode.add_argument("--check", action="store_true", help="离线自检，不连接微信")
+    mode.add_argument("--manage", metavar="命令", help='离线维护已有实例，例如 --manage "人物 查看 示例人物"')
+    parser.add_argument("--room", metavar="群ID", help="为 --manage 指定目标群")
     args = parser.parse_args(argv)
+    if args.room is not None and args.manage is None:
+        parser.error("--room 需要与 --manage 一起使用")
     try:
         if args.check:
             count = check_installation()
             if sys.stdout:
                 print(f"A 姐 {VERSION} · 管理台、本机凭据和 {count} 个插件自检通过")
             return 0
-        from .management import Management
-        from .server import serve
         from wxbot_framework.locking import InstanceLock
         directory = (args.data_dir or profile_directory()).resolve()
+        if args.manage is not None:
+            from .settings import CONFIG
+            if not sys.stdout:
+                raise ValueError("离线维护需要在终端运行 python -m ajie")
+            for stream in (sys.stdout, sys.stderr):
+                if hasattr(stream, "reconfigure"):
+                    stream.reconfigure(encoding="utf-8")
+            if not (directory / CONFIG).is_file():
+                raise ValueError("请用 --data-dir 指定已有实例的数据目录")
         with InstanceLock(directory / ".runtime" / "console.lock"):
+            if args.manage is not None:
+                print(manage(directory, args.manage, args.room))
+                return 0
+            from .management import Management
+            from .server import serve
             with closing(Management(directory)) as manager, serve(manager) as service:
                 if args.serve:
                     if not sys.stdout:
@@ -99,11 +130,12 @@ def main(argv=None):
     except Exception as problem:
         detail = str(problem) if isinstance(problem, (ValueError, RuntimeError)) else type(problem).__name__
         if sys.stderr:
-            print(f"A 姐无法启动，{detail}", file=sys.stderr)
+            title = "维护失败" if args.manage is not None else "A 姐无法启动"
+            print(f"{title}，{detail}", file=sys.stderr)
         elif args.check and args.data_dir:
             args.data_dir.mkdir(parents=True, exist_ok=True)
             (args.data_dir / "installation-check.log").write_text(f"{type(problem).__name__} {problem}", encoding="utf8")
-        elif not args.check:
+        elif not args.check and args.manage is None:
             import ctypes
             ctypes.windll.user32.MessageBoxW(0, detail, "A 姐 · 启动失败", 0x10)
         return 1
