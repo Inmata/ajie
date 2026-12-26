@@ -13,7 +13,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 QUICK = ("test_ajie_", "test_architecture", "test_plugin_engine", "test_acceptance_gateway",
          "test_dialogue_outcomes", "test_learning_receipts", "test_mention_features", "test_notice_eval",
-         "test_acceptance_scenes", "test_offline_ci", "test_plugin_services", "test_background_plugins",
+         "test_acceptance_scenes", "test_acceptance_replay_settings", "test_transfer_media",
+         "test_voice_recognition_plugin", "test_offline_ci", "test_plugin_services", "test_background_plugins",
          "test_eval_development", "test_settings_contracts", "test_room_plugin_options")
 
 

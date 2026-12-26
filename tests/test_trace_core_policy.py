@@ -115,6 +115,8 @@ class PolicyTests(unittest.TestCase):
 
     def test_cli_no_implicit_scope_and_exact_number_not_in_output(self):
         self.record()
+        # 多次启动独立 CLI 只校验授权和编号脱敏，使用已封存记录避开后台每秒的维护写入。
+        diag.uninstall()
         args = [sys.executable, "-B", "-m", "tools.trace_query", str(self.directory), "find"]
 
         def run(extra, payload=b""):
@@ -125,12 +127,20 @@ class PolicyTests(unittest.TestCase):
 
         self.assertEqual("forbidden", run([])["status"])
         flags = ["--policy-file", str(self.config), "--scope", self.scope, "--native-stdin"]
-        self.assertEqual([self.root], [r["root"] for r in run(flags, NUMBER.encode())["rows"]])
+        def expect_record(data):
+            result = run(flags, data)
+            self.assertEqual("ok", result["status"])
+            self.assertEqual([self.root], [r["root"] for r in result["rows"]])
+
+        expect_record(NUMBER.encode())
         for bad in (b"0", b"18446744073709551616", b"123\n4", b"z" * 1000):
             self.assertEqual("invalid", run(flags, bad)["status"])
         flags = ["--policy-file", str(self.config), "--request-stdin"]
         payload = json.dumps(dict(account=ACCOUNT, room=ROOM, native_number=NUMBER)).encode()
-        self.assertEqual([self.root], [r["root"] for r in run(flags, payload)["rows"]])
+        with closing(sqlite3.connect(self.directory / reader.DB)) as writer:
+            writer.execute("BEGIN EXCLUSIVE")
+            self.assertEqual("busy", run(flags, payload)["status"])
+        expect_record(payload)
         self.assertEqual("forbidden", run(flags, payload.replace(b"wxid", b"fake"))["status"])
 
     def test_phrase_limited_to_authorized_group_live_floor_and_literal_window(self):
@@ -311,6 +321,8 @@ class PolicyTests(unittest.TestCase):
         from wxbot_framework.diagnostics.store import Store
 
         self.record()
+        # 多次启动独立 CLI 只校验授权和编号脱敏，使用已封存记录避开后台每秒的维护写入。
+        diag.uninstall()
         args = [sys.executable, "-B", "-m", "tools.trace_query", str(self.directory),
                 "find", "--scope", self.scope, "--policy-file", str(self.config)]
 
