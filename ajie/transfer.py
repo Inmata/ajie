@@ -24,6 +24,8 @@ DB_FILE = Path("data/chat.sqlite3")
 BACKUP_NAME = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}\Z")
 TABLES = ("messages", "people", "knowledge_entities", "knowledge_items", "knowledge_edits", "memory_cursors",
           "persona_versions", "room_personalities", "room_members", "outbound_attempts")
+LEGACY_MEDIA = {"images": ("群友照片", "人物档案照"), "voice": ("voice-xuanshen", "本地音色"),
+                "asr": ("voice-asr", "语音识别模型"), "songs": ("星瞳点歌库", "曲库")}
 
 
 def read_json(path):
@@ -101,8 +103,8 @@ def backup(store, reason="manual"):
 def preflight_copy(stage):
     store = Settings(stage)
     data = store.load()
-    if data.get("wechat_account") and data["groups"]:
-        members, _ = open_knowledge(data, stage, seed=False)
+    if data.get("wechat_account") and (data["groups"] or (stage / DB_FILE).is_file()):
+        members, _ = open_knowledge(data, stage, seed=False, rollover=False)
         try:
             db = members.connection()
             if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
@@ -166,14 +168,22 @@ def source_path(root, filename):
     return path
 
 
-def find_media(source):
-    paths = {"images": source / ".runtime/群友照片", "voice": source / ".runtime/voice-xuanshen",
-             "asr": source / ".runtime/voice-asr", "songs": source / ".runtime/星瞳点歌库"}
-    # 旧版个人曲库使用当前用户的下载目录。只在本机真实存放曲库时记录其路径。
-    legacy = Path.home() / "Downloads/星瞳点歌库"
-    if not paths["songs"].is_dir() and (legacy / "曲库.json").is_file():
-        paths["songs"] = legacy
-    return {k: str(path) for k, path in paths.items() if path.is_dir()}
+def find_media(source, configured=None):
+    if configured is not None and not isinstance(configured, dict):
+        raise ValueError("旧配置的媒体目录需要使用对象")
+    paths = {}
+    for kind, (folder, _) in LEGACY_MEDIA.items():
+        value = (configured or {}).get(kind) or str(Path(".runtime") / folder)
+        if not isinstance(value, str) or "\0" in value:
+            continue
+        path = Path(value)
+        if not path.is_absolute():
+            path = (source / path).resolve()
+            if not path.is_relative_to(source):
+                continue
+        if path.is_dir() and (kind != "songs" or (path / "曲库.json").is_file()):
+            paths[kind] = str(path)
+    return paths
 
 
 def convert_legacy(root):
@@ -211,7 +221,7 @@ def convert_legacy(root):
     for section in (data["llm"], data["llm"]["jev"]):
         if section.get("api_key"):
             section["api_key"] = protect(section["api_key"])
-    media = find_media(root)
+    media = find_media(root, old.get("media"))
     data["media"].update(media)
     removed = {"personality", "member_identity", "chat_records", "echo", "id_responder"}
     ignored = []
@@ -255,6 +265,9 @@ def convert_legacy(root):
     details = [f"已启用 {len(data['groups'])} 个群，另有 {len(data['inactive_groups'])} 个停用群",
                f"历史公告 {len(notices)} 条和启动问候不会重发", "保留原模型与推理档位，密钥使用当前 Windows 账号保存",
                f"复用 {len(media)} 个本机媒体目录的路径，未复制外部模型和素材"]
+    missing = [label for kind, (_, label) in LEGACY_MEDIA.items() if kind not in media]
+    if missing:
+        details.append("未找到可迁移的" + "、".join(missing) + "，可在新实例中手动设置这些目录")
     if ignored:
         details.append("以下额外插件需自行审查后安装 " + "、".join(ignored))
     return data, database, details

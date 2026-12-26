@@ -36,13 +36,15 @@ def _load_knowledge_data(knowledge, directory, upgrade, seed):
         logger.warning("仍有 %d 项称呼纠错等待确认对应档案", pending)
 
 
-def open_knowledge(config, directory, *, display_timezone=None, seed=True):
+def open_knowledge(config, directory, *, display_timezone=None, seed=True, rollover=True):
     """离线装配成员库与知识库；调用方负责在 finally 中关闭成员库。"""
     directory = Path(directory)
     members = MemberStore.from_config(config, directory)
     if members is None:
         raise ValueError("尚未配置成员目录")
-    members.initialize()
+    members.prepare()
+    if rollover:
+        members.rollover()
     knowledge = KnowledgeStore(
         members, display_timezone=display_timezone or config.get("display_timezone", "Asia/Shanghai"))
     knowledge.initialize()
