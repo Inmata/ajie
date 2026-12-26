@@ -98,6 +98,32 @@ class CapabilityTests(unittest.TestCase):
         self.assertIn("群图片", text_scope(TEXT_CAPABILITIES_BASE | IMAGE_CAPABILITIES))
         self.assertEqual("群图片" in text_scope(), "image.receive" in TEXT_CAPABILITIES)
 
+    def test_native_receipts_stay_in_their_connection_until_a_successful_stop(self):
+        with RecyclableTemporaryDirectory(prefix="ajie-receipts-") as directory:
+            parent = Path(directory) / ".runtime" / "native_requests"
+            settings = {"report_directory": parent}
+            first = NativeTextBackend(ROOT, settings)
+            second = NativeTextBackend(ROOT, settings)
+            with mock.patch("text_service.run", side_effect=lambda *args, **kwargs: kwargs["report_directory"]):
+                one = first.raw._run("offline")
+                two = second.raw._run("offline")
+            self.assertEqual(one.parent, parent)
+            self.assertNotEqual(one, two)
+            other = parent / "separate.txt"
+            other.write_text("another process")
+            for path in (one, two):
+                (path / "late.json").write_text("synthetic")
+            with mock.patch("filehelper_service.NativeFileHelperService.stop", side_effect=RuntimeError("busy")):
+                with self.assertRaisesRegex(RuntimeError, "busy"):
+                    first.stop()
+            self.assertTrue((one / "late.json").is_file())
+            first.stop()
+            self.assertFalse(one.exists())
+            self.assertTrue((two / "late.json").is_file())
+            second.stop()
+            self.assertFalse(two.exists())
+            self.assertTrue(other.is_file())
+
     def test_backend_passes_image_config_and_reports_counter(self):
         with RecyclableTemporaryDirectory(prefix="wxbot-image-backend-") as directory:
             backend = NativeTextBackend(ROOT, {"image_directory": directory,

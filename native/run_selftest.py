@@ -218,7 +218,7 @@ def _validate_download_image(download_image):
     return str(path), filekey, aeskey, image_type
 
 
-def run(mode, *, pid=None, text="WXNATIVE_TEST_3", keep_loaded=False, preserve_report=True,
+def run(mode, *, pid=None, text="WXNATIVE_TEST_3", keep_loaded=False, preserve_report=True, report_directory=None,
         bridge_path=None, target="filehelper", mentions=None, download_image=None, image_path=None, voice=None):
     dll = Path(bridge_path or DLL).resolve()
     if dll not in (DLL.resolve(), TEXT_DLL.resolve()):
@@ -333,7 +333,7 @@ def run(mode, *, pid=None, text="WXNATIVE_TEST_3", keep_loaded=False, preserve_r
                 remote_call(process, remote_system_function(pid, b"LoadLibraryW"), dll_parameter)
         loaded = modules(pid).get(dll.name.lower())
         if not loaded or Path(loaded[1]).resolve() != dll: raise RuntimeError("桥接 DLL 未正确加载")
-        report_path = ROOT / f".runtime/native_requests/{uuid.uuid4().hex}.json"
+        report_path = (report_directory or ROOT / ".runtime/native_requests") / f"{uuid.uuid4().hex}.json"
         report_path.parent.mkdir(parents=True, exist_ok=True)
         if len(str(report_path)) >= 260: raise RuntimeError("报告路径超过原生接口长度")
         config = AtTextConfig() if mentions is not None else (

@@ -6,7 +6,9 @@ import threading
 import time
 import ctypes as c
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from filehelper_service import (NativeFileHelperService, ReceivedTextMessage, ReceivedTextMessageV2,
                                 ReceivedMediaMessageV4, ReceivedMediaMessageV5)
@@ -97,7 +99,7 @@ class NativeTextService(NativeFileHelperService):
     _run = staticmethod(run_text)
 
     def __init__(self, *, account=None, media_directory=None, image_allowlist=None,
-                 voice_rooms=(), transcriber=None, trace_rooms=(), **options):
+                 voice_rooms=(), transcriber=None, trace_rooms=(), report_directory=None, **options):
         super().__init__(**options)
         # 启动前按已编译 DLL 的实际导出选定接收协议；V4 未编译时退回 V3/V2。
         self._poll_export, self._message_type = text_message_binding()
@@ -110,6 +112,12 @@ class NativeTextService(NativeFileHelperService):
         else:
             logger.info("桥接为 V2 协议：正文上限 1KB，引用与图片暂不接收；重编桥接后自动启用")
         self.preferred_account = validate_account(account) if account is not None else None
+        self._reports = None
+        if report_directory is not None:
+            # 每次连接独占临时目录。断开成功后，超过回执核对期限才写入的文件也一起释放。
+            Path(report_directory).mkdir(parents=True, exist_ok=True)
+            self._reports = TemporaryDirectory(dir=report_directory)
+            self._run = partial(run_text, report_directory=Path(self._reports.name))
         self.router = TextRouter(include_self_groups=True)
         self.chats = {}
         self._next_account_check = 0
@@ -222,7 +230,10 @@ class NativeTextService(NativeFileHelperService):
                 # 下载器尚未返回时不能卸载桥接；保留实例等待下一轮清理。
                 raise RuntimeError("图片原生下载尚未结束，保留桥接等待清理重试")
             self._image_receiver = None
-        return super().stop()
+        result = super().stop()
+        if self._reports is not None:
+            self._reports.cleanup()
+        return result
 
     def _read_account(self):
         return read_current_account(self._channel.read_memory, self._channel.core_base,

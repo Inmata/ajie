@@ -76,7 +76,8 @@ class BotApplication:
         config = self.config
         transcriber = None
         if "ajie_version" in config:
-            config = {**config, "image_directory": str(self.store.path.parent / "data" / "images")}
+            config = {**config, "image_directory": str(self.store.path.parent / "data" / "images"),
+                      "report_directory": self.store.path.parent / ".runtime" / "native_requests"}
             voice_rooms = frozenset()
             self.transcription = (0, "")
             for room in sorted(authorized):

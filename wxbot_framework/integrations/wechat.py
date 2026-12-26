@@ -142,7 +142,7 @@ class NativeTextBackend(NativeFileHelperBackend):
             else:
                 logger.info("本机群语音转写已启用")
         self.raw = NativeTextService(pid=config.get("wechat_pid"), account=config.get("wechat_account"),
-                                     media_directory=config.get("image_directory"),
+                                     media_directory=config.get("image_directory"), report_directory=config.get("report_directory"),
                                      image_allowlist=image_rooms(config),
                                      voice_rooms=voice_rooms, transcriber=transcriber, trace_rooms=trace_rooms,
                                      preserve_reports=False)
