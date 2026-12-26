@@ -46,10 +46,17 @@ PRELUDES = {
                ("other", "进房了"), ("other", "都在吗")),
     "KEEP17": (("user", "纸风车还没转起来。"), ("bot", "轴上那颗扣子松半圈试试，别把纸卡死了。"),
                ("user", "真转了！先收起来，省得你拿去比赛。")),
+    "SELF07": (("other", "再来个人就能开了"), ("bot", "你们还真打算把我算进去啊")),
+    "TONE10": (("user", "刚开一把又寄了"), ("other", "你这上线比下线都快"), ("bot", "秒进秒出，队友看清你了没")),
+    "TONE11": (("user", "(x²-1)/(x-1) 到这咋算"), ("bot", "上面拆成 (x+1)(x-1)，下面还是 x-1，约一下就出来了。")),
+    "KEEP19": (("other", "新版的我都还没给你们看呢"),),
+    "KEEP20": (("other", "都几点了你还排"), ("user", "就差一把晋级了")),
+    "FACT08": (("other", "这游戏里的外星人吃石头的"), ("user", "我印象里好像有这么个说法")),
 }
 
 # 两位群友先后接话时，第二条要从前情中的另一个账号发来。
-SWITCH_SPEAKER = {"TONE02", "KEEP14", "KEEP15"}
+SWITCH_SPEAKER = {"TONE02", "KEEP14", "KEEP15", "KEEP19"}
+CREATOR_ROOMS = {"SELF07", "TONE10", "TONE11", "KEEP19", "KEEP20", "FACT08"}
 
 
 def scenarios(*, single_turn=False):
@@ -72,6 +79,8 @@ def scenarios(*, single_turn=False):
             cases.append(dict(case_id=f"{key}-{turn}", cohort="synthetic", source_id=base + 50 + turn,
                               arrived_at=(at + timedelta(seconds=turn)).isoformat(), room=room, sender=author,
                               mode="mention", body=text, expectation="text_reply", snapshot=snapshot if turn == 1 else []))
+            if turn == 1 and key in CREATOR_ROOMS:
+                cases[-1]["creator"] = sender if key == "KEEP20" else "wxid_test_other"
     return cases
 
 

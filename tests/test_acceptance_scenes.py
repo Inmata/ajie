@@ -62,6 +62,9 @@ with series.fixture(d, require_previous=False) as (config, name):
         answers = {e["case_id"]: e["body"] for e in events if e["kind"] == "received" and e["purpose"] == "answer"}
         self.assertEqual(requests.keys(), {c["case_id"] for c in cases})
         self.assertEqual(answers.keys(), requests.keys())
+        creators = {c["room"]: c["creator"] for c in cases if c.get("creator")}
+        systems = {e["case_id"]: e["http_request"]["messages"][0]["content"] for e in events if e.get("write_attempt")}
+        self.assertEqual(len(creators), 6)
         for case in cases:
             ident = case["case_id"]
             story, number = ident.rsplit("-", 1)
@@ -70,6 +73,14 @@ with series.fixture(d, require_previous=False) as (config, name):
                 self.assertIn(case["body"], prompt)
                 self.assertNotIn(case["room"], prompt)
                 self.assertNotIn(case["sender"], prompt)
+                if case["room"] in creators:
+                    self.assertIn("碳基生物爹", systems[ident])
+                    self.assertNotIn("硅基", systems[ident])
+                    self.assertNotIn(creators[case["room"]], prompt)
+                    self.assertIn("当前发言人是 阿岚 本人" if case["sender"] == creators[case["room"]]
+                                  else "当前发言人是另一位群友", prompt)
+                else:
+                    self.assertNotIn("当前发言人是 阿岚 本人", prompt)
                 if case["snapshot"]:
                     self.assertIn(case["snapshot"][-1]["text"], prompt)
                 if int(number) > 1:

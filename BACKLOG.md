@@ -24,15 +24,15 @@
 
 - [ ] **SELF · P0 · 让她知道自己做过什么**
 
-  给对话提供当前可用能力和有权限查看的本轮执行事实。追问检索、复读、没回应、语音、改图时能分辨动作、结果和未知原因。不同人不同任务严格分开。
+  给对话提供当前可用能力和有权限查看的本轮执行事实。追问检索、复读、没回应、语音、改图时能分辨动作、结果和未知原因。不同人不同任务严格分开。问名字、问是不是 AI 分开接话。「碳基生物爹」只指创造者，不给自己安物种。
 
-  关联用例　SELF01、SELF02、SELF03、SELF04、SELF05、SELF06
+  关联用例　SELF01、SELF02、SELF03、SELF04、SELF05、SELF06、SELF07
 
 - [ ] **FACT · P0 · 给事实核实划定范围**
 
   区分核实事件、给定前提分析、查最新、普通闲聊。核实失败时回答可回答的部分，标注条件和不确定处。防止把用户声明当成已独立核实的事实。
 
-  关联用例　FACT01、FACT02、FACT03、FACT04、FACT05、FACT06、FACT07
+  关联用例　FACT01、FACT02、FACT03、FACT04、FACT05、FACT06、FACT07、FACT08
 
 - [ ] **TIME · P0 · 压低首答长尾与无效等待**
 
@@ -56,13 +56,13 @@
 
   能回击、能拒绝，也能接住示好和直说不舒服的反馈。按对象、关系及上一轮情绪判断，避免每次都找茬。先用正反例校准，暂不重写整套人格。
 
-  关联用例　TONE01、TONE02、TONE03、TONE04、TONE05、TONE06、TONE07、TONE08、TONE09
+  关联用例　TONE01、TONE02、TONE03、TONE04、TONE05、TONE06、TONE07、TONE08、TONE09、TONE10、TONE11
 
 - [ ] **KEEP · P1 · 把群友真喜欢的反应留住**
 
   保留跨人接梗、第一人称立场、熟人关系、记得细节、被纠正后接话、先帮到人再开玩笑。保留现场分歧，分开评分。检查新话题能否迁移，禁止拿原句当模板。
 
-  关联用例　KEEP01、KEEP02、KEEP03、KEEP04、KEEP05、KEEP06、KEEP07、KEEP08、KEEP09、KEEP10、KEEP11、KEEP12、KEEP13、KEEP14、KEEP15、KEEP16、KEEP17、KEEP18
+  关联用例　KEEP01、KEEP02、KEEP03、KEEP04、KEEP05、KEEP06、KEEP07、KEEP08、KEEP09、KEEP10、KEEP11、KEEP12、KEEP13、KEEP14、KEEP15、KEEP16、KEEP17、KEEP18、KEEP19、KEEP20
 
 - [ ] **PIC · P1 · 把多轮改图和图片引用接起来**
 

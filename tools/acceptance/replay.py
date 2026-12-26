@@ -732,6 +732,11 @@ def replay(args, source, cases, events, home, *, echo_first=False):
         app = BotApplication(source, store, backend_factory=lambda: receiver)
         try:
             startup_services(app)
+            for case in cases:
+                if case["cohort"] == "synthetic" and case.get("creator"):
+                    from wxbot_framework.authorization import LOCAL_EDITOR
+                    author = app.knowledge.link(case["room"], case["creator"], "阿岚", LOCAL_EDITOR, create_if_missing=True)
+                    app.members.set_creator(case["room"], author)
             if echo_first:
                 def receive_echo(room, text):
                     key = CASE.get()
