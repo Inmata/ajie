@@ -38,14 +38,18 @@ def open_knowledge(config, directory, *, display_timezone=None, seed=True, rollo
     members = MemberStore.from_config(config, directory)
     if members is None:
         raise ValueError("尚未配置成员目录")
-    members.prepare()
-    if rollover:
-        members.rollover()
-    knowledge = KnowledgeStore(
-        members, display_timezone=display_timezone or config.get("display_timezone", "Asia/Shanghai"))
-    knowledge.initialize()
-    seed_file = (config.get("memory") or {}).get("seed_file") or DEFAULT_SEED
-    _load_knowledge_data(knowledge, directory, seed_file if seed else None)
+    try:
+        members.prepare()
+        if rollover:
+            members.rollover()
+        knowledge = KnowledgeStore(
+            members, display_timezone=display_timezone or config.get("display_timezone", "Asia/Shanghai"))
+        knowledge.initialize()
+        seed_file = (config.get("memory") or {}).get("seed_file") or DEFAULT_SEED
+        _load_knowledge_data(knowledge, directory, seed_file if seed else None)
+    except BaseException:
+        members.close()
+        raise
     return members, knowledge
 
 

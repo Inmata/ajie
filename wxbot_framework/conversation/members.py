@@ -23,6 +23,7 @@ from ..timeutil import iso_utc, parse_utc
 
 
 GROUP_NAME = "本群"
+GROUP_KEY = f"group:{GROUP_NAME}"
 
 
 class MemberError(ValueError):
@@ -807,7 +808,18 @@ class MemberStore:
                 return member.wxid
             raise MemberError(f"未找到群成员“{clean}”，可使用 @群友、/成员 中的 M序号、微信昵称或 wxid")
 
+    def group_aliases(self, room):
+        with self.database.lock:
+            db = self.connection()
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='knowledge_entities'").fetchone():
+                return []
+            row = db.execute("SELECT aliases FROM knowledge_entities WHERE account=? AND room=? AND entity_key=?",
+                             (self.account, room, GROUP_KEY)).fetchone()
+            return parse_aliases(row[0]) if row else []
+
     def _row(self, name, room=None):
+        if room is not None and name_key(name) in self.group_aliases(room):
+            raise MemberError("这个称呼属于群公共档案，请用成员的其他称呼")
         sql = """SELECT p.* FROM visible_people p JOIN aliases a USING(account,room,person_key)
                  WHERE a.account=? AND a.alias=?"""
         values = [self.account, name_key(name)]
@@ -900,6 +912,8 @@ class MemberStore:
         if room not in self.groups:
             raise MemberError("这个群尚未启用成员目录")
         with self.database.lock:
+            if alias in self.group_aliases(room):
+                raise MemberError("这个称呼已用作群别名，请换一个昵称")
             if self.nickname_blocked(room, alias, wxid=wxid):
                 raise MemberError("这个称呼已有纠错记录，请先找维护者核对")
             db = self.connection()

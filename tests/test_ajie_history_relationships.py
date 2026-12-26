@@ -1,8 +1,10 @@
 """用独立实例验证跨天清理和群内关系变更。"""
 from contextlib import closing
 from datetime import datetime, timezone
+import json
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from ajie.community import people, person
 from ajie.settings import Settings
@@ -176,3 +178,85 @@ class HistoryRelationships(unittest.TestCase):
             self.assertEqual(knowledge.find_entity(ROOM, "小沫")["id"], member)
             knowledge.change_identity(ROOM, group, LOCAL_EDITOR, alias="读书社", remove=True)
             self.assertFalse(knowledge.group_aliases(ROOM))
+
+    def test_old_unbound_creator_is_retired_before_relink(self):
+        members, knowledge = open_knowledge(self.config, self.settings.path.parent, seed=False)
+        with closing(members):
+            ident = person(knowledge, ROOM, "bind", name="小松", wxid=USER)["id"]
+            friend = person(knowledge, ROOM, "bind", name="小枣", wxid="wxid_friend")["id"]
+            person(knowledge, ROOM, "creator", id=ident)
+            person(knowledge, ROOM, "friend", id=friend)
+            previous = members.room_state.get(ROOM, "creator")
+            person(knowledge, ROOM, "unbind", id=ident)
+            # 模拟旧版只解除人物绑定，仍留有原关系的数据库。
+            members.room_state.put(ROOM, "creator", previous)
+            revision = members.personality(ROOM).revision
+            other = person(knowledge, OTHER, "bind", name="小松", wxid=USER)["id"]
+            person(knowledge, OTHER, "creator", id=other)
+            valid = members.personality(OTHER)
+
+        members, knowledge = open_knowledge(self.config, self.settings.path.parent, seed=False)
+        with closing(members):
+            self.assertIsNone(members.room_state.get(ROOM, "creator"))
+            person(knowledge, ROOM, "bind", name="小松", wxid=USER)
+            state = members.personality(ROOM)
+            self.assertIsNone(state.creator)
+            self.assertGreater(state.revision, revision)
+            self.assertEqual(state.close_friend.entity_id, friend)
+            self.assertEqual(members.personality(OTHER), valid)
+
+    def test_group_alias_respects_configured_member_and_self_registered_names(self):
+        self.config["groups"][ROOM] = [{"key": "configured", "name": "小枝", "wxid": USER,
+                                        "display_name": "小树枝", "aliases": ["小叶"]}]
+        config = self.settings.save(self.config)
+        members, knowledge = open_knowledge(config, self.settings.path.parent, seed=False)
+        with closing(members):
+            group = knowledge.group_entity(ROOM)["id"]
+            members.register("小石", ROOM, "wxid_rock")
+            for name in ("小枝", "小树枝", "小叶", "小石"):
+                with self.subTest(name=name), self.assertRaisesRegex(MemberError, "成员"):
+                    knowledge.change_identity(ROOM, group, LOCAL_EDITOR, alias=name)
+            self.assertEqual(members.resolve("小叶", ROOM).wxid, USER)
+            knowledge.change_identity(ROOM, group, LOCAL_EDITOR, alias="读书社")
+            with self.assertRaisesRegex(MemberError, "群别名"):
+                members.register("读书社", ROOM, "wxid_rock")
+            self.assertEqual(members.resolve("小石", ROOM).wxid, "wxid_rock")
+            members.register("读书社", OTHER, USER)
+            self.assertEqual(members.resolve("读书社", OTHER).wxid, USER)
+            self.assertEqual(knowledge.find_entity(ROOM, "读书社")["id"], group)
+
+    def test_seed_keeps_group_aliases_and_imports_unrelated_material(self):
+        members, knowledge = open_knowledge(self.config, self.settings.path.parent, seed=False)
+        with closing(members):
+            group = knowledge.group_entity(ROOM)["id"]
+            knowledge.change_identity(ROOM, group, LOCAL_EDITOR, alias="读书社")
+            knowledge.change_identity(ROOM, group, LOCAL_EDITOR, alias="读书会")
+        seed = self.settings.path.parent / "seed.json"
+        seed.write_text(json.dumps({"groups": {ROOM: [
+            {"name": "小松", "aliases": ["读书社", "松子"],
+             "memories": [{"key": "乐器", "content": "弹吉他"}]},
+            {"name": "读书会", "memories": [{"key": "个人资料", "content": "爱跑步"}]},
+            {"name": "本群", "memories": [{"key": "群规", "content": "周五共读"}]},
+        ]}}), encoding="utf-8")
+        self.config["memory"]["seed_file"] = seed.name
+        config = self.settings.save(self.config)
+        members, knowledge = open_knowledge(config, self.settings.path.parent)
+        with closing(members):
+            for alias in ("读书社", "读书会"):
+                self.assertEqual(knowledge.find_entity(ROOM, alias)["id"], group)
+                self.assertIsNone(knowledge.resolve_person(ROOM, alias))
+            member = knowledge.find_person(ROOM, "松子")
+            self.assertEqual(member["name"], "小松")
+            self.assertEqual(knowledge.search(ROOM, "", entity_id=member["id"])[0]["content"], "弹吉他")
+            self.assertEqual([row["content"] for row in knowledge.search(ROOM, "", entity_id=group)], ["周五共读"])
+
+    def test_failed_seed_import_closes_the_connection(self):
+        seed = self.settings.path.parent / "seed.json"
+        seed.write_text("{}", encoding="utf-8")
+        self.config["memory"]["seed_file"] = seed.name
+        members = MemberStore.from_config(self.config, self.settings.path.parent)
+        self.addCleanup(members.close)
+        with patch.object(MemberStore, "from_config", return_value=members):
+            with self.assertRaisesRegex(MemberError, "知识种子"):
+                open_knowledge(self.config, self.settings.path.parent)
+        self.assertTrue(members.database.closed)

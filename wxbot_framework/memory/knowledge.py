@@ -10,7 +10,7 @@ from string import whitespace
 
 from ..authorization import editor_label
 from ..commands import effective_text
-from ..conversation.members import GROUP_NAME, MemberError, name_key, parse_aliases, parse_json_list
+from ..conversation.members import GROUP_KEY, GROUP_NAME, MemberError, name_key, parse_aliases, parse_json_list
 from ..storage.migrations import initialize_database
 from ..timeutil import iso_utc
 from .admin import KnowledgeAdminMixin
@@ -21,7 +21,6 @@ from .proposals import event_date
 from .quiet import SOURCE_MESSAGE
 
 KINDS = frozenset({"人工确认", "本人陈述", "他人提及", "群内玩笑", "存在争议", "语言习惯"})
-GROUP_KEY = f"group:{GROUP_NAME}"
 # 群级公共记忆的自动沉淀门槛：至少 3 条去重原始消息，且来自 2 位不同成员。
 GROUP_EVIDENCE_MESSAGES = 3
 GROUP_EVIDENCE_SPEAKERS = 2
@@ -102,6 +101,9 @@ class KnowledgeStore(KnowledgeAdminMixin):
             self.members.prepare_directory(self.connection())
             self._heal_json_columns()
             with self.members.transaction() as db:
+                # 旧库解绑后可能还留着创造者指针，重绑同一账号前撤掉已失效的关系。
+                for room in self.members.groups:
+                    self.members.retire_invalid_relationships(db, room)
                 for entity in db.execute("""SELECT e.* FROM knowledge_entities e WHERE e.account=? AND EXISTS
                     (SELECT 1 FROM knowledge_alias_blocks b WHERE b.entity_id=e.id)""", (self.account,)).fetchall():
                     self.block_person_aliases(entity["room"], entity["id"], self.blocked_aliases(entity["id"]))
@@ -277,11 +279,8 @@ class KnowledgeStore(KnowledgeAdminMixin):
             return matches[0]
 
     def group_aliases(self, room):
-        with self.lock:
-            self._room(room)
-            row = self.connection().execute("SELECT aliases FROM knowledge_entities WHERE account=? AND room=? AND entity_key=?",
-                                            (self.account, room, GROUP_KEY)).fetchone()
-            return parse_aliases(row[0]) if row else []
+        self._room(room)
+        return self.members.group_aliases(room)
 
     def profile_candidates(self, room):
         """仅提供本群现有活动人物，供只读昵称消歧。"""
@@ -629,9 +628,12 @@ class KnowledgeStore(KnowledgeAdminMixin):
         for room, profiles in data["groups"].items():
             if room not in self.members.groups:
                 continue
+            group_aliases = set(self.group_aliases(room))
             for profile in profiles:
                 profile_key = name_key(profile["name"])
-                claimed_elsewhere = set()
+                if profile_key in group_aliases:
+                    continue
+                claimed_elsewhere = {name_key(GROUP_NAME), *group_aliases}
                 for row in self._entities(room):
                     if not row["entity_key"].startswith("person:"):
                         continue
