@@ -29,6 +29,13 @@ class ReviewImport(TestCase):
         self.assertIn("A 姐：" + request["snapshot"][1]["text"], context)
         self.assertNotIn("wxid_", context)
 
+    def test_review_distinguishes_the_creator_from_the_speaker_without_account_ids(self):
+        samples = {q["case_id"]: q for q in scenarios()}
+        for key, role in (("SELF07-1", "另一位群友"), ("KEEP20-1", "提问者")):
+            lines = prelude(samples[key])
+            self.assertEqual([name for name, text in lines if "创造者" in name], [role + "（阿岚，创造者）"])
+            self.assertNotIn("wxid_", str(lines))
+
     def test_rewrite_keeps_both_model_calls_and_only_the_delivered_answer(self):
         self.stream.insert(0, dict(self.stream[0], response_id="first"))
         self.data["calls"].insert(0, dict(self.data["calls"][0], response_id="first"))

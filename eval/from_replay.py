@@ -9,6 +9,7 @@ import re
 
 from tools.acceptance.gateway import HELIUM_LOW, reconcile_billing
 from tools.acceptance.run import billing_rows, retake_cases, route_audit
+from tools.acceptance.replay import SYNTHETIC_CREATOR
 from tools.acceptance.report import build_report, delivery_evidence, read_events
 from . import group_chat
 from .answers import SIDES, measure_side
@@ -28,8 +29,13 @@ def with_context(case, snapshot):
 
 
 def prelude(request):
-    return [("A 姐" if m["is_self"] else "提问者" if m["sender"] == request["sender"] else "另一位群友",
-             m["text"]) for m in request.get("snapshot", ())]
+    lines = []
+    for m in request.get("snapshot", ()):
+        role = "A 姐" if m["is_self"] else "提问者" if m["sender"] == request["sender"] else "另一位群友"
+        if request.get("creator") == m["sender"] and not m["is_self"]:
+            role += f"（{SYNTHETIC_CREATOR}，创造者）"
+        lines.append((role, m["text"]))
+    return lines
 
 
 def response(observation, stream):

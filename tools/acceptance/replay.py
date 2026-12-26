@@ -29,6 +29,7 @@ from tools.acceptance.gateway import add_route_options, route_from_args
 
 
 BOT = "wxid_acceptance_bot"
+SYNTHETIC_CREATOR = "阿岚"
 CASE = ContextVar("acceptance_case", default=None)
 HISTORICAL_CLOCK = ContextVar("acceptance_history_clock", default=None)
 PLUGINS = {"knowledge", "mention_chat", "chat_summary", "idiom_chain", "stickers"}
@@ -759,7 +760,7 @@ def replay(args, source, cases, events, home, *, echo_first=False):
             for case in cases:
                 if case["cohort"] == "synthetic" and case.get("creator"):
                     from wxbot_framework.authorization import LOCAL_EDITOR
-                    author = app.knowledge.link(case["room"], case["creator"], "阿岚", LOCAL_EDITOR, create_if_missing=True)
+                    author = app.knowledge.link(case["room"], case["creator"], SYNTHETIC_CREATOR, LOCAL_EDITOR, create_if_missing=True)
                     app.members.set_creator(case["room"], author)
             if echo_first:
                 def receive_echo(room, text):
