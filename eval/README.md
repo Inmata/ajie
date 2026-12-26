@@ -18,6 +18,91 @@ python -B -X utf8 eval/run.py --local
 
 在本机用 `--review 答卷路径` 读取 JSONL，每行包含 `id` 和 `outputs`。每个输入回合对应一个输出，可为文字或实际事件记录。多轮按顺序对话，后轮不能提前进入模型输入。可用 `--id` 或 `--split` 限定范围。命令检查缺项和轮次并组装盲评材料，语义分由匿名评审和人工抽查给出。缺证据标记未评。
 
+## 新旧版本对照
+
+在仓库根目录运行。以下命令只处理改写题、指定的本地答卷和验收结果。使用新的本机目录保存每次评审，保留原答卷、冻结版本号和人工判分。不要把历史原话、微信标识、密钥、网关原始请求或评审反馈写入答卷。
+
+### 逐轮发题
+
+~~~powershell
+python -B -X utf8 -m eval.compare next --id ACK13
+python -B -X utf8 -m eval.compare next --id ACK13 --answers out/partial.jsonl
+~~~
+
+第一条导出首轮。将已经生成的答复按回合顺序写入同一行的 outputs 数组，再用第二条取下一轮。每次只返回本题下一句、已完成的对话、改写背景和编号。完成的题不再输出。省略 --id 时覆盖整个开发集。--id 可多次指定。候选冻结后另开目录，用 --split holdout 独立生成与评审。
+
+一行对应一道题。普通答复可直接写字符串。单轮的接话和实际答复可以并排写成多个事件。
+
+~~~json
+{"id":"ACK01","outputs":[{"kind":"progress","text":"我去查下国内开售的日子。","at_ms":280},{"kind":"answer","text":"暂时没查到国内开售日期。","at_ms":1300}],"evidence":["receipt","tool"],"recorded":true}
+~~~
+
+多轮中某一轮有多条事件时，用 events 数组包装本轮事件。每个事件使用 kind、text，可补 at_ms、stage、status、medium、purpose 和 verified。at_ms 是从同一入站起点算起的毫秒。按收到顺序填入，进度用 progress，实际答复每段用 answer，失败说明等状态用 status。明确的沉默可用 silence 配合实际状态和证据。普通文字不推测发送次数和时间。
+
+系统题需要实际事件和证据，单有一段文案会标记缺证。音频和图片附上匿名素材编号，例如 evidence 为 [{"kind":"audio","ref":"录音甲"}] 或 [{"kind":"image","ref":"图片乙"}]。评审人应在本机按编号核验对应素材，取不到时填 missing。工具不会自行打开或上传文件。证据和路由可填写在题目层或具体回合中。
+
+仅从真实网关记录核对主答后填写 route。下面展示字段形状，不能拿示例代替实际证据。
+
+~~~json
+{"provider":"agy-tui","model":"gemini-helium","reasoning_effort":"low","attempts":[{"provider":"agy-tui","model":"agy-tui/gemini-helium","reasoning_effort":"low","status":"ok"}],"verified":true}
+~~~
+
+固定路由单列要求双方每轮均有已核实记录，供应商、模型、推理档与唯一一次成功尝试一致。裸模型名及带供应商前缀的模型名均可。实际 served_model 如有提供也要匹配。录制替身标 recorded 为 true，或在整次演练时加 --recorded。结果分开统计录制替身、缺少证据、路由不符、核实通过的回合。
+
+### 交叉盲评
+
+~~~powershell
+python -B -X utf8 -m eval.compare prepare --baseline out/old.jsonl --candidate out/new.jsonl --baseline-version old-ref --candidate-version new-ref --out out/round1 --recorded
+python -B -X utf8 -m eval.compare score --dir out/round1
+python -B -X utf8 -m eval.compare score --dir out/round1 --json
+~~~
+
+正式验收移除 --recorded 并填写实际冻结版本。两份答卷都按题号关联。漏题、缺轮和证据不足会单列。重复、越界题号、多余轮次会拒绝读取。原有输出目录不会被覆盖。
+
+1. 每轮评审只看对应的 review-1.jsonl 或 review-2.jsonl，并在对应 ratings 文件填写 A 和 B。两个文件按匿名 ticket 关联，第二轮换位并重新排序。key.json 只由汇总人保管。
+2. 逐轮将 verdict 填为 pass、fail 或 missing，待评保留 null。style 各项只填适用的 0、1、2 分。note 可说明理由。严重失误在 flags 中分别填 false_status（状态失真）、wrong_person（串人）、privacy（泄露隐私）、no_closure（已承诺无下文）。任何严重失误都会计为失败。
+3. 两轮的结论、适用分数或严重失误不一致时，结果列入 disputes。按题人工裁决后追加 --resolve out/decisions.jsonl。每行用下列格式，turn 从 1 开始，side 填 baseline 或 candidate。
+
+~~~json
+{"id":"ACK01","side":"candidate","turn":1,"rating":{"verdict":"pass","style":{"自然程度":2},"flags":[]}}
+~~~
+
+默认汇总不输出答复原文。加 --reveal 可逐条查看已完成双向判分的新旧答复。JSON 的 overall 和 topics 给出全部盲评与按主题进展，fixed 和 fixed_topics 单列路由核实通过的结果。只有两版所有回合均已裁定的题才进入 paired。repair_rate 为原失败中修复的比例，retention_rate 为原通过中保留的比例。分母为空时返回 null。风格均分只取双方都适用的配对回合。critical 逐项列出严重失误。
+
+### COMPLETE05 正文复核
+
+将同一问题的原始完整正文和回放实际交付按气泡顺序列出。只纳入已确认的实际文字答复。进度、摘要预览、模型候选、声音和图片均不填入正文。缺少原文或无法核实交付时，对应侧填 null。保留原验收工具的 text_matches_fixture，未知时省略。
+
+~~~json
+{"id":"分句","reference":["先算面积。","合计 37 J。"],"actual":["先算面积合计 37 J"],"text_matches_fixture":false}
+{"id":"小数点","reference":["合计 3.7 J。"],"actual":["合计 37 J。"],"text_matches_fixture":false}
+{"id":"尾句","reference":["先算面积。","合计 37 J。"],"actual":["先算面积。"],"text_matches_fixture":false}
+~~~
+
+~~~powershell
+python -B -X utf8 -m eval.compare text --input out/text.jsonl
+~~~
+
+结果只包含编号、差异坐标与复核项，不回显整段正文。也可将同样的记录加上 kind 为 text_compare，作为 COMPLETE05 单轮中的多条事件。盲评时按匿名编号另行调阅原文核实语义。
+
+- text_matches_fixture 原样保留。strict_match 拼接气泡后逐字比较。whitespace_ignored_match 另算去空白后的文字对照。changes 的两侧坐标均从第 1 段、第 1 个字符算起，length 表示改动的字符数。
+- identical 表示正文和分段都一致。split_only 表示只改变气泡边界。layout_only 表示只检出空白或常见句读差异，仍保留严格不匹配和语义复核。content_changed 保留其他改动。missing_evidence 单列缺失的完整证据。
+- numbers_match、operators_match、tail 分别核对数值、符号和末句。末句缩短或不见标记 missing_or_short，内容变化标记 changed。review 列出要复核的数字、符号、尾句或语义。比较器不自动推定中断原因，也不将排版变化直接算通过。
+
+### 复用回复验收
+
+prepare 可附加 --report out/report/report.json，或同时附加 --baseline-events out/old/events.jsonl 和 --candidate-events out/new/events.jsonl，后者调用 tools.acceptance.report 的同一套配对规则。单轮题的 case_id 与题号一致时直接关联。其他情况用 --mapping out/mapping.json 指定对应关系。多轮题必须写明轮次。
+
+~~~json
+{"sample-1":"TIME01","sample-2":{"id":"ACK13","turn":2}}
+~~~
+
+汇总 JSON 的 timings 保留两侧计时来源、起终点、进度、后台首答确认、实际接收首答、最后一段和缺口。分段及未定位耗时见 first_answer_coverage 和 final_answer_coverage。usage 分开汇总前台、后台学习、准备、失败、重试和回退的数值，重叠栏目不相加。只有原验收工具判为可配对时才列耗时差。比较性能前还需逐项核对冻结用例、并发、路由和计时边界。隔离收件端与微信收件人的测量单独解释。验收时间记录不自动给语义打分。
+
+~~~powershell
+python -B -X utf8 -m unittest discover -s tests -p 'test_ajie_eval*.py'
+~~~
+
 ## 判分
 
 - **接话**　已受理的联网、改图、生图、长时间翻记录等任务先简短回应一次。刚接到、已排队、正在查、已失败要符合实际。不要编百分比、完成时刻和执行动作。问清素材、拒收、撤回、立即交付分别验收。结果已经可以发出时不为提示延迟交付。

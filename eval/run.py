@@ -37,6 +37,18 @@ def submitted(case, purpose):
     return [r for r in case["receipts"] if r["purpose"] == purpose and r["status"] == "submitted"]
 
 
+def output_turns(case, outputs, partial=False):
+    """单轮任务可连续交付多个事件，多轮任务须逐轮包装事件。"""
+    if not isinstance(outputs, list):
+        raise ValueError("答卷 outputs 需要数组 " + case["id"])
+    total = len(case["turns"])
+    if total == 1 and len(outputs) > 1 and all(isinstance(item, dict) and item.get("kind") for item in outputs):
+        return [{"events": outputs}]
+    if len(outputs) > total or (not partial and len(outputs) != total):
+        raise ValueError("答卷轮次不符 " + case["id"])
+    return outputs
+
+
 def check_local(cases):
     index = read(LOCAL / "index.json")
     scenes = read(LOCAL / "scenes.json")["cases"]
@@ -130,9 +142,10 @@ def main():
         if set(candidates) != {c["id"] for c in selected}:
             parser.error("答卷范围与选题不符")
         for c in selected:
-            outputs = candidates[c["id"]]
-            if not isinstance(outputs, list) or len(outputs) != len(c["turns"]):
-                parser.error("缺少轮次 " + c["id"])
+            try:
+                outputs = output_turns(c, candidates[c["id"]])
+            except ValueError as exc:
+                parser.error(str(exc))
             print(json.dumps(dict(c, outputs=outputs), ensure_ascii=False))
     elif args.id:
         print(json.dumps(selected[0], ensure_ascii=False, indent=2))
