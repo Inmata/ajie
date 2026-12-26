@@ -143,17 +143,25 @@ def replay_inputs(folder, report, retakes):
     return questions, streams, {s: data[0] for s, data in conditions.items()}, report["pairs"]
 
 
+def replay_library(questions):
+    library = {case["id"]: case for case in catalog()}
+    grouped = [uid for uid in questions if uid.startswith("GRP")]
+    if grouped:
+        split = "holdout" if any(uid.startswith("GRPH") for uid in grouped) else "development"
+        expected = {r["case_id"]: r for r in group_chat.requests(split)}
+        for uid in grouped:
+            if expected.get(uid) != questions[uid]:
+                raise ValueError(f"群聊前情、对象或题面不匹配，{uid}")
+        library.update((case["id"], case) for case in group_chat.cases(split))
+    return library
+
+
 def convert(folder, out, *, retakes=()):
     report = read(folder / "report/report.json")
     questions, streams, versions, pairs = replay_inputs(folder, report, retakes)
-    group = any(p["case_id"].startswith("GRP") for p in report["pairs"])
-    split = "holdout" if any(p["case_id"].startswith("GRPH") for p in report["pairs"]) else "development"
-    library = {case["id"]: case for case in (group_chat.cases(split) if group else catalog())}
-    expected = {r["case_id"]: r for r in group_chat.requests(split)} if group else {}
+    library = replay_library(questions)
     turns, history = {}, {}
     for ident, request in questions.items():
-        if group and expected.get(ident) != request:
-            raise ValueError(f"群聊前情、对象或题面不匹配，{ident}")
         name, number = ident.rsplit("-", 1)
         index = int(number) - 1
         case = library.get(name)

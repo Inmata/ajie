@@ -323,6 +323,19 @@ class GroupReplayTests(unittest.TestCase):
             for row in part:
                 self.assertTrue({"expect", "avoid", "issue", "split"}.isdisjoint(row))
 
+    def test_identity_and_group_chat_share_review_without_relaxing_the_scene(self):
+        from eval.from_replay import replay_library
+        from eval.group_chat import requests
+
+        items = {r["case_id"]: r for r in requests() if r["case_id"].startswith("GRP14-")}
+        items["SELF07-1"] = dict(case_id="SELF07-1", body="你谁啊", cohort="synthetic")
+        library = replay_library(items)
+        self.assertEqual(library["SELF07"]["turns"][0], items["SELF07-1"]["body"])
+        self.assertEqual(library["GRP14"]["turns"][1], items["GRP14-2"]["body"])
+        items["GRP14-1"]["sender"] = "另一位"
+        with self.assertRaisesRegex(ValueError, "群聊前情"):
+            replay_library(items)
+
     def test_roles_cannot_be_swapped_without_invalidating_replay(self):
         from eval.from_replay import convert
         from eval.group_chat import requests
