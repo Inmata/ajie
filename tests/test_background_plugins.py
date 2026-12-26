@@ -19,24 +19,30 @@ from wxbot_framework.sdk import Message
 ROOM, OTHER = "113@chatroom", "227@chatroom"
 
 
+def background_runtime(case, *rooms, owner=None, model=None, persona_hours=0):
+    store = Settings(case.enterContext(RecyclableTemporaryDirectory()))
+    data = store.load()
+    data.update(wechat_account="wxid_offline", owner_wxid=owner, groups={room: [] for room in rooms},
+                chat_allowlist=list(rooms), history_enabled=True, daily_clear=False)
+    data["llm"].update(model or dict(model="offline/main", base_url="http://127.0.0.1:1/v1", api_key="offline",
+                                     learning=dict(model="offline/learning", reasoning_effort="low")))
+    data["memory"].update(batch_size=1, persona_refresh_hours=persona_hours)
+    data["logs"]["trace"] = False
+    for options in data["plugins"].values():
+        options["enabled"] = False
+    store.save(data)
+    requests = case.enterContext(patch.object(LLMClient, "_request", side_effect=AssertionError("禁止外发")))
+    case.addCleanup(requests.assert_not_called)
+    case.addCleanup(logging.getLogger().setLevel, logging.getLogger().level)
+    runtime = Runtime(store, backend_factory=MemoryBackend)
+    case.addCleanup(runtime.stop)
+    return runtime
+
+
 class BackgroundPluginTests(unittest.TestCase):
     def setUp(self):
-        self.store = Settings(self.enterContext(RecyclableTemporaryDirectory()))
-        data = self.store.load()
-        data.update(wechat_account="wxid_offline", groups={ROOM: [], OTHER: []},
-                    chat_allowlist=[ROOM, OTHER], history_enabled=True, daily_clear=False)
-        data["llm"].update(model="offline/main", base_url="http://127.0.0.1:1/v1", api_key="offline",
-                           learning=dict(model="offline/learning", reasoning_effort="low"))
-        data["memory"].update(batch_size=1, persona_refresh_hours=0)
-        data["logs"]["trace"] = False
-        for options in data["plugins"].values():
-            options["enabled"] = False
-        self.store.save(data)
-        requests = self.enterContext(patch.object(LLMClient, "_request", side_effect=AssertionError("禁止外发")))
-        self.addCleanup(requests.assert_not_called)
-        self.addCleanup(logging.getLogger().setLevel, logging.getLogger().level)
-        self.runtime = Runtime(self.store, backend_factory=MemoryBackend)
-        self.addCleanup(self.runtime.stop)
+        self.runtime = background_runtime(self, ROOM, OTHER)
+        self.store = self.runtime.store
         self.runtime.start()
         self.app = self.runtime.app
         self.plugins = self.app.plugins

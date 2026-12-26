@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
 import test_chat_summary as daily
+from test_background_plugins import background_runtime
+from test_framework import wait_for
 from plugins.knowledge import Plugin as KnowledgePlugin
 from plugins.chat_summary import parse
 from wxbot_framework.conversation.controls import prepare_reset
@@ -16,8 +18,6 @@ from wxbot_framework.memory.knowledge import KnowledgeStore
 from wxbot_framework.integrations.llm import LLMError
 from wxbot_framework.conversation.members import MemberError
 from wxbot_framework.memory.worker import MemoryWorker
-from wxbot_framework.config import ConfigStore
-from wxbot_framework.app.runtime import BotApplication
 from wxbot_framework.conversation.room_state import RoomStateStore
 
 ROOM, CAT, OTHER, ROBOT = daily.ROOM, daily.CAT, daily.OTHER, daily.ROBOT
@@ -737,21 +737,25 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(kb.cursor(ROOM), 0)
 
     def test_runtime_starts_and_stops_background_services_without_wechat(self):
-        self.record("用于离线集成验证的聊天")
-        config = dict(wechat_account=ROBOT, members_config_file="members.json", console=False, plugins={},
-                      memory={"enabled": True}, hourly_chat={"enabled": True})
-        config_path = self.root / "bot_config.json"
-        config_path.write_text(json.dumps(config), encoding="utf-8")
-        (self.root / "plugins").mkdir()
-        app = BotApplication(self.root, ConfigStore(config_path))
-        app._connect = Mock()
-        client = Mock(complete_json=Mock(return_value={"entities": [], "memories": []}))
-        with patch("wxbot_framework.integrations.llm.LLMClient.from_file", return_value=client), patch("wxbot_framework.integrations.llm.LLMClient.learning_from_file", return_value=client):
-            app.run(seconds=0.35)
-        self.assertFalse(app.memory_worker.thread.is_alive())
-        self.assertFalse(app.hourly_scheduler.thread.is_alive())
-        client.complete_json.assert_called()
-        self.assertGreater(self.kb().cursor(ROOM), 0)
+        runtime = background_runtime(self, ROOM)
+        for name in ("memory_learning", "scheduled_chat"):
+            self.assertTrue(runtime.plugins.enable(name)["ok"])
+        with runtime.knowledge(ROOM) as knowledge:
+            knowledge.members.record(self.message("用于离线集成验证的聊天", sender=CAT, sequence=1))
+        with patch("wxbot_framework.integrations.llm.LLMClient.complete_json",
+                   return_value={"entities": [], "memories": []}) as complete:
+            runtime.start()
+            app = runtime.app
+            learner, scheduler = app.memory_worker, app.hourly_scheduler
+            self.assertTrue(learner.thread.is_alive())
+            self.assertTrue(scheduler.thread.is_alive())
+            wait_for(lambda: app.knowledge.cursor(ROOM) > 0)
+            runtime.stop()
+        self.assertFalse(learner.thread.is_alive())
+        self.assertFalse(scheduler.thread.is_alive())
+        complete.assert_called()
+        with runtime.knowledge(ROOM) as knowledge:
+            self.assertGreater(knowledge.cursor(ROOM), 0)
 
 
 class HourlyTests(unittest.TestCase):

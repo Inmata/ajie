@@ -1,11 +1,10 @@
 import json
-import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace as NS
 from unittest.mock import patch
-from wxbot_framework.app.runtime import BotApplication
+from test_background_plugins import background_runtime, ROOM, OTHER
+from wxbot_framework.integrations.jev import JevClient
 from wxbot_framework.integrations.llm import LLMClient
 
 class TestLearningRoute(unittest.TestCase):
@@ -22,20 +21,17 @@ class TestLearningRoute(unittest.TestCase):
         self.path.write_text(json.dumps(self.options), encoding="utf8")
 
     def test_entrypoint_and_request(self):
-        members = NS(groups={"demo@chatroom", "excluded@chatroom"}, history_enabled=True, daily_clear=False)
+        runtime = background_runtime(self, ROOM, OTHER, model=self.options, persona_hours=24)
+        for name in ("memory_learning", "scheduled_chat"):
+            row = runtime.plugins.configure(name, {"enabled": True, "include_rooms": [ROOM]})
+            self.assertTrue(row["ok"], row)
         jev = object()
-        app = BotApplication.__new__(BotApplication)
-        vars(app).update(
-            store=NS(path=self.path.parent/"bot_config.json"), config={"chat_allowlist": ["demo@chatroom"]},
-            stop_event=threading.Event(), members=members, knowledge=NS(members=members),
-            memory_worker=None, hourly_scheduler=None, service=object(),
-            memory_options=dict(enabled=True, batch_size=50, flush_seconds=7200, persona_days=7, persona_refresh_hours=24),
-            hourly_options=dict(enabled=True), display_timezone="Asia/Shanghai", _jev_client=lambda: jev)
-        with patch("wxbot_framework.memory.worker.MemoryWorker.start"), patch("wxbot_framework.memory.hourly.HourlyScheduler.start"), patch("wxbot_framework.memory.hourly.HourlyScheduler._start_run"):
-            app._start_background()
+        with patch.object(JevClient, "from_file", return_value=jev):
+            runtime.start()
+        app = runtime.app
         worker = app.memory_worker
-        self.assertEqual(worker.enabled_rooms, {"demo@chatroom"})
-        self.assertEqual(app.hourly_scheduler.rooms, {"demo@chatroom"})
+        self.assertEqual(worker.enabled_rooms, {ROOM})
+        self.assertEqual(app.hourly_scheduler.rooms, {ROOM})
         client = worker.extractor
         self.assertIs(worker.model.client, client)
         self.assertIs(worker.persona.client, client)
@@ -44,10 +40,10 @@ class TestLearningRoute(unittest.TestCase):
         base = app.hourly_scheduler.model.client
         self.assertEqual(base.model, LLMClient.from_file(self.path).model)
         self.assertEqual(base.chat_reasoning_effort, "medium")
-        with patch.object(LLMClient, "_request", autospec=True, return_value='{"test":1}') as post:
+        with patch.object(LLMClient, "_request", return_value='{"test":1}') as post:
             for sender in (client, base):
                 self.assertEqual(sender.complete_json("synthetic", "test"), {"test":1})
-        learn, old = (c.args[1] for c in post.call_args_list)
+        learn, old = (c.args[0] for c in post.call_args_list)
         self.assertEqual((learn["model"],learn["reasoning_effort"]), ("openai/gpt-6.2-sol","low"))
         self.assertNotIn("thinking", learn)
         self.assertEqual((old["model"],old["reasoning_effort"],old["thinking"]), ("group/demo","minimal",{"type":"disabled"}))

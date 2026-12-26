@@ -25,8 +25,9 @@ logger = logging.getLogger("Bot")
 
 
 class BotApplication:
-    def __init__(self, root, store, *, backend_factory=None):
+    def __init__(self, root, store, *, backend_factory=None, settings_changed=None):
         self.root, self.store = root, store
+        self.settings_changed = settings_changed
         self.config = store.load()
         self.display_timezone = self.config.get("display_timezone", "Asia/Shanghai")
         self.service = ServiceFacade(text_delay=self.config.get("text_send_delay"))
@@ -43,13 +44,12 @@ class BotApplication:
         self.startup_notice = None
         self.startup_greeting = None
         self._startup_messages_attempted = False
-        self._background_lock = threading.RLock()
         generic = self.config.get("backend") == "native_text"
         capabilities = TEXT_CAPABILITIES if generic else CAPABILITIES
         self.plugins = PluginManager(root / "plugins", store, self.service, capabilities,
                                      self.config.get("plugin_queue_size", 128), member_store=self.members,
                                      knowledge_store=self.knowledge, room_state_store=self.room_state,
-                                     on_features_changed=self._features_changed if "ajie_version" in self.config else None)
+                                     on_features_changed=self._features_changed)
         # 插件发现后复用与发送相同的署名快照校验公告长度。
         self.contributors = self.plugins.contributions()
         self.maintenance_options = maintenance_options(self.config, contributors=self.contributors)
@@ -200,21 +200,20 @@ class BotApplication:
                 self.commands.put("reconnect")
         if not features.intersection({"memory.learning", "timers.hourly"}):
             return
-        with self._background_lock:
-            data = self.store.load()
-            self.config.update(memory=data["memory"], hourly_chat=data["hourly_chat"])
-            self.memory_options, self.hourly_options = feature_options(self.config)
-            # 管理器在通知前已经卸载了旧实例。仅撤掉宿主给入站和维护命令用的引用。
-            if "memory.learning" in features:
-                self.memory_worker = None
-            if "timers.hourly" in features:
-                self.hourly_scheduler = None
-            self._start_background()
+        data = self.store.load()
+        self.config.update(memory=data["memory"], hourly_chat=data["hourly_chat"])
+        self.memory_options, self.hourly_options = feature_options(self.config)
+        # 通知仍持有插件变更锁，旧实例已卸载。撤掉宿主给入站和维护命令用的引用。
+        if "memory.learning" in features:
+            self.memory_worker = None
+        if "timers.hourly" in features:
+            self.hourly_scheduler = None
+        self._start_background()
 
     def _service_rooms(self, feature):
         allowed = self.config.get("chat_allowlist") or self.members.groups
         return {room for room in self.members.groups.intersection(allowed)
-                if "ajie_version" not in self.config or self.plugins.has_feature(feature, room=room)}
+                if self.plugins.has_feature(feature, room=room)}
 
     def _activate(self, feature, rooms, **settings):
         with self.plugins.borrow_service(feature, min(rooms)) as provider:
@@ -229,36 +228,20 @@ class BotApplication:
             return
         if self.members is None or not self.members.history_enabled or self.members.daily_clear:
             raise ValueError("长期记忆和定时聊天需要成员记录，history_enabled=true、daily_clear=false")
-        managed = "ajie_version" in self.config
-        if not managed:
-            from ..integrations.llm import LLMClient
         path = self.store.path.parent / self.config.get("llm_config_file", "llm_config.json")
         memory_rooms = self._service_rooms("memory.learning")
         hourly_rooms = self._service_rooms("timers.hourly")
         if self.memory_options["enabled"] and not self.memory_worker and memory_rooms:
             options = {key: self.memory_options[key] for key in (
                 "batch_size", "flush_seconds", "persona_refresh_hours", "persona_days")}
-            if managed:
-                self.memory_worker = self._activate("memory.learning", memory_rooms, model_file=path,
-                                                    jev=self._jev_client(), options=options)
-            else:
-                from ..memory.worker import MemoryWorker
-                self.memory_worker = MemoryWorker(self.knowledge, LLMClient.learning_from_file(path),
-                                                  display_timezone=self.display_timezone, jev=self._jev_client(), **options)
-                self.memory_worker.enabled_rooms = memory_rooms
-                self.memory_worker.start()
+            self.memory_worker = self._activate("memory.learning", memory_rooms, model_file=path,
+                                                jev=self._jev_client(), options=options)
         if self.hourly_options["enabled"] and not self.hourly_scheduler and hourly_rooms:
             options = {key: value for key, value in self.hourly_options.items() if key != "enabled"}
-            dependencies = dict(jev=self._jev_client(), ready=lambda: self._connection_ready,
-                                stale_minutes=lambda: self.hourly_options["stale_candidate_minutes"])
-            if managed:
-                self.hourly_scheduler = self._activate("timers.hourly", hourly_rooms, service=self.service,
-                                                       options=options, **dependencies)
-            else:
-                from ..memory.hourly import HourlyScheduler
-                self.hourly_scheduler = HourlyScheduler(self.knowledge, self.service, LLMClient.from_file(path),
-                                                         allowlist=hourly_rooms, **dependencies, **options)
-                self.hourly_scheduler.start()
+            self.hourly_scheduler = self._activate(
+                "timers.hourly", hourly_rooms, service=self.service, options=options,
+                jev=self._jev_client(), ready=lambda: self._connection_ready,
+                stale_minutes=lambda: self.hourly_options["stale_candidate_minutes"])
 
     def _jev_client(self):
         """人格补充的安全筛查客户端；配置缺失时关闭归纳，只记错误类型，不回显密钥。"""
@@ -270,39 +253,6 @@ class BotApplication:
         except Exception as error:
             logger.warning("人格补充已关闭：Jev 配置不可用 error=%s", type(error).__name__)
             return None
-
-    def update_feature(self, section, changes):
-        if hasattr(self, "settings_changed"):
-            return self.settings_changed(section, changes)
-        with self._background_lock:
-            if self.stop_event.is_set():
-                raise ValueError("机器人正在退出，未修改后台设置")
-            candidate = dict(self.config)
-            candidate[section] = {**candidate.get(section, {}), **changes}
-            self.store.validate(candidate)
-            memory, hourly = feature_options(candidate)
-            display_timezone = candidate.get("display_timezone", "Asia/Shanghai")
-            if memory["enabled"] or hourly["enabled"]:
-                if not self.members or not self.members.history_enabled or self.members.daily_clear:
-                    raise ValueError("后台功能需要持久化的群聊记录")
-                from ..integrations.llm import LLMClient
-                path = self.store.path.parent / candidate.get("llm_config_file", "llm_config.json")
-                LLMClient.from_file(path)
-                if memory["enabled"]:
-                    LLMClient.learning_from_file(path)
-            if section == "memory" and self.memory_worker:
-                self.memory_worker.close()
-                self.memory_worker = None
-            if section == "hourly_chat" and self.hourly_scheduler:
-                self.hourly_scheduler.close()
-                self.hourly_scheduler = None
-            self.config = self.store.update_section(section, changes)
-            if self.knowledge:
-                self.display_timezone = display_timezone
-                self.knowledge.display_timezone = self.display_timezone
-                self.maintenance.display_timezone = self.display_timezone
-            self.memory_options, self.hourly_options = feature_options(self.config)
-            self._start_background()
 
     def run(self, *, seconds=0):
         traced = diag.active()
@@ -316,8 +266,6 @@ class BotApplication:
             startup_services(self)
             if run_trace:
                 diag.request_scope_refresh()
-            if "ajie_version" not in self.config:
-                self._start_background()
             self.plugins.reload()
             if self.maintenance_router:
                 self.maintenance_router.start()

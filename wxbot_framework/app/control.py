@@ -41,7 +41,9 @@ class RuntimeControl:
         return self._app.sync_wechat_directory(room)
 
     def update_feature(self, section, changes):
-        return self._app.update_feature(section, changes)
+        if self._app.settings_changed is None or self._app.stop_event.is_set():
+            raise ValueError("当前实例无法修改后台设置，请在管理台启动机器人后重试")
+        return self._app.settings_changed(section, changes)
 
     def request_learning_now(self):
         """请求立即处理积压消息；未开启自动学习时返回 False。"""

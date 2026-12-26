@@ -104,12 +104,6 @@ class ConfigStore:
             data.get("plugins", {}).pop(name, None)
             return self.save(data)
 
-    def update_section(self, section, changes):
-        with self._write_lock:
-            data = self.load()
-            data.setdefault(section, {}).update(changes)
-            return self.save(data)
-
     def save(self, data):
         self.validate(data)
         # 在同一目录完成替换，避免中断写入留下半份 JSON。

@@ -499,21 +499,22 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(len(list((self.root / "backups").glob("*-before-maintenance-*.sqlite3"))), 1)
 
     def test_runtime_feature_settings_persist_and_reject_invalid_hours(self):
-        config = {"wechat_account": ROBOT, "members_config_file": "members.json", "console": False,
-                  "memory": {"enabled": False}, "hourly_chat": {"enabled": False}}
-        path = self.root / "bot.json"
-        path.write_text(json.dumps(config), encoding="utf-8")
-        app = BotApplication(daily.ROOT, ConfigStore(path))
-        try:
-            app.members.initialize()
-            app.knowledge.initialize()
-            app.maintenance.execute("定时 设置 10 22 300", OWNER, current_room=ROOM)
-            self.assertEqual(ConfigStore(path).load()["hourly_chat"]["context_limit"], 300)
-            with self.assertRaises(ValueError):
-                app.maintenance.execute("定时 设置 24 22 300", OWNER, current_room=ROOM)
-            self.assertEqual(ConfigStore(path).load()["hourly_chat"]["start_hour"], 10)
-        finally:
-            app.stop()
+        from test_background_plugins import background_runtime
+
+        runtime = background_runtime(self, ROOM, owner=OWNER)
+        runtime.start()
+        app = runtime.app
+        app.maintenance.execute("定时 设置 10 22 300", OWNER, current_room=ROOM)
+        self.assertEqual(runtime.store.load()["hourly_chat"]["context_limit"], 300)
+        app.maintenance.execute("定时 开启", OWNER, current_room=ROOM)
+        timer = app.hourly_scheduler
+        self.assertEqual((timer.start_hour, timer.end_hour, timer.context_limit), (10, 22, 300))
+        with self.assertRaises(ValueError):
+            app.maintenance.execute("定时 设置 24 22 300", OWNER, current_room=ROOM)
+        self.assertIs(app.hourly_scheduler, timer)
+        self.assertEqual(runtime.store.load()["hourly_chat"]["start_hour"], 10)
+        app.maintenance.execute("定时 关闭", OWNER, current_room=ROOM)
+        self.assertFalse(timer.thread.is_alive())
 
     def test_upgrade_on_empty_database_and_private_content_sanitization(self):
         k = self.kb()

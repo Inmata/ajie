@@ -88,7 +88,8 @@ class Runtime:
             require_account(data)
             if data["plugins"]["mention_chat"]["enabled"]:
                 require_model(data)
-            app = BotApplication(self.root, self.store, backend_factory=self.backend_factory)
+            app = BotApplication(self.root, self.store, backend_factory=self.backend_factory,
+                                 settings_changed=self._save_feature)
             try:
                 check_runtime(app, self.store, data)
                 check_plugins(app, self.store, data, app.plugins.discover())
@@ -100,8 +101,6 @@ class Runtime:
                 app.members.close()
                 raise
             self.app = app
-            app.settings_changed = lambda section, changes: self.save(
-                self.store.load()["revision"], {f"{section}.{k}": v for k, v in changes.items()})
             self.restart_required = False
             self.started_at = datetime.now().astimezone().isoformat(timespec="seconds")
             self.error = ""
@@ -190,13 +189,16 @@ class Runtime:
             finally:
                 members.close()
 
+    def _save_feature(self, section, changes):
+        return self.save(self.store.load()["revision"], {f"{section}.{k}": v for k, v in changes.items()})
+
     def save(self, revision, changes, groups=None):
         with self.lock:
             if not self.running:
                 return self.store.apply(revision, changes, groups)
             app = self.app
             # 管理命令与界面遵循相同的加锁次序。新设置不跨过进行中的插件调用。
-            with app.plugins._changes, app._background_lock, self.store._write_lock:
+            with app.plugins._changes, self.store._write_lock:
                 old = self.store.load()
                 data = self.store.prepare(revision, changes, groups)
                 changed = {k for k in changes if read_field(data, k) != read_field(old, k)}

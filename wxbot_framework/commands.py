@@ -86,7 +86,7 @@ def command_text(text):
     return re.sub(r"^(?:\s*@[^@\r\n\u2005]+\u2005)+", "", text).strip()
 
 
-def suggest_command(command, *, is_admin=False, active=None, fallback="/help"):
+def suggest_command(command, *, is_admin=False, active=None):
     if command in COMMANDS or not re.fullmatch(r"/[^\W\d_][\w-]*", command):
         return ""
     if active is None:
@@ -101,16 +101,7 @@ def suggest_command(command, *, is_admin=False, active=None, fallback="/help"):
     (score, suggestion), (second_score, _) = scores[:2]
     if score >= 2 / 3 and score > second_score:
         return suggestion
-    return fallback
-
-
-def unknown_command_reply(command, *, is_admin=False):
-    suggestion = suggest_command(command, is_admin=is_admin, fallback=None)
-    if suggestion == "":
-        return ""
-    if suggestion:
-        return f"你是不是想用 {suggestion}？改好命令再发，原来的描述和引用照旧。"
-    return "这个命令我没认出来。发 /help 看看我支持哪些命令。"
+    return "/help"
 
 
 def is_control(text):

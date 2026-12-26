@@ -247,8 +247,8 @@ class Songbook:
     follow_song = staticmethod(follow_song)
     contextual_song = staticmethod(contextual_song)
 
-    def __init__(self, directory=None):
-        self.directory = Path(directory) if directory else Path.home() / "Downloads" / "星瞳点歌库"
+    def __init__(self, directory):
+        self.directory = Path(directory)
         self.stopped = Event()
 
     def separate_request(self, text):
