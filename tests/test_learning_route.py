@@ -22,15 +22,20 @@ class TestLearningRoute(unittest.TestCase):
         self.path.write_text(json.dumps(self.options), encoding="utf8")
 
     def test_entrypoint_and_request(self):
-        members = NS(groups=set(), history_enabled=True, daily_clear=False)
+        members = NS(groups={"demo@chatroom", "excluded@chatroom"}, history_enabled=True, daily_clear=False)
         jev = object()
-        app = NS(store=NS(path=self.path.parent/"bot_config.json"), config={}, stop_event=threading.Event(),
-                 members=members, knowledge=NS(members=members), memory_worker=None, hourly_scheduler=None,
-                 memory_options=dict(enabled=True, batch_size=50, flush_seconds=7200, persona_days=7, persona_refresh_hours=24),
-                 hourly_options=dict(enabled=True), display_timezone="Asia/Shanghai", _jev_client=lambda:jev, service=object())
+        app = BotApplication.__new__(BotApplication)
+        vars(app).update(
+            store=NS(path=self.path.parent/"bot_config.json"), config={"chat_allowlist": ["demo@chatroom"]},
+            stop_event=threading.Event(), members=members, knowledge=NS(members=members),
+            memory_worker=None, hourly_scheduler=None, service=object(),
+            memory_options=dict(enabled=True, batch_size=50, flush_seconds=7200, persona_days=7, persona_refresh_hours=24),
+            hourly_options=dict(enabled=True), display_timezone="Asia/Shanghai", _jev_client=lambda: jev)
         with patch("wxbot_framework.memory.worker.MemoryWorker.start"), patch("wxbot_framework.memory.hourly.HourlyScheduler.start"), patch("wxbot_framework.memory.hourly.HourlyScheduler._start_run"):
-            BotApplication._start_background(app)
+            app._start_background()
         worker = app.memory_worker
+        self.assertEqual(worker.enabled_rooms, {"demo@chatroom"})
+        self.assertEqual(app.hourly_scheduler.rooms, {"demo@chatroom"})
         client = worker.extractor
         self.assertIs(worker.model.client, client)
         self.assertIs(worker.persona.client, client)

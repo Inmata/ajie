@@ -817,6 +817,10 @@ class KnowledgeStore(KnowledgeAdminMixin):
             db.execute("""UPDATE knowledge_items SET content=?,status=?,manual=1,revision=revision+1,
                 kind=CASE WHEN ? OR kind IN ('群内玩笑','语言习惯') THEN kind ELSE '人工确认' END,updated_at=? WHERE id=?""",
                 (replacement, "forgotten" if forget else "active", int(forget), self.now(), item_id))
+            if forget and row["wxid"]:
+                # 失败批次重试时，遗忘之前的“请记住”不能再次授权。
+                db.execute("UPDATE knowledge_entities SET learning_floor=MAX(learning_floor,?) WHERE id=?",
+                           (self.members.latest_id(room), row["entity_id"]))
             # 同主题自动生成的争议变体一起停用，避免遗忘后又从变体中取回。
             db.execute("UPDATE knowledge_items SET status='forgotten',manual=1 WHERE entity_id=? AND epoch=? AND substr(slot,1,?)=? AND id<>?",
                        (row["entity_id"], current, len(row["slot"]) + 1, row["slot"] + "#", item_id))

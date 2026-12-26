@@ -17,6 +17,7 @@ from datetime import timedelta
 from ..commands import command_text, effective_text
 from ..conversation.members import PersonaSuperseded, name_key
 from ..timeutil import parse_utc
+from .claimcheck import private
 
 logger = logging.getLogger("Persona")
 
@@ -102,9 +103,10 @@ def collect_messages(members, room, *, days=7, limit=2000):
     cutoff = members.now() - timedelta(days=days)
     with members.database.lock:
         rows = members.connection().execute(
-            "SELECT sender_id, text, received_at FROM messages WHERE account=? AND room=? "
+            "SELECT id, sender_id, text, received_at FROM messages WHERE account=? AND room=? "
             "AND is_self=0 AND bot_generated=0 AND context_kind<>'forwarded' ORDER BY id DESC LIMIT ?",
             (members.account, room, limit * 2)).fetchall()
+        rows = private(members, room, rows, allow_grants=False)
     result = []
     for row in rows:
         text = row["text"] or ""
@@ -344,20 +346,30 @@ class PersonaDeriver:
         if not self._busy.acquire(blocking=False):
             return PersonaResult("busy")
         try:
-            result, revision = self._derive(room, dry_run=dry_run)
             if not dry_run:
-                self._commit(room, result, revision, source)
+                with self.members.database.lock:
+                    revision = self.members.persona_revision(room)
+                    generation = self._generation(room)
+            result = self._build(room, dry_run=dry_run)
+            if not dry_run:
+                self._commit(room, result, revision, generation, source)
         finally:
             self._busy.release()
         return result
 
-    def _commit(self, room, result, revision, source):
+    def _generation(self, room):
+        return self.members.connection().execute(
+            "SELECT generation FROM chat_buffers WHERE account=? AND room=?", (self.members.account, room)).fetchone()[0]
+
+    def _commit(self, room, result, revision, generation, source):
         """存版与记录尝试在同一事务里；关闭检查在提交锁内做，关闭后不留任何写入。"""
         try:
             with self.commit_lock, self.members.transaction():
                 if self.stopped():
                     result.status = "stopped"
                     return
+                if generation != self._generation(room):
+                    result.status = "superseded"
                 if result.status == "ready":
                     try:
                         result.version = self.members.save_persona(room, result.data, source=source,
@@ -372,11 +384,6 @@ class PersonaDeriver:
                 result.status = "stopped"
                 return
             raise
-
-    def _derive(self, room, *, dry_run):
-        # 切换计数在一开始取：归纳期间有人生效、回退或回基准，存版时就作废。dry_run 只读库，可能尚未迁移，不取。
-        revision = None if dry_run else self.members.persona_revision(room)
-        return self._build(room, dry_run=dry_run), revision
 
     def _build(self, room, *, dry_run):
         messages = collect_messages(self.members, room, days=self.days, limit=self.limit)

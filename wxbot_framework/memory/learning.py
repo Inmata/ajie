@@ -109,6 +109,7 @@ class LearningBatch:
                     cursor_id=MAX(memory_cursors.cursor_id,excluded.cursor_id),
                     updated_at=excluded.updated_at,last_error=NULL""",
                     (self.account, room, cursor, knowledge.now()))
+                db.execute("DELETE FROM learning_failures WHERE account=? AND room=?", (self.account, room))
         if scope:
             status = "outer_pending" if outer_transaction else "committed"
             queued = 0
@@ -145,8 +146,12 @@ class LearningBatch:
             db.execute("""INSERT INTO memory_cursors(account,room,last_error) VALUES(?,?,?)
                 ON CONFLICT(account,room) DO UPDATE SET last_error=excluded.last_error""",
                 (self.account, room, text[:160]))
+            db.execute("""INSERT INTO learning_failures VALUES(?,?,1,?)
+                ON CONFLICT(account,room) DO UPDATE SET failures=failures+1,failed_at=excluded.failed_at""",
+                       (self.account, room, self.knowledge.now()))
 
     def clear_error(self, room):
         with self.knowledge.lock, self.knowledge.database.transaction() as db:
             db.execute("UPDATE memory_cursors SET last_error=NULL WHERE account=? AND room=?",
                        (self.account, room))
+            db.execute("DELETE FROM learning_failures WHERE account=? AND room=?", (self.account, room))

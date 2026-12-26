@@ -37,6 +37,7 @@ class MemoryWorker:
                  display_timezone=None, jev=None, persona_refresh_hours=24, persona_days=7,
                  persona_limit=2000):
         self.knowledge = knowledge
+        self.enabled_rooms = None
         self.learning = LearningBatch(knowledge)
         self.extractor = client
         self.model = PersonalityLLM(client, PersonalityState(""), current=lambda: True)
@@ -102,7 +103,7 @@ class MemoryWorker:
 
     def persona_tick(self):
         """逐群检查是否到了归纳时间；停止后不再开始新的归纳。"""
-        for room in sorted(self.knowledge.members.groups):
+        for room in sorted(self.knowledge.members.groups if self.enabled_rooms is None else self.enabled_rooms):
             if self.stop_event.is_set():
                 return
             self.maybe_derive_persona(room)
@@ -111,7 +112,7 @@ class MemoryWorker:
         immediate = self.force_learn.is_set()
         if immediate:
             self.force_learn.clear()
-        for room in sorted(self.knowledge.members.groups):
+        for room in sorted(self.knowledge.members.groups if self.enabled_rooms is None else self.enabled_rooms):
             if self.stop_event.is_set():
                 return
             now = self.clock()
@@ -396,15 +397,14 @@ class MemoryWorker:
         for wxid in authors:
             if self.stop_event.is_set():
                 return
-            rows = [row for row in members.recent_rows(room, sender_id=wxid, limit=200)
-                    if row["id"] > context_floor and row["context_kind"] != "forwarded"]
-            if len(rows) < 30:
-                continue
-            entity = self.knowledge.member_entity(room, wxid)
-            rows = [row for row in rows if row["id"] > entity["learning_floor"]]
-            if len(rows) < 30:
-                continue
             with self.knowledge.lock:
+                recent = members.recent_rows(room, sender_id=wxid, limit=200,
+                                             context=True, firsthand=True, members_only=True)
+                # 授权记住某一件事不包括用这条消息提炼发言习惯。
+                rows = [row for row in rc.eligible(self.knowledge, room, recent) if not row.get("_scoped_grant")]
+                if len(rows) < 30:
+                    continue
+                entity = self.knowledge.member_entity(room, wxid)
                 old = self.knowledge.connection().execute(
                     "SELECT last_message_id FROM member_styles WHERE entity_id=?",
                     (entity["id"],)).fetchone()

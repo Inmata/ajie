@@ -136,6 +136,9 @@ CREATE TABLE IF NOT EXISTS knowledge_edits (
 CREATE TABLE IF NOT EXISTS memory_cursors (
     account TEXT NOT NULL, room TEXT NOT NULL, cursor_id INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT, last_error TEXT, PRIMARY KEY(account,room));
+CREATE TABLE IF NOT EXISTS learning_failures (
+    account TEXT NOT NULL, room TEXT NOT NULL, failures INTEGER NOT NULL,
+    failed_at TEXT NOT NULL, PRIMARY KEY(account,room));
 CREATE TABLE IF NOT EXISTS member_styles (
     entity_id INTEGER PRIMARY KEY, last_message_id INTEGER NOT NULL, sample_count INTEGER NOT NULL,
     average_length REAL NOT NULL, source_ids TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -233,9 +236,6 @@ def initialize_base_schema(db):
     for column in ("first_seen", "last_seen"):
         if column not in {row["name"] for row in db.execute("PRAGMA table_info(room_members)")}:
             db.execute(f"ALTER TABLE room_members ADD COLUMN {column} TEXT")
-    db.execute("""CREATE TABLE IF NOT EXISTS binding_reminders (
-        account TEXT, room TEXT, wxid TEXT, reminded_at TEXT,
-        PRIMARY KEY(account,room,wxid))""")
 
 
 def initialize_memory_schema(db, path):
