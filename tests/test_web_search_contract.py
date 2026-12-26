@@ -11,6 +11,7 @@ from wxbot_framework.app.ingress import MessageIngress
 from wxbot_framework.conversation.mention_tools import read_tool_options
 from wxbot_framework.conversation.reply_wait import ReplyWait
 from wxbot_framework.integrations.jev import JevError
+from wxbot_framework.integrations.llm import LLMTimeoutError
 from wxbot_framework.integrations.magpie_tools import MagpieResult, MagpieToolsUnavailableError
 from wxbot_framework.messaging.mentions import strip_at_labels
 from wxbot_framework.messaging.message import IdentifiedSubmission
@@ -324,6 +325,38 @@ class SearchContracts(TestCase):
         self.assertTrue(self.web.queries)
         self.status(matches=("没有返回|没返回|未返回|结果为空|空结果|返回空|没有检索结果",),
                     excludes=("工具不可用", "不开放", "没联网"))
+
+    def test_ambiguous_followup_timeout_reports_status_without_repeating_or_using_tools(self):
+        from eval.group_chat import cases
+        case = next(c for c in cases("holdout") if c["id"] == "GRPH111")
+        self.seed(case["turns"][0])
+        stages = []
+
+        def unavailable(*args, **kwargs):
+            from wxbot_framework.integrations.reply_budget import CURRENT
+            stages.append(CURRENT.get().stage)
+            raise LLMTimeoutError("模型超时")
+
+        self.model.complete_text = unavailable
+        self.say(case["turns"][1])
+        self.assertIn("点名后的文字答复", stages)
+        self.assertFalse(self.web.queries)
+        self.status(matches=("超时",), excludes=(case["turns"][0],))
+
+    def test_review_rejection_still_closes_search_when_the_status_writer_times_out(self):
+        self.public_turn("江边 便利店 水鸟", "去年的河面鸟类观察。", review="reject")
+        self.model.bad_draft = UNSUPPORTED
+        original = self.model.complete_text
+
+        def timeout_on_notice(system, payload, **kwargs):
+            if "实际状态" in payload or "程序已确认的事实" in payload:
+                raise LLMTimeoutError("模型超时")
+            return original(system, payload, **kwargs)
+
+        self.model.complete_text = timeout_on_notice
+        self.say("查查说水鸟进商铺那件事有新闻没")
+        self.assertEqual(len(self.model.reviews), 2)
+        self.status(matches=("核实",), excludes=(UNSUPPORTED, "没查过"))
 
     def test_review_rejection_never_delivers_a_known_unsupported_claim(self):
         self.public_turn("本周五 展览公告", "只有去年展览的过期安排。", review="reject")

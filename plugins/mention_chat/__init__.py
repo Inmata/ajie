@@ -14,7 +14,7 @@ from wxbot_framework.integrations.reply_measure import emit
 from wxbot_framework.conversation.slow_replies import SlowReplies
 from wxbot_framework.conversation.outbound import native_key
 from wxbot_framework.conversation.public_search import is_open_lookup
-from wxbot_framework.conversation.reply_wait import BLOCKED_NOTICE, MODEL_ERROR_NOTICE, ReplyWait, timeout_reason
+from wxbot_framework.conversation.reply_wait import BLOCKED_NOTICE, MODEL_ERROR_NOTICE, ReplyWait, model_outcome, timeout_reason
 from wxbot_framework.conversation.preview import history_preview
 from wxbot_framework.conversation.status_replies import StatusReplies
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget, ReplyExpired
@@ -27,8 +27,7 @@ from wxbot_framework.conversation.turns import (COLLECT_SECONDS, TurnFocus, exch
                                                 likely_incomplete, recent_exchange, turn_key)
 from wxbot_framework.conversation.tool_router import JevToolRouter
 from wxbot_framework.recent_images import RECENT_IMAGES
-from wxbot_framework.integrations.llm import (LLMConnectionError, LLMContentBlocked, LLMError, LLMFormatError,
-                                              LLMTimeoutError)
+from wxbot_framework.integrations.llm import LLMContentBlocked, LLMError, LLMTimeoutError
 from wxbot_framework.conversation.members import BEIJING, ConversationSnapshot, SnapshotExpired
 from wxbot_framework.messaging.mentions import (addressed_elsewhere, at_source, bot_names, strip_at_labels,
                                                 strip_typed_address, typed_at)
@@ -1019,27 +1018,12 @@ class Plugin:
             if self._wait is not None and active_budget is not None:
                 self._wait.cancel(active_budget, "snapshot_expired")
             ctx.logger.info("艾特对话已取消：%s", error)
-        except LLMContentBlocked:
-            exit_reason = "blocked"
-            ctx.logger.info("艾特对话未生成正文：内容安全过滤拦截")
-            active_budget = CURRENT.get()
-            if self._wait is not None and active_budget is not None:
-                self._wait.finish(active_budget, "本轮请求被模型的内容安全过滤拦截，回答未完成", blocked=True)
         except LLMError as error:
-            exit_reason = ("timeout" if isinstance(error, LLMTimeoutError) else
-                           "invalid_reply" if isinstance(error, LLMFormatError) else "model_error")
-            ctx.logger.warning("艾特对话失败：%s", type(error).__name__)
+            exit_reason = model_outcome(error)
+            ctx.logger.warning("艾特对话未取得正文：%s", type(error).__name__)
             active_budget = CURRENT.get()
             if self._wait is not None and active_budget is not None:
-                if isinstance(error, LLMTimeoutError):
-                    reason = f"这轮等待模型回复超时，未取得可发送的正文；最后阶段为{active_budget.stage}"
-                elif isinstance(error, LLMConnectionError):
-                    reason = f"模型连接失败或超时；最后阶段为{active_budget.stage}"
-                elif isinstance(error, LLMFormatError):
-                    reason = "模型返回内容缺少可用正文"
-                else:
-                    reason = "模型接口出错，未收到可发送的正文"
-                self._wait.finish(active_budget, reason, quiet=True, outcome=exit_reason)
+                self._wait.finish_model_error(active_budget, exit_reason)
         finally:
             # 已发出至少一条（含守卫或异常发生在首条之后）就保留去重记录，避免排队中的同一提问重发。
             if trace.enabled():

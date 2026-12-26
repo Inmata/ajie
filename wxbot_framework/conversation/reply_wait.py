@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
 
+from ..integrations.llm import LLMContentBlocked, LLMError, LLMFormatError, LLMTimeoutError
 from ..integrations.reply_budget import CURRENT, ReplyBudget, ReplyCallLimit, ReplyCancelled, ReplyDraft, ReplyExpired
 from ..integrations.reply_measure import emit
 from ..messaging.text_receipts import PendingText, TEXT_RECEIPT_SECONDS, TextNotSubmitted
@@ -28,6 +29,14 @@ def timeout_reason(stage):
     if stage in ("写回复", "点名后的文字答复"):
         return "刚才写回复超时了，这条我没答上。"
     return "刚才超时了，没拿到能发给你的结果。"
+
+
+def model_outcome(error):
+    if isinstance(error, LLMContentBlocked):
+        return "blocked"
+    if isinstance(error, LLMTimeoutError):
+        return "timeout"
+    return "invalid_reply" if isinstance(error, LLMFormatError) else "model_error"
 
 
 def _failure_notice(budget, reason):
@@ -452,6 +461,9 @@ class ReplyWait:
                 finally:
                     CURRENT.reset(token)
                 yield step
+        except LLMError as error:
+            logging.getLogger(__name__).warning("点名回复未完成：%s", type(error).__name__)
+            self.finish_model_error(budget, model_outcome(error))
         except ReplyCallLimit:
             if trace.enabled():
                 diag.emit("reply.interrupt", reason="call_budget")
@@ -495,6 +507,12 @@ class ReplyWait:
                     budget.reply_state.reason = "unconfirmed"
                 _release_trace(budget, budget.reply_state.reason)
                 self._closed(budget)
+
+    def finish_model_error(self, budget, outcome):
+        blocked = outcome == "blocked"
+        reason = ("本轮请求被模型的内容安全过滤拦截，回答未完成" if blocked else
+                  "模型返回内容缺少可用正文" if outcome == "invalid_reply" else MODEL_ERROR_NOTICE)
+        self.finish(budget, reason, blocked=blocked, quiet=not blocked, outcome=outcome)
 
     def finish(self, budget, reason, *, blocked=False, quiet=False, expired=False, outcome="interrupted", notice_facts=None):
         with self.lock:
