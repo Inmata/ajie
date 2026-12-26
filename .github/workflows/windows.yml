@@ -1,0 +1,70 @@
+name: Windows 验收
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: 检查源码与评测目录
+        run: |
+          python -m tools.check_publication
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m eval.run
+      - name: 安装依赖
+        run: |
+          python -m pip install -r requirements-build.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm --prefix gui ci --no-audit --no-fund
+      - name: 桌面交互与样式
+        run: npm --prefix gui test
+      - name: 回复口吻与发送边界
+        run: python -m tools.reply_voice_gate --checkout
+      - name: 全量离线测试
+        run: python -m tools.offline_ci --jobs 4 --timings "$env:RUNNER_TEMP/timings.json"
+      - name: 构建 Windows 候选包
+        run: |
+          dotnet tool install wix --version 5.0.2 --tool-path .runtime/buildtools
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m tools.build_windows --out .runtime/windows
+      - name: 比对安装包和原始文件
+        run: python -m tools.installer_check .runtime/windows
+      - name: 在一次性虚拟机上安装、启动和卸载
+        run: |
+          $msi = (Get-ChildItem -LiteralPath .runtime/windows -Filter '*.msi' -File | Select-Object -First 1).FullName
+          $folder = Join-Path $env:LOCALAPPDATA 'Programs/Ajie'
+          $testData = Join-Path $env:LOCALAPPDATA 'Ajie/profiles/verification/marker.txt'
+          New-Item -ItemType File -Path $testData -Value 'preserved' -Force | Out-Null
+          function Invoke-AjieInstaller([string]$Mode) {
+            $process = Start-Process msiexec.exe -ArgumentList "$Mode `"$msi`" /qn /norestart" -Wait -PassThru -WindowStyle Hidden
+            if ($process.ExitCode) { throw "Windows 安装程序返回 $($process.ExitCode)" }
+          }
+          Invoke-AjieInstaller '/i'
+          try {
+            python -m tools.isolated_desktop tools.package_check "$folder"
+            if ($LASTEXITCODE) { throw "桌面启动检查失败" }
+          } finally {
+            Invoke-AjieInstaller '/x'
+          }
+          if (Test-Path -LiteralPath (Join-Path $folder 'Ajie.exe')) { throw '卸载后仍残留主程序' }
+          if ((Get-Content -LiteralPath $testData -Raw) -ne 'preserved') { throw '卸载影响了实例数据' }
