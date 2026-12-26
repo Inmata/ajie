@@ -1,6 +1,7 @@
 """只有实际运行和通过记录可进入开发题离线证据。"""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from pathlib import Path
 import json
 import unittest
 
@@ -10,6 +11,14 @@ from eval.run import catalog
 
 
 class CoverageReportTests(unittest.TestCase):
+    def test_linked_checks_must_run_in_full_regression(self):
+        required = Path(__file__).with_name("offline-required.txt").read_text(encoding="utf8").splitlines()
+        self.assertSetEqual(set(PLAN), {row["id"] for row in catalog() if row["split"] == "development"})
+        for name, evidence in PLAN.items():
+            with self.subTest(case=name):
+                self.assertTrue(evidence.tests)
+                self.assertFalse(set(evidence.tests).difference(required))
+
     def test_timing_success_skip_failure_and_absent_are_separate(self):
         fixture = {"results": [
             {"timing": {"ok": 0.3, "bad": 0.25, "skip": 0.1}, "passed": {"ok": 1},
@@ -32,7 +41,7 @@ class CoverageReportTests(unittest.TestCase):
         with redirect_stdout(StringIO()) as output:
             self.assertEqual(main(["--json"]), 0)
         report = json.loads(output.getvalue())
-        self.assertEqual(report["题数"], 80)
+        self.assertEqual(report["题数"], 94)
         self.assertEqual({row["题号"] for row in report["题目"]},
                          {row["id"] for row in catalog() if row["split"] == "development"})
         with redirect_stderr(StringIO()), self.assertRaises(SystemExit):

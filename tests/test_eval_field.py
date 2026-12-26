@@ -80,6 +80,18 @@ class FieldTests(unittest.TestCase):
         self.assertTrue(any(records[0] in g and records[1] in g for _, _, g, _ in batches))
         self.assertEqual([r["source_id"] for _, _, g, _ in batches for r in g], [1, 2, 3])
 
+    def test_selects_whole_unread_scenes_across_time_without_looking_at_words_or_results(self):
+        from eval.field import review_sample
+        groups = [[dict(speaker=1)] for _ in range(71)]
+        groups += [[dict(speaker=1), dict(speaker=1)] for _ in range(17)]
+        groups += [[dict(speaker=1), dict(speaker=2), dict(speaker=1)] for _ in range(22)]
+        picked = review_sample(groups)
+        self.assertEqual([sum(len(g) == n for g in picked) for n in (1, 2, 3)], [21, 5, 6])
+        self.assertEqual(len({id(g) for g in picked}), 32)
+        self.assertIs(picked[0], groups[1])
+        self.assertIs(picked[-1], groups[-2])
+        self.assertEqual(review_sample(groups[:3]), groups[:3])
+
     def test_wrong_source_cannot_take_credit_for_a_reply(self):
         self.add(1, 0, "在吗")
         self.db.execute("UPDATE reply_receipts SET source_id=2")

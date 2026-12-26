@@ -154,6 +154,27 @@ def summarize(groups):
             "未见正文": sum(not submitted(c, "answer") for c in cases)}
 
 
+def review_sample(groups, size=32):
+    """先确定题号，再查看内容。按现场比例选单问、同人追问、多人交错。"""
+    if len(groups) <= size:
+        return list(groups)
+    strata = defaultdict(list)
+    for index, group in enumerate(groups):
+        kind = "single" if len(group) == 1 else "multi" if any(r["speaker"] > 1 for r in group) else "same"
+        strata[kind].append(index)
+    counts = {}
+    remainders = {}
+    for kind, indexes in strata.items():
+        counts[kind], remainders[kind] = divmod(len(indexes) * size, len(groups))
+    for kind in sorted(strata, key=remainders.get, reverse=True)[:size - sum(counts.values())]:
+        counts[kind] += 1
+    chosen = []
+    for kind, indexes in strata.items():
+        n = counts[kind]
+        chosen.extend(indexes[(2 * i + 1) * len(indexes) // (2 * n)] for i in range(n))
+    return [groups[i] for i in sorted(chosen)]
+
+
 def replay_groups(groups):
     """整段都具备已提交的直接文字答复才走历史回放，其他片段仍进现场评审。"""
     selected = []
@@ -182,6 +203,9 @@ def run(source, database, out):
                 print(json.dumps(group), file=stream)
         with (out / f"{side}-text.json").open("x", encoding="utf8") as stream:
             json.dump({"schema": 1, "cases": replay_groups(groups)}, stream, ensure_ascii=False)
+    selection = [[c["case_id"] for c in g] for g in review_sample(result["holdout"])]
+    with (out / "review-sample.json").open("x", encoding="utf8") as stream:
+        json.dump(selection, stream)
     print("全部直接艾特", summarize(result["development"] + result["holdout"]))
 
 

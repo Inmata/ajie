@@ -55,6 +55,9 @@ jobs:
           $env:TEMP = $env:RUNNER_TEMP
           $env:TMP = $env:RUNNER_TEMP
           python -m tools.offline_ci --jobs 4 --timings "$env:RUNNER_TEMP/timings.json"
+      - name: 按开发题核对本次测试证据
+        if: matrix.task == '回归'
+        run: python -m eval.coverage --timings "$env:RUNNER_TEMP/timings.json"
       - name: 构建 Windows 候选包
         if: matrix.task == '安装'
         run: |

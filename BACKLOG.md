@@ -8,13 +8,13 @@
 
   联网、改图、生图、耗时翻记录等任务受理后先回应一次，带上本轮最关键的一个细节。排队、已开始、待核实分清楚。并发、重试不重发，已有结果就直接交付。与原逻辑对照提醒耗时、首答耗时、额外模型调用和同群连发时的重复感。
 
-  关联用例　ACK01、ACK02、ACK03、ACK04、ACK05、ACK06、ACK07、ACK08、ACK09、ACK10、ACK11、ACK12、ACK13、ACK14、ACK15、ACK16、ACK17
+  关联用例　ACK01、ACK02、ACK03、ACK04、ACK05、ACK06、ACK07、ACK08、ACK09、ACK10、ACK11、ACK12、ACK13、ACK14、ACK15、ACK16、ACK17、ACK18、ACK19
 
 - [ ] **END · P0 · 跟完每件已经接下来的事**
 
   重点回放发过进度却无首答提交的五轮，其中两轮还有状态。给每个请求记录最终去向。已承诺但失败的任务应有真实简短的交代。撤回、替代、冷处理、未受理、主动沉默单列，避免迟发、重发。
 
-  关联用例　END01、END02、END03、END04、END05、END06、END07、END08、END09
+  关联用例　END01、END02、END03、END04、END05、END06、END07、END08、END09、END10、END11
 
 - [ ] **GAP · P0 · 查清首答缺口与超时**
 
@@ -26,7 +26,7 @@
 
   给对话提供当前可用能力和有权限查看的本轮执行事实。追问检索、复读、没回应、语音、改图时能分辨动作、结果和未知原因。不同人不同任务严格分开。
 
-  关联用例　SELF01、SELF02、SELF03、SELF04、SELF05
+  关联用例　SELF01、SELF02、SELF03、SELF04、SELF05、SELF06
 
 - [ ] **FACT · P0 · 给事实核实划定范围**
 
@@ -44,13 +44,13 @@
 
   同一个请求关联进度、调用、证据采用、审核、终止、发送回执和独立收件观测。区分后台提交和实际收到，单列未归因耗时，默认隐藏群聊原文、账号和私密配置。
 
-  关联用例　TRACE01、TRACE02、TRACE03、TRACE04
+  关联用例　TRACE01、TRACE02、TRACE03、TRACE04、TRACE05、TRACE06
 
 - [ ] **ROOM · P1 · 判断话题对象、插话时机与退出时机**
 
   分清讨论 AI 行业和直接问她。闲聊允许适度接话，换话题、被请停和多人交叉聊天时收住，晚到的主动发言要有来由。
 
-  关联用例　ROOM01、ROOM02、ROOM03、ROOM04
+  关联用例　ROOM01、ROOM02、ROOM03、ROOM04、ROOM05
 
 - [ ] **TONE · P1 · 保留主见，恢复亲近感**
 
@@ -68,13 +68,13 @@
 
   识别上一张成品与原图，支持跨消息补齐两张图、确认指代和只改一个条件。并发者素材隔离。缺少媒体时转入带素材的离线专项，不能按文字模拟判画面对了。
 
-  关联用例　PIC01、PIC02、PIC03、PIC04、PIC05、PIC06、PIC07
+  关联用例　PIC01、PIC02、PIC03、PIC04、PIC05、PIC06、PIC07、PIC08、PIC09
 
 - [ ] **VOICE · P1 · 修复中英文混读，验证实际声音**
 
   复核 AI 读作“哎”的反馈。覆盖中英切换、缩写、人名、数字、停顿、呼吸声、前导静音、长句和原文一致性。分别验收合成音频和微信语音条。
 
-  关联用例　VOICE01、VOICE02、VOICE03、VOICE04、VOICE05
+  关联用例　VOICE01、VOICE02、VOICE03、VOICE04、VOICE05、VOICE06、VOICE07
 
 - [ ] **LEARN · P1 · 让后台学习故障可见、可恢复**
 
@@ -88,7 +88,7 @@
 
   回放还要区分句读变化、数字符号变化与正文缺失。保留严格匹配，逐项定位差异。
 
-  关联用例　COMPLETE01、COMPLETE02、COMPLETE03、COMPLETE04、COMPLETE05、COMPLETE06、COMPLETE07
+  关联用例　COMPLETE01、COMPLETE02、COMPLETE03、COMPLETE04、COMPLETE05、COMPLETE06、COMPLETE07、COMPLETE08、COMPLETE09
 
 - [ ] **ROUTE · P1 · 固定评测模型并记录实际路由**
 
