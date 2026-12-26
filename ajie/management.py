@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 import time
 
-from wxbot_framework.conversation.dialogue import CHAT_STYLE_PROMPT
+from wxbot_framework.conversation.dialogue import CHAT_STYLE_PROMPT, CONVERSATION_GUIDE
 from wxbot_framework.conversation.personality import PersonalityLLM, PersonalityState
 from wxbot_framework.diagnostics.dashboard import overview, task_detail
 from wxbot_framework.integrations.llm import LLMClient, LLMError
@@ -147,7 +147,7 @@ class Management:
             if trial:
                 state = PersonalityState("preview", **persona)
                 author = PersonalityLLM(client, state, current=lambda: True, for_reply=True)
-                reply = author.complete_text(CHAT_STYLE_PROMPT, text, history=history[-30:])
+                reply = author.complete_text(CHAT_STYLE_PROMPT + CONVERSATION_GUIDE, text, history=history[-30:])
             else:
                 reply = client.complete_text("连接检查，只需答一个词。", "请答正常。", max_tokens=128)
             if not reply or not reply.strip():

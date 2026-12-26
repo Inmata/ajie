@@ -192,7 +192,7 @@ def _render(payload):
     lines.append(f"【当前提问】{payload['name']}：{payload['current'] or '（只艾特了机器人，没有正文）'}")
     if payload.get("last_speaker"):
         lines.append(f"【发言人变化】上一位群友是 [{payload['last_speaker']}]，现在回复{payload['name']}。"
-                     "接话、评价或跟着笑的人，未必参与了前一个人提的事。")
+                     "接话、评价或跟着笑的人，未必参与了前一个人提的事。谁提的主意就归谁。有人打算对你做什么，想想你愿不愿意、对你有什么影响，别说成你自己的计划。")
     if payload.get("turn_context"):
         lines.append("【本轮接话】\n" + payload["turn_context"])
     if payload.get("person_sources"):
