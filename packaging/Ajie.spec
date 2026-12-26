@@ -20,7 +20,7 @@ for name in ("native/UPSTREAM-LICENSE.txt", "native/compatibility.json", "native
     assets.append((str(root / name), str(Path(name).parent)))
 
 for name in ("bottle", "cffi", "clr_loader", "miniaudio", "numpy", "pefile", "pillow", "pycparser",
-             "pyinstaller", "pystray", "pythonnet", "pywebview", "pywin32", "sherpa-onnx", "six",
+             "proxy_tools", "pyinstaller", "pystray", "pythonnet", "pywebview", "pywin32", "sherpa-onnx", "silk-python", "six",
              "typing_extensions", "tzdata"):
     dist = distribution(name)
     for item in dist.files:
@@ -29,6 +29,10 @@ for name in ("bottle", "cffi", "clr_loader", "miniaudio", "numpy", "pefile", "pi
 for module in ("vue", "@lucide/vue", "@vue/runtime-core", "@vue/runtime-dom", "@vue/shared", "@vue/reactivity",
                "@fontsource-variable/dm-sans", "@fontsource-variable/noto-sans-sc"):
     assets.append((str(root / "gui/node_modules" / module / "LICENSE"), "licenses/" + module))
+for name in ("webview2-1.0.3856.49/LICENSE.txt", "webview2-1.0.3856.49/NOTICE.txt",
+             "onnxruntime-1.28.2/LICENSE", "onnxruntime-1.28.2/ThirdPartyNotices.txt",
+             "silk-python/SILK-SDK-LICENSE.txt", "proxy_tools/UPSTREAM-BSD-LICENSE.txt"):
+    assets.append((str(root / "packaging/licenses" / name), str(Path("licenses", name).parent)))
 
 options = dict(pathex=[str(root)], excludes=["pytest", "playwright", "tkinter", "PyQt5", "PySide6"],
                noarchive=False, optimize=0)
