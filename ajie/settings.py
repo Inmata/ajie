@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 import uuid
 
 from wxbot_framework.account import validate_account
-from wxbot_framework.config import ConfigStore
+from wxbot_framework.config import ConfigStore, HISTORY_PLUGINS
 from wxbot_framework.feature_config import maintenance_options
 from wxbot_framework.integrations.jev import JevClient
 from wxbot_framework.integrations.llm import LLMClient
@@ -18,10 +18,6 @@ from .fields import FIELDS, PATHS, checked
 
 CONFIG = "ajie.json"
 BACKGROUND = {"memory_learning": "memory", "scheduled_chat": "hourly_chat"}
-HISTORY_PLUGINS = frozenset({
-    "chat_summary", "proactive_chat", "knowledge", "web_search", "vision", "image_generation", "voice_reply",
-    "song_request", "voice_recognition", "cold_reply", "memory_recall", "memory_learning", "scheduled_chat", "repeat",
-})
 PRIVILEGED = ("llm.api_key", "llm.jev.api_key")
 ROOM = re.compile(r"[0-9]+@chatroom\Z")
 BASE_PLUGINS = {
@@ -230,6 +226,15 @@ class Settings(ConfigStore):
             data["plugins"].setdefault(name, {}).update(changes)
             return self.save(data)
 
+    def check_photo_transfer(self, previous, incoming):
+        # 档案照只按群和人物编号匹配，恢复备份也不会替换本机媒体目录。
+        photos = self.path.parent / "media" / "images"
+        if photos.is_dir() and any(photos.iterdir()):
+            raise ValueError(f"本机仍有原账号的档案照，不能清空或更换微信账号。请先将 {photos} "
+                             "移到实例目录外妥善保管，再重试")
+        if previous and incoming and Path(previous) == Path(incoming):
+            raise ValueError("不能沿用原账号的图片资料目录。请在媒体资源中清空或更换图片资料目录后再重试")
+
     def prepare(self, revision, changes, groups=None):
         data = self.load()
         verify_revision(data, revision)
@@ -238,13 +243,13 @@ class Settings(ConfigStore):
         old = public_settings(data)
         for key, value in changes.items():
             value = checked(key, value)
-            if key == "wechat.account" and old[key] and value != old[key]:
-                photos = self.path.parent / "media" / "images"
-                if self.database.exists() or photos.is_dir() and any(photos.iterdir()):
-                    raise ValueError("本实例已有该账号的数据，请为其他账号选择新的数据目录")
             assign(data, key, value)
-        # 判断接口可沿用主接口地址，同时保留独立密钥。按整批修改后的实际去向核对。
         updated = public_settings(data)
+        if old["wechat.account"] and old["wechat.account"] != updated["wechat.account"]:
+            if self.database.exists():
+                raise ValueError("本实例已有该账号的数据，请为其他账号选择新的数据目录")
+            self.check_photo_transfer(old["media.images"], updated["media.images"])
+        # 判断接口可沿用主接口地址，同时保留独立密钥。按整批修改后的实际去向核对。
         for secret in PRIVILEGED:
             if not old[secret] or secret in changes and changes[secret] != "":
                 continue

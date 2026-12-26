@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from .. import diagnostics as diag
 from ..authorization import LOCAL_EDITOR
 from ..commands import ADMIN_ROOTS, PUBLIC_ROOTS, command_text, help_text
+from ..config import HISTORY_REQUIRED
 from ..conversation.members import MemberError, parse_aliases
 from ..messaging.mentions import strip_at_labels
 from ..messaging.message import IdentifiedSubmission, Message
@@ -495,6 +496,8 @@ class MaintenanceService:
         for row in rows:
             # 插件异常可能含文件路径或配置内容。群聊仅回执操作结果和实际状态。
             status = {"busy": "忙碌", "failed": "失败", "missing": "未找到插件"}.get(row["state"], "")
+            if row.get("error") == HISTORY_REQUIRED:
+                status = f"失败，{HISTORY_REQUIRED}"
             configured = "已启用" if row["enabled"] else "已停用"
             running = "运行中" if row["active"] else "未运行"
             detail = "，".join(part for part in (status, configured, running) if part)

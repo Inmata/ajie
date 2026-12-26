@@ -10,6 +10,15 @@ import threading
 from pathlib import Path
 
 PLUGIN_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+HISTORY_PLUGINS = frozenset({
+    "chat_summary", "proactive_chat", "knowledge", "web_search", "vision", "image_generation", "voice_reply",
+    "song_request", "voice_recognition", "cold_reply", "memory_recall", "memory_learning", "scheduled_chat", "repeat",
+})
+HISTORY_REQUIRED = "请先开启聊天记录"
+
+
+def blocked_by_history(config, name):
+    return "ajie_version" in config and not config.get("history_enabled") and name in HISTORY_PLUGINS
 
 
 def validate_name(name):

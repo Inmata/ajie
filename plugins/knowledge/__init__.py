@@ -1,6 +1,7 @@
 """知识查询与维护；权限始终由实际消息作者判断。"""
 from contextlib import contextmanager
 
+from plugins._shared.features import WithHistory
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.commands import command_text, suggest_command
 from wxbot_framework.conversation.members import MemberError, SnapshotExpired, parse_aliases
@@ -12,8 +13,11 @@ from wxbot_framework.integrations.llm import LLMError
 from wxbot_framework.timeutil import format_local
 
 
-class Plugin:
+class Plugin(WithHistory):
+    _slow = None
+
     def on_load(self, ctx):
+        super().on_load(ctx)
         self.members, self.knowledge = ctx.members, ctx.knowledge
         ctx.llm
         self._slow = SlowReplies(ctx.logger, name="Knowledge")
@@ -22,8 +26,9 @@ class Plugin:
         return self._slow.busy()
 
     def on_unload(self, ctx):
-        self._slow.close()
-        self.members.profile_queries.clear()
+        if self._slow is not None:
+            self._slow.close()
+            self.members.profile_queries.clear()
 
     def on_message(self, message, ctx):
         if (not message.is_group or message.type != 1 or message.chat_id not in self.members.groups or

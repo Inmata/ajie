@@ -59,9 +59,12 @@ def snapshot_database(source, dest, *, archived=False):
 
 
 def verify_transfer_account(store, data):
-    current, incoming = store.load().get("wechat_account"), data.get("wechat_account")
+    profile = store.load()
+    current, incoming = profile.get("wechat_account"), data.get("wechat_account")
     if current and incoming and current != incoming:
         raise ValueError("来源和当前实例的微信账号不同，请为其他账号使用独立的数据目录")
+    if current and not incoming:
+        store.check_photo_transfer(profile["media"].get("images"), data.get("media", {}).get("images"))
 
 
 def copy_payload(source, dest, *, archived=False):
@@ -83,6 +86,10 @@ def copy_payload(source, dest, *, archived=False):
     if (source / DB_FILE).is_file():
         return snapshot_database(source / DB_FILE, dest / DB_FILE, archived=archived)
     return {}
+
+
+def payload_size(stage):
+    return sum(path.stat().st_size for path in stage.rglob("*") if path.is_file())
 
 
 def read_backups(directory):
@@ -109,8 +116,7 @@ def backup(store, reason="manual"):
     with store._write_lock, tempfile.TemporaryDirectory(dir=base, prefix=".backup-") as temporary:
         stage = Path(temporary) / name
         totals = copy_payload(root, stage)
-        size = sum(x.stat().st_size for x in stage.rglob("*") if x.is_file())
-        info = {"time": now.isoformat(timespec="seconds"), "size": size, "id": name,
+        info = {"time": now.isoformat(timespec="seconds"), "size": payload_size(stage), "id": name,
                 "version": VERSION, "reason": reason, "counts": totals}
         (stage / "backup.json").write_text(json.dumps(info, ensure_ascii=False), "utf8")
         stage.replace(base / name)
@@ -173,6 +179,8 @@ def restore(store, ident):
         totals = copy_payload(source, stage, archived=True)
         if info["counts"] != totals:
             raise ValueError("库内记录数与备份时不符，已保留原数据")
+        if info["size"] != payload_size(stage):
+            raise ValueError("文件总大小与备份时不符，请检查备份是否完整，已保留原数据")
         if totals:
             preflight_copy(stage)
         rollback = activate(store, stage, reason="before_restore")
@@ -282,6 +290,8 @@ def convert_legacy(root, song_folder):
             enabled = features["mention_chat"].get("enabled", True)
             if name in {"vision", "web_search"}:
                 enabled = enabled and use_tools
+            if name == "memory_recall":
+                enabled = enabled or proactive["enabled"] or (data["hourly_chat"]["enabled"] and not data["daily_clear"])
             if name == "song_request":
                 enabled = enabled and "songs" in media
             features[name] = {"enabled": enabled}

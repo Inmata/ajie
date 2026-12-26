@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from ..config import blocked_by_history
 from ..integrations.llm import LLMClient
 from ..memory.knowledge import read_seed
 from ..plugin_engine.manifest import validate_options
@@ -14,7 +15,8 @@ from ..plugin_engine.packages import check_sources
 def enabled_specs(specs, config):
     """沿用各插件的默认启动策略，本地插件须显式启用。"""
     for spec in specs.values():
-        yield spec, config.get("plugins", {}).get(spec.name, {}).get("enabled", spec.default_enabled)
+        enabled = config.get("plugins", {}).get(spec.name, {}).get("enabled", spec.default_enabled)
+        yield spec, enabled and not blocked_by_history(config, spec.name)
 
 
 def required_services(specs, config):

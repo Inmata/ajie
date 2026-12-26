@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from wxbot_framework.config import validate_name
+from wxbot_framework.config import blocked_by_history, validate_name
 from wxbot_framework.plugin_engine.manifest import validate_options
-from .settings import HISTORY_PLUGINS, verify_revision
+from .settings import verify_revision
 
 TITLES = {
     "mention_chat": "艾特对话", "knowledge": "人物档案与记忆查询", "idiom_chain": "成语接龙",
@@ -101,7 +101,7 @@ def present_plugins(manager):
             item["room_overrides"] = options.get("room_overrides", {})
         if item["state"] == "enabled":
             item["state"] = "ready"
-        if name in HISTORY_PLUGINS and not manager.config.get("history_enabled"):
+        if blocked_by_history(manager.config, name):
             item["missing"].append("聊天记录")
         if item["error"].startswith("依赖插件不可用：") and not row["missing_dependencies"]:
             item["error"] = f"依赖已就绪，请重载「{item['title']}」。"
@@ -179,8 +179,6 @@ def operate(runtime, action, body):
             if "revision" in body:
                 verify_revision(data, body["revision"])
             if op == "enable":
-                if not data["history_enabled"] and name in HISTORY_PLUGINS:
-                    raise ValueError("请先开启聊天记录")
                 result = manager.enable(name)
             elif op == "disable":
                 result = manager.disable(name)

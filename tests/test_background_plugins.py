@@ -10,6 +10,7 @@ from ajie.runtime import Runtime
 from ajie.settings import Settings
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 from test_framework import MemoryBackend, wait_for
+from wxbot_framework.authorization import LOCAL_EDITOR
 from wxbot_framework.integrations.llm import LLMClient
 from wxbot_framework.memory.hourly import HourlyScheduler
 from wxbot_framework.memory.worker import MemoryWorker
@@ -37,6 +38,53 @@ def background_runtime(case, *rooms, owner=None, model=None, persona_hours=0):
     runtime = Runtime(store, backend_factory=MemoryBackend)
     case.addCleanup(runtime.stop)
     return runtime
+
+
+class HistoryPluginTests(unittest.TestCase):
+    def test_history_off_blocks_knowledge_from_maintenance_and_restart_without_erasing_items(self):
+        owner = "wxid_editor"
+        runtime = background_runtime(self, ROOM, owner=owner)
+        store = runtime.store
+
+        def send(sender, text, sequence):
+            app = runtime.app
+            backend = app.backend
+            before = len(backend.sent)
+            backend.emit(Message(text, ROOM, sender_id=sender, is_group=True,
+                                 session_id=backend.session_id, sequence=sequence))
+            wait_for(lambda: not app.maintenance_router.queue.unfinished_tasks
+                     and not any(record.busy() for record in app.plugins.records.values()))
+            return "".join(body for _, body in backend.sent[before:])
+
+        runtime.start()
+        knowledge = runtime.app.knowledge
+        group = knowledge.group_entity(ROOM)
+        knowledge.add_memory(ROOM, group["id"], "队名", "人工确认", "队名叫小黄鸭", LOCAL_EDITOR)
+        runtime.stop()
+        runtime.save(store.load()["revision"], {"members.history_enabled": False})
+        runtime.start()
+        wait_for(lambda: runtime.connected)
+        for seq, name in enumerate(("knowledge", "memory_recall", "chat_summary"), 1):
+            self.assertIn("请先开启聊天记录", send(owner, f"/管理 插件 启用 {name}", seq))
+            self.assertFalse(store.load()["plugins"][name]["enabled"])
+        self.assertEqual(send("wxid_friend", "/记忆 队名", 4), "")
+        runtime.stop()
+
+        # 旧版经维护命令写入的开关，重启时也须遵循当前记录权限。
+        old = store.load()
+        old["plugins"]["knowledge"]["enabled"] = True
+        old["llm"]["api_key"] = ""
+        store.save(old)
+        runtime.start()
+        wait_for(lambda: runtime.connected)
+        self.assertFalse(runtime.plugins.is_active("knowledge"))
+        self.assertNotIn("/记忆", send("wxid_friend", "/help", 5))
+        self.assertEqual(send("wxid_friend", "/记忆 队名", 6), "")
+        runtime.stop()
+        runtime.save(store.load()["revision"], {"members.history_enabled": True, "llm.api_key": "offline"})
+        runtime.start()
+        wait_for(lambda: runtime.connected)
+        self.assertIn("小黄鸭", send("wxid_friend", "/记忆 队名", 7))
 
 
 class BackgroundPluginTests(unittest.TestCase):

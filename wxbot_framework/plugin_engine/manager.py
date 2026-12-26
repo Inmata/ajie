@@ -10,7 +10,7 @@ from dataclasses import replace
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
-from ..config import validate_name
+from ..config import HISTORY_REQUIRED, blocked_by_history, validate_name
 from ..commands import command_catalog
 from ..conversation import cold_state
 from ..integrations.media_resources import media_paths
@@ -154,6 +154,8 @@ class PluginManager:
         return {n: record.spec for n, record in self.records.items() if record.active}
 
     def _check_dependencies(self, spec, participants):
+        if blocked_by_history(self.config, spec.name):
+            raise _Dependency(HISTORY_REQUIRED)
         missing = spec.requires - self.capabilities
         if missing:
             raise _Dependency(f"缺少后端能力：{', '.join(sorted(missing))}")
