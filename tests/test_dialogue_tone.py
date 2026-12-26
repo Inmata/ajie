@@ -1,0 +1,55 @@
+"""离线核对写手看到的上下文。口吻由独立回放验收。"""
+import unittest
+from unittest.mock import Mock
+
+import test_members as fixtures
+from wxbot_framework.conversation.dialogue import Dialogue
+from wxbot_framework.conversation.personality import PersonalityLLM, PersonalityState
+
+
+class DialogueToneTests(unittest.TestCase):
+    setUp = fixtures.MemberTests.setUp
+    tearDown = fixtures.MemberTests.tearDown
+    create_store = fixtures.MemberTests.create_store
+    write_options = fixtures.MemberTests.write_options
+    message = fixtures.MemberTests.message
+
+    def test_anonymous_speakers_keep_distinct_tags_without_made_up_names(self):
+        for message in (
+            self.message("我选蓝色", "wxid_first", 1),
+            self.message("我选灰色", "wxid_second", 2),
+            self.message("再加一票蓝色", "wxid_third", 3, data={"sender_wechat_name": "云朵"}),
+            self.message("我也选灰色", fixtures.SMALL, 4),
+            self.message("我没改主意", "wxid_first", 5),
+        ):
+            self.store.record(message)
+        question = self.message("刚才大家都怎么选的？", fixtures.SMALL, 6)
+        self.store.record(question)
+        snapshot = self.store.conversation_snapshot(question)
+        client = Mock()
+        client.complete_text.return_value = "两票蓝色，两票灰色。"
+        model = PersonalityLLM(client, PersonalityState(fixtures.ROOM), current=lambda: True, for_reply=True)
+        Dialogue(model).reply(snapshot, quote={"name": "小羽", "text": "原文里的未绑定成员9"})
+        _, body = client.complete_text.call_args.args
+        self.assertIn("[P1]：我选蓝色", body)
+        self.assertIn("[P2]：我选灰色", body)
+        self.assertIn("[P1]：我没改主意", body)
+        self.assertIn("[P3] 云朵：再加一票蓝色", body)
+        self.assertIn("【当前发言者】[P4] 成员甲", body)
+        self.assertIn("小羽", body)
+        self.assertIn("原文里的未绑定成员9", body)
+        self.assertEqual(body.count("未绑定成员"), 1)
+        self.assertNotIn("[P1] [P1]", body)
+
+    def test_new_binding_restores_the_real_name_without_renumbering_history(self):
+        self.store.record(self.message("我来画草图"))
+        question = self.message("谁画的？", fixtures.SMALL, 2)
+        self.store.record(question)
+        first = self.store.conversation_snapshot(question).history
+        self.assertEqual(first[0]["speaker_name"], "[P1]")
+        self.assertEqual(self.store.label_speakers(first, fixtures.ROOM)[0]["speaker_name"], "未绑定成员1")
+
+        self.store.bind("成员乙", fixtures.ROOM, fixtures.JING)
+        named = self.store.conversation_snapshot(question).history[0]
+        self.assertEqual(named["speaker"], first[0]["speaker"])
+        self.assertEqual(named["speaker_name"], "成员乙群名")

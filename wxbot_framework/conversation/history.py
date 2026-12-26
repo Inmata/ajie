@@ -424,7 +424,10 @@ class ConversationHistory:
                     number = len(speakers) + 1 if numbers is None else numbers.setdefault(wxid, len(numbers) + 1)
                     person = members.find_by_wxid(wxid, room)
                     name = person.display_name if person else members.safe_wechat_name(wxid, room)
-                    speakers[wxid] = (f"P{number}", name or f"未绑定成员{number}", person)
+                    # 对话窗口用稳定编号区分匿名发言者，避免把内部占位名当作群昵称。
+                    tag = f"P{number}"
+                    label = name or (f"[{tag}]" if numbers is not None else f"未绑定成员{number}")
+                    speakers[wxid] = (tag, label, person)
                 tag, name, _ = speakers[wxid]
                 item.update(speaker=tag, speaker_name=name)
             result.append(item)
