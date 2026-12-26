@@ -82,8 +82,16 @@ def conversation_rows(snapshot, *, before_id=None):
                  if (before_id is None or row["id"] < before_id) and effective_text(row["text"]))
 
 
+def _text_units(text, byte_limit):
+    for paragraph in re.split(r"(?<=\n\n)|(?<=\r\n\r\n)", text):
+        if len(paragraph.encode("utf-8")) > byte_limit:
+            yield from paragraph.splitlines(keepends=True)
+        elif paragraph:
+            yield paragraph
+
+
 def split_text(text, *, byte_limit=1023):
-    """优先按行拆分，再按字符边界兜底；匹配原生文本接口的 UTF-8 字节上限。"""
+    """先保留空行分隔的整段，单段超限才按行和字符拆分。"""
     chunks, current, size = [], [], 0
 
     def flush():
@@ -92,7 +100,7 @@ def split_text(text, *, byte_limit=1023):
             chunks.append("".join(current))
             current, size = [], 0
 
-    for line in text.splitlines(keepends=True):
+    for line in _text_units(text, byte_limit):
         length = len(line.encode("utf-8"))
         if length <= byte_limit:
             if size + length > byte_limit:

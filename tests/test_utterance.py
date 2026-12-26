@@ -80,6 +80,20 @@ class SplitTests(unittest.TestCase):
         self.assertEqual("".join(plan.parts).replace("\n", ""), text.replace("\n", ""))
         self.assertTrue(plan.at_all)
 
+    def test_keep_each_heading_with_its_body_before_splitting_long_paragraphs(self):
+        for newline in ("\n", "\r\n"):
+            sections = [f"第{number}节{newline}" + "这是第几站。" * 22 for number in range(1, 9)]
+            message = (newline * 2).join(sections)
+            parts = plan_utterance(message, DETAIL, byte_budget=1000).parts
+            self.assertEqual("".join(parts), message)
+            self.assertEqual([p.rstrip().split(newline * 2) for p in parts],
+                             [sections[i:i + 2] for i in range(0, 8, 2)])
+        oversized = "开头\n\n" + "一段超长文字🌸" * 100 + "\n\n小结\n结束"
+        parts = plan_utterance(oversized, QA, byte_budget=40).parts
+        self.assertEqual("".join(parts), oversized)
+        self.assertTrue(all(len(p.encode()) <= 40 for p in parts))
+        self.assertTrue(parts[-1].endswith("小结\n结束"))
+
     def test_oversized_non_detail_reply_is_segmented_not_truncated(self):
         text = "中" * 1200 + "[TAIL]"
         plan = plan_utterance(text, QA, byte_budget=1000)

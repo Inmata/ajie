@@ -202,6 +202,8 @@ PLAN = {
                        "小数点、符号的改动与排版差异分开", "原题完整回显与分段对照"),
     "COMPLETE06": notice("confirmed_long_reply_retains_last_step_and_praise_needs_no_authorship_warning",
                          "完整回显的多段长答保留最终步骤", "原题两侧的尾段独立收件"),
+    "COMPLETE08": link("test_utterance", "SplitTests", "keep_each_heading_with_its_body_before_splitting_long_paragraphs",
+                       "标题与正文同段，整段装得下时一起送出", "实际写满八幕、四条逐件确认及收件顺序"),
     "ROUTE01": gateway("helium_request_overrides_group_and_logs_must_confirm_the_route", "不能用降级或档位错误记录通过"),
     "ROUTE02": gateway("real_comparison_uses_offline_decisions", "判断器有独立离线路径"),
 }
