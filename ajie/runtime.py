@@ -50,6 +50,12 @@ class Runtime:
     def connected(self):
         return bool(self.running and self.app._connection_ready)
 
+    def voice_recognition_status(self):
+        with self.lock:
+            if self.running:
+                return self.app.voice_recognition_status()
+            return {"state": "stopped", "rooms": 0, "failure": ""}
+
     @property
     def plugins(self):
         if self.running:

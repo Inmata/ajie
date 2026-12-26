@@ -9,7 +9,22 @@ import ConfigForm from '../common/ConfigForm.vue'
 import Empty from '../common/Empty.vue'
 import Search from '../common/Search.vue'
 
-const {state, post} = useConsole()
+const {state, post, pending, run} = useConsole()
+const transcription = computed(() => state.value.transcription)
+const asrStatus = computed(() => {
+  const {state: status, rooms, failure} = transcription.value
+  if (status === 'ready') return '正在转写 ' + rooms + ' 个群的语音'
+  if (status === 'disabled') return '语音识别插件已关闭'
+  if (status === 'waiting') return '等待微信连接或分配启用的群聊'
+  if (status === 'stopped') return '服务已停止'
+  return {
+    resources: '转写资源不完整，请检查目录',
+    dependency: '转写依赖未加载，请检查安装文件',
+    io: '转写文件无法读取，请检查目录权限',
+    model: '转写模型加载失败，请检查模型文件',
+    '': '语音转写启动失败',
+  }[failure]
+})
 const {result, busy, error, load} = useResult<FileItem[]>()
 const query = ref('')
 const missing = ref(false)
@@ -30,6 +45,11 @@ watch(() => state.value.revision, refresh, {immediate: true})
           <RefreshCw :class="{spin: busy}"/>
         </button>
       </div>
+      <div v-if="transcription.state === 'failed'" class="callout error row wrap" role="alert">
+        <span class="grow">{{ asrStatus }}。{{ state.connected ? '文字连接正常。' : '' }}</span>
+        <button v-if="state.mode === 'wechat'" :disabled="pending.has('reconnect')"
+          @click="run('reconnect', {}, '已请求重新连接')">重连后重试</button>
+      </div>
       <div class="row wrap filters">
         <Search v-model="query" label="搜索名称、类型或路径"/>
         <label class="check"><input v-model="missing" type="checkbox">只看缺失</label>
@@ -41,10 +61,11 @@ watch(() => state.value.revision, refresh, {immediate: true})
           <div class="grow">
             <strong>{{ file.type }}</strong>
             <small class="block">{{ file.name }}</small>
+            <small v-if="file.kind === 'asr' && transcription.state !== 'failed'" class="block">{{ asrStatus }}</small>
             <small v-if="file.size" class="block">常用文件合计 {{ size(file.size) }}</small>
             <code class="muted">{{ file.path }}</code>
           </div>
-          <span class="mark" :class="file.available ? 'active' : 'failed'">{{ file.available ? '可用' : '缺失' }}</span>
+          <span class="mark" :class="file.available ? 'active' : 'failed'">{{ file.available ? '齐全' : '缺失' }}</span>
         </div>
       </div>
       <p v-else-if="busy" role="status">正在检查本机资源…</p>

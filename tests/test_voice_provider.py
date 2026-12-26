@@ -2,15 +2,51 @@
 from contextlib import nullcontext
 import logging
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from plugins.voice_reply import Plugin
+from plugins.voice_reply.voice import LocalVoice, VoiceReply
 from wxbot_framework.sdk import Message
 
 
 class VoiceProviderTests(TestCase):
+    def test_installing_and_removing_tones_in_place_keeps_the_warm_worker(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        for directory in ("parrots-src", "deps-zh", "nltk-data", "parrots-chinese-roberta-wwm-ext-large",
+                          "parrots-chinese-hubert-base", "venv/Scripts"):
+            (root / directory).mkdir(parents=True)
+        (root / "venv/Scripts/python.exe").touch()
+
+        def add_voice(folder):
+            speaker = root / "speakers" / folder
+            speaker.mkdir(parents=True)
+            for file in ("config.json", "ref.wav", "gpt.ckpt", "sovits.pth"):
+                (speaker / file).touch()
+            return speaker
+
+        add_voice("XingTong")
+        ctx = SimpleNamespace(logger=logging.getLogger("test.voice.provider"))
+        service = VoiceReply(media_paths={"voice": root})
+        with (patch.object(LocalVoice, "__init__", return_value=None) as launch,
+              patch.object(LocalVoice, "synthesize", return_value=b"synthetic") as synthesize,
+              patch.object(LocalVoice, "close") as close):
+            try:
+                service._ensure_started(ctx.logger)
+                self.assertEqual(service._synthesize(ctx, "一", "星瞳", automatic=False)[0], b"synthetic")
+                added = add_voice("Azusa")
+                self.assertEqual(service._synthesize(ctx, "二", "阿梓", automatic=False)[0], b"synthetic")
+                (added / "ref.wav").unlink()
+                self.assertIsNone(service._synthesize(ctx, "三", "阿梓", automatic=False)[0])
+                self.assertEqual(service._synthesize(ctx, "四", "星瞳", automatic=False)[0], b"synthetic")
+                self.assertEqual([call.args[0] for call in synthesize.call_args_list], ["星瞳", "阿梓", "星瞳"])
+                launch.assert_called_once_with("星瞳", directory=root)
+                close.assert_not_called()
+            finally:
+                service.close()
+
     def test_service_lifetime_and_resource_root_belong_to_provider(self):
         root = Path("offline-voice")
         provider = SimpleNamespace(members=SimpleNamespace(history_enabled=False),

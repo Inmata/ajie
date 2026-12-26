@@ -78,6 +78,11 @@ export type State = {
   data_dir: string
   config: Values
   fields: Field[]
+  transcription: {
+    state: 'stopped' | 'disabled' | 'waiting' | 'ready' | 'failed'
+    rooms: number
+    failure: '' | 'resources' | 'dependency' | 'io' | 'model'
+  }
   groups: (Room & {members: number})[]
   plugins: Plugin[]
   tasks: Task[]
@@ -127,7 +132,7 @@ export type State = {
   restart_required: boolean
 }
 
-export type LiveView = 'status' | 'home' | 'tasks' | 'logs' | 'rooms' | 'memory' | 'plugins' | 'backups'
+export type LiveView = 'status' | 'home' | 'tasks' | 'logs' | 'rooms' | 'memory' | 'plugins' | 'backups' | 'media'
 export type LiveState = Partial<State> & {
   plugin_counts?: Record<string, Pick<Plugin, 'handled' | 'errors' | 'dropped'>>
 }
@@ -151,7 +156,7 @@ export type PersonaChange = {op: 'save'; text: string} | {op: 'activate'; versio
 export type RoomVoice = {voice: string; override: string | null; default_voice: string; choices: string[]}
 export type Person = {id: number; name: string; aliases: string[]; wxid: string; relation: string}
 export type Relation = 'creator' | 'friend' | 'clear_creator' | 'clear_friend'
-export type FileItem = {name: string; type: string; path: string; available: boolean; size: number}
+export type FileItem = {kind: string; name: string; type: string; path: string; available: boolean; size: number}
 export type TokenKind = 'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cache_write_tokens'
 export type Usage = Partial<Record<TokenKind, {tokens: number; reports: number}>>
 export type TaskDetail = {

@@ -766,6 +766,28 @@ it('媒体从本机接口读取，清除头像需要确认，路径变更不附�
   expect(calls('save')[0]?.changes).toEqual({'media.songs': 'D:\\fixture-next'})
 })
 
+it('转写资源齐全但模型启动失败时显示原因，微信重连后按实际监听群更新', async () => {
+  state.running = true
+  state.connected = true
+  const failed: State['transcription'] = {state: 'failed', rooms: 0, failure: 'model'}
+  live = url => url.endsWith('media') ? {transcription: failed} : {}
+  respond = data => {
+    if (data.action === 'reconnect') state.transcription = {state: 'ready', rooms: 2, failure: ''}
+    return {items: [{kind: 'asr', name: '识别模型', type: '语音识别', available: true, path: 'asr', size: 1}]}
+  }
+  await mount()
+  await click('媒体资源')
+  expect(page()).toContain('齐全')
+  await settle(5000)
+  expect(requests.at(-1)?.url).toBe('/api/live?view=media')
+  expect(page()).toContain('转写模型加载失败')
+  expect(page()).toContain('文字连接正常')
+  await click('重连后重试')
+  expect(calls('reconnect')).toHaveLength(1)
+  expect(page()).toContain('正在转写 2 个群的语音')
+  expect(page()).not.toContain('转写模型加载失败')
+})
+
 it('服务运行时禁用恢复，停机后核对备份再执行', async () => {
   state.running = true
   await mount()

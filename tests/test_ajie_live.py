@@ -63,7 +63,7 @@ class LiveTest(unittest.TestCase):
             self.assertFalse({"config", "fields", "avatar", "tasks", "logs", "learning", "backups", "plugins"} & basic.keys())
             for view, keys in {"home": {"metrics", "tasks"}, "tasks": {"metrics", "tasks"},
                                "rooms": {"groups", "learning"}, "memory": {"groups", "learning"},
-                               "backups": {"backups"}, "logs": set(), "plugins": set()}.items():
+                               "media": {"transcription"}, "backups": {"backups"}, "logs": set(), "plugins": set()}.items():
                 result = read("/api/live?view=" + view)
                 self.assertEqual(result.keys() - basic.keys() - {"log_version"}, keys, view)
             read_config.assert_not_called()
@@ -104,7 +104,8 @@ class LiveTest(unittest.TestCase):
         self.addCleanup(manager.shutdown)
         self.assertTrue(manager.enable("demo")["ok"])
         record = manager.records["demo"]
-        app = SimpleNamespace(plugins=manager, _connection_ready=True, _last_connection_error="", memory_worker=None)
+        app = SimpleNamespace(plugins=manager, _connection_ready=True, _last_connection_error="", memory_worker=None,
+                              voice_recognition_status=lambda: dict(state="disabled", rooms=0, failure=""))
         with patch.object(type(self.m.runtime), "running", True), patch.object(self.m.runtime, "app", app), \
                 patch.object(manager, "discover", wraps=manager.discover) as scan:
             state = self.m.state()

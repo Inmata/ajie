@@ -8,6 +8,8 @@ import threading
 import time
 
 from .. import diagnostics as diag
+from ..integrations.media_resources import media_paths
+from ..integrations.voice_asr import has_model_files
 from ..integrations.wechat import CAPABILITIES, TEXT_CAPABILITIES, NativeFileHelperBackend, NativeTextBackend
 from ..plugin_engine.manager import PluginManager
 from ..sdk import ServiceFacade
@@ -64,6 +66,7 @@ class BotApplication:
         self.commands = queue.Queue()
         self.last_cleanup = None
         self._connection_ready = False
+        self._voice_recognition = (0, "")
         self._last_connection_log = 0
         self._last_connection_error = ""
         # 控制台命令只做解析；命令实现见 app/console.py。
@@ -81,16 +84,37 @@ class BotApplication:
         if "ajie_version" in config:
             config = {**config, "image_directory": str(self.store.path.parent / "data" / "images")}
             voice_rooms = frozenset()
+            self._voice_recognition = (0, "")
             for room in sorted(authorized):
                 with self.plugins.borrow_service("media.asr", room) as provider:
                     if provider is not None:
                         voice_rooms = provider.connect(authorized)
+                        failure = getattr(provider, "start_failure", "")
+                        self._voice_recognition = (len(voice_rooms), failure if failure in (
+                            "resources", "dependency", "io", "model") else "")
                         if voice_rooms:
                             transcriber = provider
                         break
             authorized = voice_rooms
         return NativeTextBackend(self.root, config, voice_rooms=authorized, trace_rooms=trace_rooms,
                                  transcriber=transcriber)
+
+    def voice_recognition_status(self):
+        config = self.plugins.config
+        if not config.get("plugins", {}).get("voice_recognition", {}).get("enabled"):
+            return {"state": "disabled", "rooms": 0, "failure": ""}
+        rooms, failure = self._voice_recognition
+        if self._connection_ready and (rooms or failure):
+            return {"state": "failed" if failure else "ready", "rooms": rooms, "failure": failure}
+        if not self.plugins.is_active("voice_recognition"):
+            directory = media_paths(config, self.store.path.parent)["asr"]
+            try:
+                present = has_model_files(directory)
+            except OSError:
+                return {"state": "failed", "rooms": 0, "failure": "io"}
+            if not present:
+                return {"state": "failed", "rooms": 0, "failure": "resources"}
+        return {"state": "waiting", "rooms": 0, "failure": ""}
 
     def _log_connection_error(self, error):
         text = f"{type(error).__name__}: {error}"
@@ -149,6 +173,7 @@ class BotApplication:
 
     def _disconnect(self):
         self._connection_ready = False
+        self._voice_recognition = (0, "")
         traced = diag.active() and self.backend is not None
         try:
             self.last_cleanup = self.service.close()
@@ -188,8 +213,10 @@ class BotApplication:
         return self.console.execute(command)
 
     def _features_changed(self, features):
-        if "media.asr" in features and self._connection_ready:
-            self.commands.put("reconnect")
+        if "media.asr" in features:
+            self._voice_recognition = (0, "")
+            if self._connection_ready:
+                self.commands.put("reconnect")
         if not features.intersection({"memory.learning", "timers.hourly"}):
             return
         with self._background_lock:

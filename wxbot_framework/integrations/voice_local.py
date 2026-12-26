@@ -31,6 +31,11 @@ def missing_voice_files(root):
     return missing
 
 
+def _has_speaker(root, folder):
+    return all((root / "speakers" / folder / file).is_file()
+               for file in ("config.json", "ref.wav", "gpt.ckpt", "sovits.pth"))
+
+
 class LocalVoice:
     def __init__(self, voice, *, directory=None):
         self._lock = Lock()
@@ -60,9 +65,13 @@ class LocalVoice:
         python = root / "venv/Scripts/python.exe" if directory else _PYTHON
         if not python.is_file() or (directory and missing_voice_files(root)):
             return ()
-        return tuple(name for name, folder in _SPEAKERS.items() if all(
-            (root / "speakers" / folder / file).is_file()
-            for file in ("config.json", "ref.wav", "gpt.ckpt", "sovits.pth")))
+        return tuple(name for name, folder in _SPEAKERS.items() if _has_speaker(root, folder))
+
+    @staticmethod
+    def has_voice(voice, directory):
+        folder = _SPEAKERS.get(voice)
+        root = Path(directory)
+        return bool(folder and _has_speaker(root, folder) and not missing_voice_files(root))
 
     def _read_responses(self):
         try:

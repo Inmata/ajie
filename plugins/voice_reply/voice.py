@@ -71,10 +71,12 @@ class VoiceReply:
         self._stopped = False
         self._synthesis_lock = Lock()
 
-    def _ensure_started(self, logger):
+    def _ensure_started(self, logger, *, list_voices=False):
         with self._startup_lock:
             if self._pending:
                 self.start(logger, directory=self._directory)
+            elif list_voices and self._directory:
+                self._voices = LocalVoice.available_voices(self._directory)
 
     def start(self, logger, *, directory=None):
         self._close_local()
@@ -207,7 +209,7 @@ class VoiceReply:
     def command(self, message, ctx, choice):
         if self._stopped or not feature_enabled(ctx, message, "media.voice"):
             return
-        self._ensure_started(ctx.logger)
+        self._ensure_started(ctx.logger, list_voices=True)
         room = message.chat_id
         if not choice:
             available = "、".join(self._voices) or "未安装角色音色"
@@ -347,6 +349,8 @@ class VoiceReply:
                 voice_event("跳过语音", reason="服务已停止")
                 diag.emit("voice.fallback", reason="stopped")
                 return None, voice
+            if self._directory and bool(LocalVoice.has_voice(voice, self._directory)) != (voice in self._voices):
+                self._voices = LocalVoice.available_voices(self._directory)
             if self._voices:
                 if voice not in self._voices:
                     voice_event("跳过语音", reason="音色未安装")

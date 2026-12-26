@@ -45,7 +45,7 @@ function createConsole() {
     switch (route.value) {
       case 'tasks': return section.value === '日志' ? 'logs' : 'tasks'
       case 'settings': return section.value === '备份与迁移' ? 'backups' : 'status'
-      case 'home': case 'rooms': case 'memory': case 'plugins': return route.value
+      case 'home': case 'rooms': case 'memory': case 'plugins': case 'media': return route.value
       default: return 'status'
     }
   })

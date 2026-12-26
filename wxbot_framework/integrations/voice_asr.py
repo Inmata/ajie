@@ -18,6 +18,10 @@ SOUND_EVENTS = {
 }
 
 
+def has_model_files(directory):
+    return bool(directory and all((directory / name).is_file() for name in ("model.int8.onnx", "tokens.txt")))
+
+
 class VoiceTranscriber:
     def __init__(self, directory):
         import pysilk

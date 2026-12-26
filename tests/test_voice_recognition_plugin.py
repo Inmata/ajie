@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from ajie.runtime import Runtime
 from ajie.settings import Settings
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 from wxbot_framework.app.bootstrap import startup_services
@@ -187,20 +188,44 @@ class VoiceRecognitionTests(TestCase):
         self.assertIsNone(current.raw.transcriber.recognizer._recognizer)
 
     def test_failed_model_does_not_interrupt_text_and_next_connection_can_recover(self):
+        runtime = Runtime(self.store)
+        self.assertEqual(runtime.voice_recognition_status(), {"state": "stopped", "rooms": 0, "failure": ""})
+        runtime.app = self.app
+        runtime.thread = SimpleNamespace(is_alive=lambda: True)
+        self.assertEqual(runtime.voice_recognition_status(), {"state": "disabled", "rooms": 0, "failure": ""})
         self.assertTrue(self.plugins.enable(PLUGIN)["ok"])
+        self.assertEqual(runtime.voice_recognition_status(), {"state": "waiting", "rooms": 0, "failure": ""})
         self.failure = RuntimeError("fixture-private-model-details")
         with self.assertLogs("Plugin.voice_recognition", "WARNING") as logs:
             text_only = self.connect()
         self.assertNotIn("fixture-private", str(logs.output))
         self.assertIsNone(text_only.raw.transcriber)
         self.assertFalse(text_only.raw.voice_rooms)
+        self.assertEqual(runtime.voice_recognition_status(), {"state": "failed", "rooms": 0, "failure": "model"})
         self.offer(text_only, body="普通文字")
         self.assertEqual([m.text for m in self.received], ["普通文字"])
         self.failure = None
         recovered = self.connect()
+        self.assertEqual(runtime.voice_recognition_status(), {"state": "ready", "rooms": 2, "failure": ""})
         self.offer(recovered)
         self.drain(recovered)
         self.assertEqual([m.text for m in self.received], ["普通文字", "合成语音正文"])
+        self.assertTrue(self.plugins.disable(PLUGIN)["ok"])
+        self.assertEqual(runtime.voice_recognition_status(), {"state": "disabled", "rooms": 0, "failure": ""})
+
+    def test_removed_resources_and_dependency_failures_have_distinct_safe_statuses(self):
+        self.assertTrue(self.plugins.enable(PLUGIN)["ok"])
+        model_path = self.directory / "model.int8.onnx"
+        model_path.unlink()
+        with self.assertLogs("Plugin.voice_recognition", "WARNING"):
+            self.connect()
+        self.assertEqual(self.app.voice_recognition_status(), {"state": "failed", "rooms": 0, "failure": "resources"})
+        model_path.write_bytes(b"synthetic")
+        self.failure = ImportError("private-target")
+        with self.assertLogs("Plugin.voice_recognition", "WARNING") as logs:
+            self.connect()
+        self.assertNotIn("private-target", str(logs.output))
+        self.assertEqual(self.app.voice_recognition_status(), {"state": "failed", "rooms": 0, "failure": "dependency"})
 
     def test_standalone_backend_still_releases_its_own_recognizer(self):
         backend = NativeTextBackend(ROOT, {"media": {"asr": str(self.directory)}}, voice_rooms={ROOM})

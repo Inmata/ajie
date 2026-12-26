@@ -69,5 +69,5 @@ def media(data, directory):
         name = info["detail"]
         if info["missing"]:
             name += " · 缺少" + "、".join(info["missing"])
-        items.append(dict(name=name, type=MEDIA[key], path=str(path), available=info["available"], size=size))
+        items.append(dict(kind=key, name=name, type=MEDIA[key], path=str(path), available=info["available"], size=size))
     return {"items": items}

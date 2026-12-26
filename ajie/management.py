@@ -16,7 +16,7 @@ from .runtime import Runtime
 from .settings import Settings, public_settings, groups_view, require_model
 
 THEMES = ("system", "light", "dark")
-LIVE_VIEWS = ("status", "home", "tasks", "logs", "rooms", "memory", "plugins", "backups")
+LIVE_VIEWS = ("status", "home", "tasks", "logs", "rooms", "memory", "plugins", "backups", "media")
 EVENTS = {
     "start": "启动机器人", "stop": "停止机器人", "restart": "重启机器人", "reconnect": "重连微信",
     "save": "更新设置", "plugin": "变更插件", "install": "安装本地插件", "chat": "本机试聊",
@@ -112,6 +112,8 @@ class Management:
             if full or view in ("rooms", "memory"):
                 result["groups"] = groups_view(data)
                 result["learning"] = self._learning(data, result["groups"])
+            if full or view == "media":
+                result["transcription"] = rt.voice_recognition_status()
             if full or view == "logs":
                 logs = self.log.tail()
                 latest = logs[0] if logs else None
