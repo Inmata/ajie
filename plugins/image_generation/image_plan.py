@@ -150,7 +150,7 @@ class ImageProfiles:
     def __init__(self, ctx, snapshot, request, *, quote=""):
         self.ctx = ctx
         self.room = snapshot.room
-        if not room_enabled(ctx, self.room, "tools.image"):
+        if not ctx.allows_room(self.room):
             raise SnapshotExpired("本群已关闭生图")
         self.anchor = snapshot.anchor_id
         self.profiles = {}

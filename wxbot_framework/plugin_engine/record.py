@@ -28,10 +28,15 @@ class PluginRecord:
         self._services_idle.set()
         self.receives_messages = callable(getattr(instance, "on_message", None))
         self.active = True
+        self.draining = False
         self.handled = self.errors = self.dropped = 0
         self.last_error = ""
         self.unload_error = ""
         self.thread = threading.Thread(target=self._run, name=f"Plugin.{spec.name}", daemon=True)
+
+    @property
+    def accepting(self):
+        return self.active and not self.draining
 
     def _trace(self, kind, root, scope, status):
         if root:
@@ -44,7 +49,7 @@ class PluginRecord:
             return
         root = getattr(message, "trace_ref", None)
         scope = getattr(message, "trace_scope", None) if root else None
-        if not self.active:
+        if not self.accepting:
             self._trace("plugin.queue", root, scope, "inactive")
             return
         try:

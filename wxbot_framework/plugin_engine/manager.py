@@ -64,11 +64,11 @@ class PluginManager:
     def is_active(self, name):
         with self._lock:
             record = self.records.get(name)
-            return bool(record and record.active)
+            return bool(record and record.accepting)
 
     def _provider(self, feature, room):
         for record in self.records.values():
-            if record.active and feature in record.spec.provides and record.context.allows_room(room):
+            if record.accepting and feature in record.spec.provides and record.context.allows_room(room):
                 return record
 
     def feature_options(self, feature, *, room=None):
@@ -103,7 +103,7 @@ class PluginManager:
         with self._lock:
             rows = (dict(active=True, provides=r.spec.provides, commands=r.spec.commands,
                          admin_commands=r.spec.admin_commands) for r in self.records.values()
-                    if r.active and r.context.allows_room(room))
+                    if r.accepting and r.context.allows_room(room))
             return command_catalog(rows, room)
 
     def discover(self):
@@ -166,6 +166,7 @@ class PluginManager:
                 continue
             graph[current.name] = current.dependencies
             missing = current.dependencies - participants.keys() - {spec.name}
+            missing |= {n for n in current.dependencies if n in self.records and self.records[n].draining}
             if missing:
                 raise _Dependency(f"依赖插件不可用：{', '.join(sorted(missing))}")
             pending.extend(participants[n] for n in current.dependencies if n not in graph)
@@ -234,7 +235,7 @@ class PluginManager:
         blocked = starting - set(order)
         return order + sorted(blocked), blocked
 
-    def _require_idle(self, name):
+    def _require_idle(self, name, *, stopping=False):
         retired = self._retiring.get(name)
         if retired:
             if retired.thread.is_alive():
@@ -243,14 +244,17 @@ class PluginManager:
             if retired.unload_error:
                 raise RuntimeError(retired.unload_error)
         previous = self.records.get(name)
-        if previous:
+        if previous and previous.draining:
+            raise _Busy(f"插件 {name} 正在完成已接任务，完成后自动停用")
+        if previous and not stopping:
             previous.require_idle()
         return previous
 
     def _switch(self, name, specs, *, changes=None, enabled=None, remove=False, updating=False):
         """先准备候选，再将配置与分发目标一起切换。任何可失败的准备都保留旧实例。"""
         spec = specs.get(name)
-        previous = self._require_idle(name)
+        stopping = enabled is False and changes is not None
+        previous = self._require_idle(name, stopping=stopping)
         raw = {**self.config.get("plugins", {}).get(name, {}), **(changes or {})}
         if enabled is None:
             enabled = raw.get("enabled", spec.default_enabled if spec else False)
@@ -280,7 +284,8 @@ class PluginManager:
                 candidate.thread.start()
             with self._lock:
                 # 准备期间仍向原实例分发，提交前再次检查期间送达的消息。
-                if previous:
+                drain = stopping and previous and previous.busy()
+                if previous and not stopping:
                     previous.require_idle()
                 if remove:
                     self.config = self.store.remove_plugin(name)
@@ -289,6 +294,12 @@ class PluginManager:
                         self.config = self.store.set_enabled(name, changes["enabled"])
                     else:
                         self.config = self.store.set_plugin_options(name, changes)
+                if drain:
+                    # 已受理的队列仍由原实例消费，新消息、服务借用和新依赖从此处停止。
+                    previous.draining = True
+                    threading.Thread(target=self._drain, args=(previous,),
+                                     name=f"Drain.{name}", daemon=True).start()
+                    return None
                 if candidate:
                     self.records[name] = candidate
                 else:
@@ -298,6 +309,26 @@ class PluginManager:
                 self._finish(candidate)
             raise
         return previous
+
+    def _drain(self, record):
+        name = record.spec.name
+        # 自定义插件的异步回调只提供 has_pending_callbacks，不能只等消息队列清空。
+        while not record.stop_event.wait(0.1):
+            if record.busy():
+                continue
+            with self._changes:
+                if not record.active:
+                    return
+                with self._lock:
+                    del self.records[name]
+                try:
+                    self._finish(record)
+                except (Exception, SystemExit) as error:
+                    result = self._result(name, record.spec, error)
+                else:
+                    result = self._result(name, record.spec)
+                self._publish({name: record}, [result])
+                return
 
     def _finish(self, record):
         if not record:
@@ -315,6 +346,8 @@ class PluginManager:
         if error is None:
             self._failures.pop(name, None)
             state = "active" if active else ("enabled" if enabled else "disabled")
+            if name in self.records and self.records[name].draining:
+                state = "draining"
         elif isinstance(error, _Busy):
             state = "busy"
         elif isinstance(error, _Missing):
@@ -326,7 +359,7 @@ class PluginManager:
             self._failures[name] = str(error) or type(error).__name__
             logger.error("插件 %s 操作失败：%s", name, error)
         return {"ok": error is None, "name": name, "state": state, "enabled": enabled,
-                "active": active, "busy": state == "busy",
+                "active": active, "busy": state in ("busy", "draining"),
                 "error": (str(error) or type(error).__name__) if error is not None else ""}
 
     def _publish(self, original, results):
@@ -494,7 +527,7 @@ class PluginManager:
 
     def _busy(self, name, record):
         retiring = self._retiring.get(name)
-        return bool((retiring and retiring.thread.is_alive()) or (record and record.active and record.busy()))
+        return bool((retiring and retiring.thread.is_alive()) or (record and record.active and (record.draining or record.busy())))
 
     def activity(self):
         """仅查看已加载的实例。状态变化时由管理台重新取完整清单，计数不触发扫描。"""
@@ -507,7 +540,7 @@ class PluginManager:
                     busy = self._busy(name, record)
                 except (Exception, SystemExit) as problem:
                     busy = str(problem)
-                states[name] = (busy, bool(record and record.active), record.last_error if record else "")
+                states[name] = (busy, bool(record and record.accepting), record.last_error if record else "")
                 if record:
                     counts[name] = dict(handled=record.handled, dropped=record.dropped, errors=record.errors)
             return (states, self.load_errors), counts
@@ -522,7 +555,7 @@ class PluginManager:
                 record = self.records.get(name)
                 spec = specs.get(name)
                 enabled = self._enabled(name, spec)
-                active = bool(record and record.active)
+                active = bool(record and record.accepting)
                 missing = spec.requires - self.capabilities if spec else ()
                 dependencies = spec.dependencies if spec else frozenset()
                 missing_dependencies = sorted(dependencies - participants.keys())
@@ -536,7 +569,9 @@ class PluginManager:
                 except (Exception, SystemExit) as problem:
                     if enabled:
                         error = error or str(problem)
-                if busy:
+                if record and record.draining:
+                    state = "draining"
+                elif busy:
                     state = "busy"
                 elif name in self._discovery_errors:
                     state = "failed"

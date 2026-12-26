@@ -28,7 +28,7 @@ export type Plugin = {
   category: string
   enabled: boolean
   active: boolean
-  state: 'active' | 'disabled' | 'failed' | 'missing' | 'busy' | 'ready'
+  state: 'active' | 'disabled' | 'failed' | 'missing' | 'busy' | 'draining' | 'ready'
   error: string
   missing: string[]
   requires: string[]

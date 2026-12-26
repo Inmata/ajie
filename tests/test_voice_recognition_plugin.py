@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from test_framework import wait_for
 from ajie.runtime import Runtime
 from ajie.settings import Settings
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
@@ -148,14 +149,15 @@ class VoiceRecognitionTests(TestCase):
         self.addCleanup(self.release.set)
         self.offer(backend)
         self.assertTrue(self.started.wait(2))
-        self.assertEqual(self.plugins.disable(PLUGIN)["state"], "busy")
+        self.assertEqual(self.plugins.disable(PLUGIN)["state"], "draining")
+        self.assertFalse(self.plugins.has_feature("media.asr", room=ROOM))
         self.assertEqual(self.plugins.reload(PLUGIN)[0]["state"], "busy")
         self.assertIsNotNone(recognizer._recognizer)
         self.release.set()
         self.drain(backend)
         self.assertEqual(len(self.received), 1)
-        self.assertTrue(self.plugins.disable(PLUGIN)["ok"])
-        self.assertIsNone(recognizer._recognizer)
+        wait_for(lambda: recognizer._recognizer is None)
+        self.assertNotIn(PLUGIN, self.plugins.records)
         self.offer(backend)
         self.drain(backend)
         self.assertEqual(len(self.decoded), 1)

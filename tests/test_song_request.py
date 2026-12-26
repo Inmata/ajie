@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from plugins.mention_chat import Plugin
 from plugins.mention_chat.reply_actions import ReplyActions
-from plugins.song_request.songs import Songbook, follow_song
+from plugins.song_request.songs import Songbook, follow_song, song_voice_clip
 from plugins.voice_reply.voice import VoiceReply
 from support.media import bind_media
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
@@ -198,6 +198,18 @@ class SongTests(unittest.TestCase):
         self.assertEqual(self.backend.texts, [])
         receipts = self.members.connection().execute("SELECT kind,status FROM reply_receipts").fetchall()
         self.assertEqual([tuple(r) for r in receipts], [("voice", "submitted")] * 2)
+
+    def test_disabling_during_encoding_still_finishes_the_current_request(self):
+        self.set_route([0.99, 0.01, 0.01])
+        with patch("plugins.song_request.songs.enabled", return_value=True) as enabled:
+            def convert(audio):
+                enabled.return_value = False
+                return song_voice_clip(audio)
+
+            with patch("plugins.song_request.songs.song_voice_clip", side_effect=convert):
+                self.post("@A姐 唱《雨爱》")
+                self.assertFalse(enabled.return_value)
+                self.assertEqual(len(self.backend.voices), 1)
 
     def test_plain_title_delivers_when_bot_cannot_load_the_audio_decoder(self):
         self.set_route([0.99, 0.01, 0.01])

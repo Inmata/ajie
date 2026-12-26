@@ -4,6 +4,7 @@ from __future__ import annotations
 import sqlite3
 import time
 
+from wxbot_framework.app.control import RuntimeControl
 from wxbot_framework.conversation.dialogue import CHAT_STYLE_PROMPT, CONVERSATION_GUIDE
 from wxbot_framework.conversation.personality import PersonalityLLM, PersonalityState
 from wxbot_framework.diagnostics.dashboard import overview, task_detail
@@ -232,9 +233,8 @@ class Management:
                       "restore_memory", "room_persona", "change_room_persona", "room_voice", "change_room_voice"):
             return community.operate(rt, action, body)
         if action == "learn":
-            if not rt.running or not rt.app.memory_worker:
+            if not rt.running or not RuntimeControl(rt.app).request_learning_now():
                 raise ValueError("请先启动机器人并启用后台学习")
-            rt.app.memory_worker.request_immediate()
             return {"message": "已请求处理积压，完成后会更新各群进度"}
         if action == "task":
             return self._find_task(body.get("id"))

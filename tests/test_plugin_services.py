@@ -5,6 +5,7 @@ from unittest import TestCase
 
 import test_plugin_engine as engine
 from test_plugin_engine import ROOM, OTHER
+from test_framework import wait_for
 from wxbot_framework.sdk import Message, PluginContext
 
 
@@ -111,7 +112,9 @@ class PluginServiceTests(TestCase):
             self.assertTrue(self.manager.enable("other")["ok"])
             self.assertEqual(self.request(), "甲稿")
             self.assertTrue(self.manager.disable("other")["ok"])
-            for result in (self.manager.disable("renderer"), self.manager.reload("renderer")[0],
+            self.assertEqual(self.manager.disable("renderer")["state"], "draining")
+            self.assertIsNone(self.request())
+            for result in (self.manager.enable("renderer"), self.manager.reload("renderer")[0],
                            self.manager.update("renderer", source, trusted=True), self.manager.uninstall("renderer")):
                 self.assertEqual(result["state"], "busy")
 
@@ -119,7 +122,8 @@ class PluginServiceTests(TestCase):
             with self.ctx.service("demo.state", ROOM) as provider:
                 pool.submit(concurrent_call).result(timeout=5)
                 self.assertFalse(provider.closed)
-        self.assertFalse(self.case.row("renderer")["busy"])
+        wait_for(lambda: self.case.row("renderer")["state"] == "disabled")
+        self.assertTrue(provider.closed)
         self.assertTrue(self.manager.uninstall("renderer")["ok"])
         self.assertTrue(provider.closed)
         self.assertIsNone(self.request())
@@ -177,8 +181,9 @@ class PluginServiceTests(TestCase):
             self.assertTrue(self.manager.enable("speaker")["ok"])
             with self.ctx.service("media.voice", ROOM) as speak:
                 self.assertEqual(speak("稿"), "甲稿")
-                self.assertTrue(self.manager.disable("speaker")["busy"])
-            self.assertTrue(self.manager.disable("speaker")["ok"])
+                self.assertEqual(self.manager.disable("speaker")["state"], "draining")
+                self.assertEqual(speak("稿"), "甲稿")
+            wait_for(lambda: self.case.row("speaker")["state"] == "disabled")
         finally:
             self.consumer.ready.set()
         self.consumer.queue.join()

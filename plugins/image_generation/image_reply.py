@@ -968,8 +968,8 @@ class ImageReply:
         @contextmanager
         def guard():
             with ctx.response_guard(snapshot, personality):
-                if (self.stopped.is_set() or not enabled(ctx, message, "tools.image") or
-                    cold_active(ctx, message) or
+                # 任务入队后由当前实例负责收尾。停接新任务时仍须校验撤回、冷处理和快照。
+                if (self.stopped.is_set() or cold_active(ctx, message) or
                     (callable(current) and not current(message.chat_id,accepted_epoch,refs,
                                                         strict=bool(job and job.read_recovered),
                                                         incomplete=bool(job and job.references)))):
@@ -1449,8 +1449,8 @@ class ImageReply:
             # _within can reject before it starts its thread, or return while the thread is still alive.
             # Pin this attempt's identity: a late read must not become evidence about the next one.
             def invoke(remote=remote, timeout=timeout, attempt=attempt, link=link):
-                if not enabled(job.ctx, job.message, "tools.image"):
-                    raise SnapshotExpired("本群已关闭生图")
+                if self.stopped.is_set() or job.cancelled.is_set():
+                    raise SnapshotExpired("生图已取消")
                 if link:
                     diag.emit("image.read" if remote else "image.submit", subject=job.trace_ref, attempt=attempt,
                               link_ref=link, timeout_ms=timeout * 1000, revision=len(job.revisions),

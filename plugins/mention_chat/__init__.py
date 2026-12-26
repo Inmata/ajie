@@ -156,7 +156,8 @@ class Plugin:
 
     def has_pending_callbacks(self):
         return ((self._slow is not None and self._slow.busy()) or
-                (self._status is not None and self._status.busy()))
+                (self._status is not None and self._status.busy()) or
+                (self._wait is not None and self._wait.busy()))
 
     def on_unload(self, ctx):
         if self._wait is not None:

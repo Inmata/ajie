@@ -119,6 +119,8 @@ class Participation:
         self._waiting = {}  # room -> (复判到期时刻, 版本, 触发这一轮的消息)：WAIT 后过一会儿再判断一次
         self._versions = {}  # room -> 群友消息版本：判断、生成与发送守卫据此作废旧一轮
         self._lock = threading.Lock()
+        self.feature = "chat.repeat" if self.repeat_only else "chat.proactive"
+        ctx.provide(self.feature, self)
         self._thread = threading.Thread(target=self._run, args=(ctx,), name="Repeat.timer" if self.repeat_only else "ProactiveChat.timer", daemon=True)
         self._thread.start()
 
@@ -190,7 +192,9 @@ class Participation:
                 if self._stop.is_set():
                     return
                 try:
-                    self.consider(room, message, ctx, version=version, recheck=recheck)
+                    with ctx.service(self.feature, room) as active:
+                        if active is self:
+                            self.consider(room, message, ctx, version=version, recheck=recheck)
                 except SnapshotExpired:
                     ctx.logger.info("主动发言已取消：记录或人格状态已变更 room=%s", room)
                 except LLMError as error:

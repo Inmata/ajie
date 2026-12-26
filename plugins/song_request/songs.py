@@ -391,7 +391,7 @@ class Songbook:
                       bytes=len(clip) if isinstance(clip, bytes) else None)
             transcript = "唱了" + label(song.title, song.artist, song.version)
             transcript += "（清唱）" if action.a_cappella else "（带伴奏）"
-            if not enabled(ctx, message, "media.song"):
+            if self.stopped.is_set():
                 return ""
             submitted = ctx.reply_voice(message, clip, transcript=transcript, delivery_guard=send_guard)
             diag.emit("song.submit", subject=clip_ref, parent=catalog, submitted=bool(submitted))

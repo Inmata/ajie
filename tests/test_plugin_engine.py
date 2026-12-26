@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from test_framework import wait_for
 
 from wxbot_framework.app.control import RuntimeControl
 from wxbot_framework.app.maintenance import MaintenanceService
@@ -90,7 +91,7 @@ class EngineTests(unittest.TestCase):
         self.assertIn("失败，已停用，未运行", service.execute("插件 启用 broken", LOCAL_EDITOR))
         self.assertFalse(self.store.load()["plugins"]["broken"]["enabled"])
 
-    def test_busy_queue_and_async_work_preserve_original_and_disk(self):
+    def slow_plugin(self):
         self.plugin("slow", """import threading
 class Plugin:
     def __init__(self):
@@ -105,14 +106,21 @@ class Plugin:
         self.pending = True
     def has_pending_callbacks(self):
         return self.pending
-""")
-        self.manager.enable("slow")
+    def on_unload(self, ctx):
+        self.calls.append("停用")
+""", provides=["test.drain"])
+        self.assertTrue(self.manager.enable("slow")["ok"])
         record = self.manager.records["slow"]
+        self.addCleanup(record.instance.release.set)
+        return record
+
+    def test_busy_queue_and_async_work_preserve_original_and_disk(self):
+        record = self.slow_plugin()
         self.manager.dispatch(Message("一", ROOM, is_group=True))
         self.assertTrue(record.instance.started.wait(2))
         try:
             self.manager.dispatch(Message("二", ROOM, is_group=True))
-            self.assertEqual(self.manager.disable("slow")["state"], "busy")
+            self.assertEqual(self.manager.reload("slow")[0]["state"], "busy")
             self.assertTrue(self.row("slow")["busy"])
             self.assertTrue(self.store.load()["plugins"]["slow"]["enabled"])
         finally:
@@ -124,6 +132,32 @@ class Plugin:
         record.instance.pending = False
         self.assertTrue(self.manager.reload("slow")[0]["ok"])
         self.assertFalse(record.thread.is_alive())
+
+    def test_disabling_busy_plugin_finishes_accepted_work_without_admitting_another_message(self):
+        record = self.slow_plugin()
+        self.manager.dispatch(Message("甲", ROOM, is_group=True))
+        self.assertTrue(record.instance.started.wait(2))
+        self.manager.dispatch(Message("乙", ROOM, is_group=True))
+        row = self.manager.disable("slow")
+        self.assertTrue(row["ok"], row)
+        self.assertEqual(row["state"], "draining")
+        self.assertIn("正在停用", MaintenanceService._plugin_results("停用", [row]))
+        self.assertIn("已停止接收新任务", MaintenanceService._plugin_results("列表", [self.row("slow")]))
+        self.assertFalse(self.store.load()["plugins"]["slow"]["enabled"])
+        self.assertFalse(self.manager.has_feature("test.drain", room=ROOM))
+        self.assertFalse(self.manager.is_active("slow"))
+        self.assertFalse(self.manager.reload("slow")[0]["ok"])
+        self.assertFalse(self.manager.enable("slow")["ok"])
+        self.manager.dispatch(Message("丙", ROOM, is_group=True))
+        record.instance.release.set()
+        record.queue.join()
+        self.assertEqual(record.instance.calls, ["甲", "乙"])
+        self.assertEqual(self.row("slow")["state"], "draining")
+        record.instance.pending = False
+        wait_for(lambda: self.row("slow")["state"] == "disabled")
+        self.assertFalse(record.thread.is_alive())
+        self.assertEqual(record.instance.calls, ["甲", "乙", "停用"])
+        self.assertTrue(self.manager.enable("slow")["ok"])
 
     def test_failed_config_write_and_load_both_release_only_candidate(self):
         self.plugin("safe", """class Plugin:

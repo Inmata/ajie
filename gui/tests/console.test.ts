@@ -274,6 +274,21 @@ it('无法保存时保留草稿并支持取消离开页面', async () => {
   expect(element<HTMLInputElement>('[name="test.extra"]').value).toBe('4')
 })
 
+it('停用中展示收尾状态，完成前不允许再启用或修改群聊', async () => {
+  state.plugins = [{...state.plugins[0]!, state: 'draining', active: false, enabled: false}]
+  await mount()
+  await click('插件中心')
+  expect(element<HTMLInputElement>('.plugin-item [role="switch"]').disabled).toBe(true)
+  expect(element('.plugin-item .mark').textContent).toBe('正在停用')
+  element('.plugin-link').click()
+  await settle()
+  expect(button('正在停用', 'dialog').disabled).toBe(true)
+  expect(button('重载', 'dialog').disabled).toBe(true)
+  expect(page()).toContain('正在完成已接任务')
+  await click('适用群聊')
+  expect(element<HTMLSelectElement>('dialog #scope').disabled).toBe(true)
+})
+
 it('插件详情合并群选择与动态字段，只提交本次变更项', async () => {
   await mount()
   await click('插件中心')

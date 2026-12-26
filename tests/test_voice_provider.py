@@ -70,13 +70,23 @@ class VoiceProviderTests(TestCase):
             name, service = provider.provide.call_args.args
             self.assertEqual(name, "media.voice")
             self.assertFalse(service.fixed(message, None))
+            def speak():
+                return list(service.deliver(message, consumer, "两段", voice="测试音色", guard=nullcontext, split=True))
+
             consumer.feature_enabled.return_value = False
-            self.assertIsNone(service.send(message, consumer, "未授权", voice="测试音色", guard=nullcontext))
+            self.assertEqual(speak(), [])
             worker.available_voices.assert_not_called()
             worker.assert_not_called()
             consumer.feature_enabled.return_value = True
-            for text in ("一", "二"):
-                self.assertTrue(service.send(message, consumer, text, voice="测试音色", guard=nullcontext))
+
+            def disable_during_render(*args, **kwargs):
+                consumer.feature_enabled.return_value = False
+                return b"offline-audio"
+
+            worker.return_value.synthesize.side_effect = disable_during_render
+            with patch("plugins.voice_reply.voice.voice_parts", return_value=["一", "二"]):
+                self.assertEqual(speak(), [None])
+                self.assertEqual(speak(), [])
             worker.available_voices.assert_called_once_with(root)
             worker.assert_called_once_with("测试音色", directory=root, cache_directory=provider.data_dir / "cache")
             self.assertEqual([c.kwargs["transcript"] for c in consumer.reply_voice.call_args_list], ["一", "二"])

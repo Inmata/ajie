@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import sys
+from threading import Event
 import time
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -136,6 +137,33 @@ class OfficialPlugins(TestCase):
         self.assertIsNone(self.app.hourly_scheduler)
         self.send("/表情 吃瓜")
         self.receiver.send_image.assert_called_once()
+
+    def test_active_timer_has_to_finish_before_disabling_or_reloading(self):
+        self.start()
+        for sequence, name in enumerate(("proactive_chat", "repeat"), 1):
+            with self.subTest(name=name):
+                self.plugin(name, "enable")
+                instance = self.manager.records[name].instance
+                started, release = Event(), Event()
+
+                def generate(*args, **kwargs):
+                    started.set()
+                    release.wait(5)
+
+                with (patch.object(instance, "clock", return_value=0) as clock,
+                      patch.object(instance, "consider", side_effect=generate) as consider):
+                    try:
+                        self.host.receive(ROOM, sequence)
+                        wait_for(lambda: ROOM in instance._pending)
+                        clock.return_value = 3600
+                        self.assertTrue(started.wait(2))
+                        self.assertEqual(self.manager.reload(name)[0]["state"], "busy")
+                        self.assertEqual(self.manager.disable(name)["state"], "draining")
+                        self.assertFalse(instance._stop.is_set())
+                    finally:
+                        release.set()
+                    wait_for(lambda: not instance._thread.is_alive())
+                    consider.assert_called_once()
 
     def test_command_corrections_follow_the_live_menu_and_local_extensions(self):
         self.start()

@@ -288,11 +288,19 @@ class ReplyWait:
         # A late positive receipt can finish the original last piece without a new send.
         return "resumed" if saved.parts[start:] else "no_new_copy"
 
+    def _recoverable(self, key, saved):
+        return (not saved.used and not saved.interjected
+                and isinstance(saved.submission, (PendingText, TextNotSubmitted)) and self._valid(key, saved))
+
+    def busy(self):
+        with self.lock:
+            return any(saved.checking or self._recoverable(key, saved)
+                       for key, saved in self.saved_texts.items())
+
     def _schedule(self, saved):
         key = turn_key(saved.message)
         with self.lock:
-            if (saved.used or saved.checking or saved.interjected or not self._valid(key,saved) or
-                    time.monotonic() < saved.eligible or not isinstance(saved.submission, (PendingText,TextNotSubmitted))
+            if (saved.checking or time.monotonic() < saved.eligible or not self._recoverable(key, saved)
                     or not self.slots.acquire(blocking=False)):
                 return
             saved.checking = True

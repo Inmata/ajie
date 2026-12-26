@@ -34,7 +34,8 @@ const filters: Record<string, (p: Plugin) => boolean> = {
   全部状态: () => true,
   运行中: p => p.active,
   已启用: p => p.enabled,
-  已停用: p => !p.enabled,
+  正在停用: p => p.state === 'draining',
+  已停用: p => !p.enabled && p.state !== 'draining',
   异常: p => !!(p.error || (p.enabled && p.missing.length) || p.scope_note || p.state === 'failed'),
   本地安装: p => p.source === 'local',
 }
@@ -87,7 +88,7 @@ async function toggle(item: Plugin) {
           <ChevronRight/>
         </button>
         <input type="checkbox" role="switch" class="toggle" :aria-label="'启用' + item.title" :checked="item.enabled"
-          :disabled="pending.has('plugin') || pending.has('install') || !!offline" @click.prevent="toggle(item)">
+          :disabled="item.state === 'draining' || pending.has('plugin') || pending.has('install') || !!offline" @click.prevent="toggle(item)">
       </div>
     </div>
     <Empty v-else title="没有匹配的插件" hint="可以更换筛选条件，或从本机目录安装插件。"/>

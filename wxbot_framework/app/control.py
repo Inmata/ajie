@@ -50,8 +50,11 @@ class RuntimeControl:
         worker = self._app.memory_worker
         if worker is None:
             return False
-        worker.request_immediate()
-        return True
+        with self._app.plugins.borrow_service("memory.learning", min(worker.enabled_rooms)) as provider:
+            if provider is None or provider.worker is not worker:
+                return False
+            worker.request_immediate()
+            return True
 
     def plugin_status(self):
         return self._app.plugins.status()

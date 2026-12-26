@@ -52,7 +52,8 @@ const {fields, values, saved, dirty, validation, conflict, prepare, reset} = use
 const roomFields = computed(() => fields.value.filter(field => field.per_room))
 const tabs = computed(() => ['运行状态', '适用群聊', '插件参数', ...(roomFields.value.length ? ['分群参数'] : [])])
 const sections = computed(() => fieldGroups(fields.value, field => field.group || '插件参数'))
-const busy = computed(() => pending.has('plugin') || pending.has('install') || !!offline.value)
+const draining = computed(() => props.plugin.state === 'draining')
+const busy = computed(() => draining.value || pending.has('plugin') || pending.has('install') || !!offline.value)
 watch(() => state.value.revision, () => { if (!dirty.value) resetScope() })
 
 const contextualRooms = computed<string[]>({
@@ -121,6 +122,7 @@ async function remove() {
       <small>{{ [plugin.source === 'local' ? '本地安装' : '内置', plugin.version, plugin.name].filter(Boolean).join(' · ') }}</small>
     </div>
     <p>{{ plugin.description }}</p>
+    <div v-if="draining" class="callout">已停止接收新任务。手上的任务完成后，插件会自动停用。</div>
     <div v-if="plugin.error" class="callout error">{{ plugin.error }}</div>
     <div v-else-if="plugin.missing.length" class="callout error">缺少依赖　{{ plugin.missing.join('、') }}</div>
     <div v-if="plugin.scope_note && !dirty" class="callout">{{ plugin.scope_note }}</div>
@@ -132,7 +134,7 @@ async function remove() {
     <div v-if="tab === '运行状态'" class="stack">
       <div class="row wrap">
         <button :disabled="busy || dirty" :class="{primary: !plugin.enabled}" @click="emit('toggle')">
-          {{ plugin.enabled ? '停用插件' : '启用插件' }}
+          {{ draining ? '正在停用' : plugin.enabled ? '停用插件' : '启用插件' }}
         </button>
         <button :disabled="busy || dirty || !plugin.enabled" @click="run('plugin', {
           op: 'reload', name: plugin.name, revision: state.revision,
@@ -140,7 +142,7 @@ async function remove() {
       </div>
       <dl class="facts">
         <dt>配置</dt><dd>{{ plugin.enabled ? '已启用' : '已停用' }}</dd>
-        <dt>实际运行</dt><dd>{{ plugin.active ? '运行中' : '未运行' }}</dd>
+        <dt>实际运行</dt><dd>{{ draining ? '正在完成已接任务' : plugin.active ? '运行中' : '未运行' }}</dd>
         <dt>依赖插件</dt><dd>{{ plugin.dependencies?.join('、') || '无' }}</dd>
         <dt>后端能力</dt><dd>{{ plugin.requires.join('、') || '无' }}</dd>
         <template v-if="plugin.enabled && plugin.effective_rooms">
@@ -160,7 +162,7 @@ async function remove() {
     <div v-if="tab === '适用群聊'" class="stack">
       <div class="field">
         <label for="scope">群聊范围</label>
-        <select id="scope" v-model="limited">
+        <select id="scope" v-model="limited" :disabled="busy">
           <option :value="false">包括以后新增的群</option>
           <option :value="true">仅指定群聊</option>
         </select>
@@ -170,12 +172,12 @@ async function remove() {
       <div v-if="rooms.length" class="divided">
         <div class="row between">
           <strong>已选择 {{ selected.length }} / {{ rooms.length }}</strong>
-          <button class="link" @click="selected = selected.length === rooms.length ? [] : rooms.map(r => r.id)">
+          <button class="link" :disabled="busy" @click="selected = selected.length === rooms.length ? [] : rooms.map(r => r.id)">
             {{ selected.length === rooms.length ? '取消全选' : '全选' }}
           </button>
         </div>
         <label v-for="group in rooms" :key="group.id" class="check item">
-          <input v-model="selected" type="checkbox" :value="group.id">
+          <input v-model="selected" type="checkbox" :value="group.id" :disabled="busy">
           <span class="grow">{{ group.name }}<small v-if="group.name !== group.id" class="block">{{ group.id }}</small></span>
           <small>{{ group.hint }}</small>
         </label>

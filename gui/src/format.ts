@@ -7,7 +7,7 @@ export const taskLabels: Record<Task['status'], string> = {
 
 export const pluginLabels: Record<Plugin['state'], string> = {
   active: '运行中', disabled: '已停用', failed: '运行异常', missing: '缺少依赖',
-  busy: '处理中', ready: '待启动',
+  busy: '处理中', draining: '正在停用', ready: '待启动',
 }
 
 export const number = (value: number) => value.toLocaleString('zh-CN')

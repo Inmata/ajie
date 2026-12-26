@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 import test_image_generation as img
 import test_mention_chat as chat
+from test_framework import wait_for
 from reply_voice_fixture import BOT, OTHER, OWNER, ROOM2, VoiceRuntime, quote
 from plugins.mention_chat import Plugin
 from wxbot_framework.conversation.recovery_intent import plan_delivery
@@ -68,6 +69,15 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.calls,["11111","22222","22222","22222","33333"])
         self.assertEqual(self.states(),[(0,"submitted","answer"),(1,"not_submitted","answer"),
                          (1,"not_submitted","answer"),(1,"submitted","answer"),(2,"submitted","answer")])
+
+    def test_plugin_waits_for_automatic_tail_only_as_long_as_needed(self):
+        plugin = Plugin()
+        plugin._wait = self.wait
+        self.pieces([True, TextNotSubmitted(), TextNotSubmitted(), True, True])
+        self.assertTrue(plugin.has_pending_callbacks())
+        wait_for(lambda: not plugin.has_pending_callbacks())
+        self.assertEqual(self.calls, ["11111", "22222", "22222", "22222", "33333"])
+        self.assertIn(self.key, self.wait.saved_texts)
 
     def test_repeated_reject_has_three_physical_attempts_no_tail(self):
         self.pieces([TextNotSubmitted() for _ in range(3)])
@@ -425,8 +435,9 @@ class TextDeliveryStatusTests(DeliveryQuestions):
                       send_at=lambda part: self.ctx.reply(other, part))
         finally:
             CURRENT.reset(token)
-        self.send("@A姐\u2005刚才那条发出去了吗？", mentions=(BOT,))
-        self.assertEqual(len(self.texts), 1)
+        self.ingress.submit(self.native_packet("@A姐\u2005刚才那条发出去了吗？", mentions=(BOT,)))
+        wait_for(lambda: len(self.texts) == 1)
+        self.assertTrue(self.plugin.has_pending_callbacks())
         body = self.texts[0][1]
         self.assertIn("第1段尝试过发送，提交结果未确认", body)
         self.assertNotIn("第2段", body)

@@ -263,6 +263,8 @@ class VoiceReply:
     def deliver(self, message, ctx, reply, *, voice, guard, split=False, dispatch=None, on_sent=None, on_outcome=None,
                 fixed=False, automatic=False):
         """交给慢队列逐段发送；合成失败返回未发送正文，完成或回执不明返回 None。"""
+        if self._stopped or not feature_enabled(ctx, message, "media.voice"):
+            return reply
         yield
         member = (message.chat_id, message.sender_id)
         if fixed and monotonic() < self._fixed_next.get(member, 0):
@@ -301,7 +303,7 @@ class VoiceReply:
 
     def send(self, message, ctx, reply, *, voice, guard, dispatch=None, automatic=False):
         """合成失败返回 None；已提交则返回微信发送结果。"""
-        if self._stopped or not feature_enabled(ctx, message, "media.voice"):
+        if self._stopped:
             return None
         self._ensure_started(ctx.logger)
         now = monotonic()
@@ -329,7 +331,7 @@ class VoiceReply:
             if request:
                 diag.emit("voice.synthesized", subject=request, ready=wav is not None, target_ref=diag.ref(voice),
                           bytes=len(wav) if type(wav) is bytes else None)
-            if wav is None or self._stopped or not feature_enabled(ctx, message, "media.voice"):
+            if wav is None or self._stopped:
                 trace.event("交回文字发送", source_id=source_id)
                 return None
             ready = monotonic()

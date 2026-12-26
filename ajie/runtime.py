@@ -231,8 +231,14 @@ class Runtime:
                                 or services.intersection(spec.services | spec.optional_services)):
                             continue
                         targets.append(name)
-                targets.extend(name for name, section in BACKGROUND.items()
-                               if section in reloads or ("llm" in reloads and data[section]["enabled"]))
+                for name, section in BACKGROUND.items():
+                    if changed == {f"{section}.enabled"} and not data[section]["enabled"]:
+                        result = app.plugins.disable(name)
+                        if not result["ok"]:
+                            raise ValueError(result["error"])
+                        return self.store.load()
+                    if section in reloads or ("llm" in reloads and data[section]["enabled"]):
+                        targets.append(name)
                 for row in rows:
                     if row["name"] in targets and row["busy"]:
                         raise ValueError(f"{row['name']} 正在处理任务，请稍后保存")

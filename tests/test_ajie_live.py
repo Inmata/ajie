@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from test_framework import wait_for
 from ajie.management import Management
 from ajie.server import serve
 from wxbot_framework.plugin_engine.manager import PluginManager
@@ -125,3 +126,14 @@ class LiveTest(unittest.TestCase):
             done = self.m.state("plugins", **cursors(current))
             self.assertEqual(next(p["state"] for p in done["plugins"] if p["name"] == "demo"), "active")
             self.assertEqual(scan.call_count, 3)
+
+            record.instance.pending = True
+            result = self.m.action({"action": "plugin", "name": "demo", "op": "disable"})
+            self.assertIn("自动停用", result["message"])
+            stopping = self.m.state("plugins", **cursors({**current, **done}))
+            item = next(p for p in stopping["plugins"] if p["name"] == "demo")
+            self.assertEqual((item["state"], item["active"], item["enabled"]), ("draining", False, False))
+            record.instance.pending = False
+            wait_for(lambda: "demo" not in manager.records)
+            finished = self.m.state("plugins", **cursors({**current, **done, **stopping}))
+            self.assertEqual(next(p["state"] for p in finished["plugins"] if p["name"] == "demo"), "disabled")

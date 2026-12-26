@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import test_ajie_management as fixture
+from test_framework import wait_for
 from wxbot_framework.integrations.jev import JevClient
 from wxbot_framework.integrations.llm import LLMClient
 from wxbot_framework.memory.worker import MemoryWorker
@@ -210,11 +211,12 @@ class Plugin:
             self.assertIs(record.instance._wait, wait)
             with record.context.service("media.voice", fixture.ROOM) as voice:
                 self.assertIs(plugins.records["voice_reply"].instance.voice, voice)
-                with self.assertRaises(ValueError):
-                    self.plugin("voice_reply", "disable")
-                self.assertTrue(plugins.has_feature("media.voice", room=fixture.ROOM))
-            self.plugin("voice_reply", "disable")
-            self.assertFalse(plugins.has_feature("media.voice", room=fixture.ROOM))
+                result = self.plugin("voice_reply", "disable")
+                self.assertEqual(result["plugin"]["state"], "draining")
+                self.assertFalse(plugins.has_feature("media.voice", room=fixture.ROOM))
+                self.assertFalse(voice._stopped)
+            wait_for(lambda: voice._stopped)
+            self.assertNotIn("voice_reply", plugins.records)
             self.assertIs(plugins.records["mention_chat"], record)
             self.assertIs(record.instance._wait, wait)
         finally:

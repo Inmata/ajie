@@ -2,6 +2,7 @@
 import json
 import shutil
 import time
+from test_framework import wait_for
 from threading import Event
 from types import SimpleNamespace
 from unittest import TestCase
@@ -88,7 +89,9 @@ class ImageProviderTests(TestCase):
                 with self.caller.service("tools.image", engine.ROOM) as images:
                     self.assertTrue(images.request(self.message, self.caller, "海边"))
                 self.assertTrue(rendering.wait(2))
-                self.assertTrue(self.manager.disable("image_generation")["busy"])
+                self.assertEqual(self.manager.disable("image_generation")["state"], "draining")
+                with self.caller.service("tools.image", engine.ROOM) as later:
+                    self.assertIsNone(later)
                 self.assertFalse(self.manager.records["mention_chat"].busy())
                 release_render.set()
                 self.assertTrue(notifying.wait(2))
@@ -98,7 +101,41 @@ class ImageProviderTests(TestCase):
                 release_render.set()
                 release_notice.set()
             self.wait_idle(provider.status)
-        self.assertTrue(self.manager.disable("image_generation")["ok"])
+        wait_for(lambda: "image_generation" not in self.manager.records)
+
+    def test_draining_completes_render_and_next_members_queued_image(self):
+        self.record.context._jev = SimpleNamespace(choice=lambda *a, **kw: {"direct": 1})
+        images = self.record.instance.images
+        other = Message("/生图 夕阳", engine.ROOM, sender_id="wxid_second", is_group=True,
+                        sequence=2, session_id="offline")
+        self.members.record(other)
+        rendering, release = Event(), Event()
+        sent = []
+
+        def render(prompt, **options):
+            rendering.set()
+            release.wait(5)
+            return SimpleNamespace(path=images._client.output_dir / options["filename"], task_id="offline")
+
+        def deliver(room, path, *, delivery_guard, **options):
+            with delivery_guard():
+                sent.append((room, path))
+                return True
+
+        with (patch.object(images._client, "submit", render),
+              patch.object(self.manager.service, "send_image", deliver),
+              patch.object(self.record.instance.status, "compose", return_value="")):
+            try:
+                with self.caller.service("tools.image", engine.ROOM) as borrowed:
+                    self.assertTrue(borrowed.request(self.message, self.caller, "海边"))
+                    self.assertTrue(rendering.wait(2))
+                    self.assertTrue(borrowed.request(other, self.caller, "夕阳"))
+                self.assertEqual(self.manager.disable("image_generation")["state"], "draining")
+            finally:
+                release.set()
+            wait_for(lambda: "image_generation" not in self.manager.records)
+            self.assertEqual([room for room, _ in sent], [engine.ROOM, engine.ROOM])
+            self.assertNotEqual(sent[0][1], sent[1][1])
 
     def wait_idle(self, worker):
         deadline = time.monotonic() + 2

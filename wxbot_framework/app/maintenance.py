@@ -495,6 +495,9 @@ class MaintenanceService:
         lines = ["插件状态" if action == "列表" else f"插件{action}结果"]
         for row in rows:
             # 插件异常可能含文件路径或配置内容。群聊仅回执操作结果和实际状态。
+            if row["state"] == "draining":
+                lines.append(f"· {row['name']} 正在停用，已停止接收新任务，正在完成已接任务")
+                continue
             status = {"busy": "忙碌", "failed": "失败", "missing": "未找到插件"}.get(row["state"], "")
             if row.get("error") == HISTORY_REQUIRED:
                 status = f"失败，{HISTORY_REQUIRED}"

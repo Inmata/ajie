@@ -181,7 +181,7 @@ label.check { display: flex; align-items: center; gap: 10px; font-weight: 500; c
 .mark::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .mark:is(.active,.running,.success), .badge.active { color: var(--focus); }
 .mark:is(.failed,.missing), .badge.failed { color: var(--alert); }
-.mark:is(.pending,.busy,.ready) { color: var(--warn); }
+.mark:is(.pending,.busy,.draining,.ready) { color: var(--warn); }
 .badge.failed { background: var(--alert-paper); }
 .badge.active { background: var(--wash); }
 .callout {

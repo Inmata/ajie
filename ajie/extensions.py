@@ -219,6 +219,8 @@ def operate(runtime, action, body):
                        "remove": "已卸载，插件数据保留", "save": "插件参数已保存"}[op]
         if not result["ok"]:
             raise ValueError(dependency_message(result["error"]) or "插件操作失败")
+        if result["state"] == "draining":
+            message = "已停止接收新任务，现有任务完成后自动停用"
         return {"message": message, "plugin": result}
 
 
