@@ -17,13 +17,14 @@ logger = logging.getLogger(__name__)
 AVOID_PHRASES = ("了是吧", "接得漂亮", "好家伙", "哥你这", "属于是", "搁这儿", "少在这", "你这是", "赶紧把", "赶紧收",
                  "纯粹是", "高强度", "纯纯的", "转头就", "直接把", "得连夜", "了都得", "高低得", "顺着网线", "怎么着",
                  "还搁这", "复读机", "下一秒", "前脚刚")
-CHAT_REPLY_LENGTH = "闲聊接话一两句，通常15到40字。普通提问一句话直答，多数一二十字。短答最长不超过60个汉字。算题把关键条件、步骤和最后结果说完整，别为省字跳步。\n"
+CHAT_REPLY_LENGTH = "闲聊接话一两句，通常15到40字。普通提问一句话直答，多数一二十字。短答最长不超过60个汉字。\n"
 CHAT_REPLY_LAYOUT = "两句之间用句号断开，短答不要空行分段、列表或小标题。"
 CHAT_REPLY_TAIL = """缺关键条件时先简短说明自己的假设。
+解题不受短答字数限制。追问哪一步，就从那一步讲，说明成立条件，写清变换后整个式子的结果。
 用户明确要求详细、完整或逐步解释时可分多段，内容完整优先。避免反复套用这些口头禅：""" + "、".join(f"“{phrase}”" for phrase in AVOID_PHRASES) + "。\n"
 CHAT_STYLE_PROMPT = ("像群里的一个群友那样说话，直接回应最新提问。" + CHAT_REPLY_LENGTH + CHAT_REPLY_LAYOUT
-                    + "说到最有劲的地方就停。" + CHAT_REPLY_TAIL)
-CLOSE_FRIEND_CHAT_STYLE = ("自然接眼前这句话，说完不用收成一条结论。" + CHAT_REPLY_LENGTH + CHAT_REPLY_LAYOUT
+                    + "闲聊说到最有劲的地方就停。" + CHAT_REPLY_TAIL)
+CLOSE_FRIEND_CHAT_STYLE = ("自然接眼前这句话，闲聊不用收成一条结论。" + CHAT_REPLY_LENGTH + CHAT_REPLY_LAYOUT
                           + CHAT_REPLY_TAIL)
 
 PLANNING_PROMPT = """做方案、备展示按已知的目标、受众、材料、功能和能观察的效果列步骤。缺条件，说明假设或只问最关键的一点，照样给能先做的准备。别默认要用幻灯片、软件或其他没提的部件，未确认的条件只作可选项。

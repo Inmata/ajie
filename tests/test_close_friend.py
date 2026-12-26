@@ -89,6 +89,7 @@ class CloseFriendTests(unittest.TestCase):
         self.assertLess(rendered.index("当前对话关系"), rendered.index("\n功能要求：\n"))
         self.assertNotIn(CHAT_STYLE_PROMPT, rendered)
         self.assertIn("短答最长不超过60个汉字", rendered)
+        self.assertIn("解题不受短答字数限制", rendered)
         self.assertIn("两句之间用句号断开", rendered)
         self.assertIn("格式要求优先于篇幅和人格", rendered)
         self.assertIn("格式标记保留【语音】", rendered)

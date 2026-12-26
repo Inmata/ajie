@@ -193,6 +193,7 @@ class DialoguePayloadTests(unittest.TestCase):
             self.assertNotIn(old, SYSTEM)
         self.assertIn("像群里的一个群友那样说话", SYSTEM)
         self.assertIn("不超过60个汉字", SYSTEM)
+        self.assertIn("解题不受短答字数限制", SYSTEM)
         self.assertIn("用户明确要求详细", SYSTEM)
         self.assertIn("内容完整优先", SYSTEM)
         self.assertIn("不要空行分段", SYSTEM)
