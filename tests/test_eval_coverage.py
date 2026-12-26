@@ -41,7 +41,7 @@ class CoverageReportTests(unittest.TestCase):
         with redirect_stdout(StringIO()) as output:
             self.assertEqual(main(["--json"]), 0)
         report = json.loads(output.getvalue())
-        self.assertEqual(report["题数"], 105)
+        self.assertEqual(report["题数"], 106)
         self.assertEqual({row["题号"] for row in report["题目"]},
                          {row["id"] for row in catalog() if row["split"] == "development"})
         with redirect_stderr(StringIO()), self.assertRaises(SystemExit):

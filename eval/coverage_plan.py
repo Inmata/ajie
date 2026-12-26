@@ -182,6 +182,8 @@ PLAN = {
                     "显式朗读保持原文与语音转交", "实际发音、负号与停顿人工听验"),
     "VOICE06": link("test_media_resources", "MediaTests", "spelled_identifier_preserves_latin_letters_and_embedded_zero",
                     "编号连写、带停顿、用中文数字时保留字母和零", "实际语音的角色名和编号逐字回听"),
+    "VOICE08": link("test_media_resources", "MediaTests", "identifier_with_chinese_digits_keeps_one_pronunciation",
+                    "编号的字母和中文数字连写、空格和标点形式读法一致", "回听两种音色有无重复、漏读或额外声音"),
     "VOICE04": link("test_personality", "FixedPersonalityTests", "fixed_voice_unknown_delivery_stops_without_text_resend",
                     "回执未知时停止剩余发送并避免文字重发", "原题确认首段并补后续段落"),
     "LEARN01": link("test_learning_release", "ReleaseBoundary", "quiet_restart_consumes_once_without_touching_next_start",

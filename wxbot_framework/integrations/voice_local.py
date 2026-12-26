@@ -240,7 +240,7 @@ def speech_units(text):
 
 
 _CODE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{1,3})(?:-([A-Z])|([0-9]+))(?![A-Za-z0-9]|\.[0-9])")
-_SPELLED_CODE = re.compile(r"(?<![A-Za-z0-9])([A-Z])(?:[ 、,，]+)([A-Z])[ 、,，]+"
+_SPELLED_CODE = re.compile(r"(?<![A-Za-z0-9])([A-Z])[ 、,，]*([A-Z])[ 、,，]*"
                            r"([0-9零一二三四五六七八九](?:[ 、,，]*[0-9零一二三四五六七八九])+)(?![A-Za-z0-9.])")
 _DIGITS = str.maketrans("0123456789", "零一二三四五六七八九")
 

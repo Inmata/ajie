@@ -168,6 +168,13 @@ class MediaTests(unittest.TestCase):
             self.assertEqual(_spoken_numbers(f"领取 {name}。"), "领取 K zee 五零八。")
         self.assertEqual(_spoken_numbers("选项 A、B，下一题是 C"), "选项 A、B，下一题是 C")
 
+    def test_identifier_with_chinese_digits_keeps_one_pronunciation(self):
+        from wxbot_framework.integrations.voice_local import _spoken_numbers
+
+        for name in ("RJ三零四", "RJ 304", "R J三零四", "RJ、三、零、四", "R J 3 0 4"):
+            self.assertEqual(_spoken_numbers(f"取件码是{name}。"), "取件码是R J 三零四。")
+        self.assertEqual(_spoken_numbers("AI一下，温度计显示 AB12.5"), "AI一下，温度计显示 AB12.5")
+
     def test_mixed_names_numbers_and_abbreviations_do_not_change_the_transcript(self):
         text = "Aiko 在第 9 页标了 AI、GPU、CPU，还有 API。"
         self.assertEqual(_spoken_text(text), "Aiko 在第 9 页标了 ay eye、G P U、C P U，还有 ay P eye。")
