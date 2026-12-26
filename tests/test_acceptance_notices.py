@@ -59,6 +59,12 @@ class NoticeChecks(unittest.TestCase):
             self.assertEqual(row["candidate"], f"合成候选{n}。")
             self.assertIn(case.question, payload["messages"][-1]["content"])
             self.assertEqual(row["offline_reviews"], 0 if case.task == "history" else 1)
+            if case.name == "diagram":
+                self.assertEqual([c.task for c in notices.CASES[n-3:n]], ["edit", "edit", "create"])
+                draft = payload["messages"][-1]["content"]
+                for recent in report["cases"][n-3:n-1]:
+                    self.assertIn(recent["candidate"], draft)
+                self.assertNotIn(report["cases"][n-4]["candidate"], draft)
             self.assertEqual(row["first_candidate_ms"], row["compose_ms"])
             self.assertEqual(row["http_calls"], 1)
         saved = "".join(p.read_text("utf-8") for p in self.out.iterdir())

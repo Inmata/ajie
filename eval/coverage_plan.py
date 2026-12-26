@@ -66,6 +66,8 @@ PLAN = {
         "原题每轮进入实际请求，前情和上轮回执可见，不带微信编号或其他群的回执",
         "回答内容、语气和接话对象需独立盲评", True)),
     **REPLAY,
+    "ACK20": link("test_acceptance_notices", "NoticeChecks", "all_cases_use_actual_composer_and_one_local_judge_at_most",
+                  "连续两次改图、一次新图，接话可见前两次实际候选和本轮新要求", "三次连读的句式、是否自然"),
     "ACK06": notice("three_tools_address_current_request_and_never_count_progress_as_answer",
                     "不同任务的提示跟随本轮对象，进度单独计时", "相邻两人的问题差异和具体表达"),
     "ACK15": notice("duplicate_notice_is_reworded_before_review_and_image_sent_once",
