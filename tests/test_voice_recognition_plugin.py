@@ -219,13 +219,18 @@ class VoiceRecognitionTests(TestCase):
         model_path.unlink()
         with self.assertLogs("Plugin.voice_recognition", "WARNING"):
             self.connect()
-        self.assertEqual(self.app.voice_recognition_status(), {"state": "failed", "rooms": 0, "failure": "resources"})
+        self.assertEqual(self.app.transcription, (0, "resources"))
         model_path.write_bytes(b"synthetic")
         self.failure = ImportError("private-target")
         with self.assertLogs("Plugin.voice_recognition", "WARNING") as logs:
             self.connect()
         self.assertNotIn("private-target", str(logs.output))
-        self.assertEqual(self.app.voice_recognition_status(), {"state": "failed", "rooms": 0, "failure": "dependency"})
+        self.assertEqual(self.app.transcription, (0, "dependency"))
+
+        self.failure = OSError("private-path")
+        with self.assertLogs("Plugin.voice_recognition", "WARNING"):
+            self.connect()
+        self.assertEqual(self.app.transcription, (0, "io"))
 
     def test_standalone_backend_still_releases_its_own_recognizer(self):
         backend = NativeTextBackend(ROOT, {"media": {"asr": str(self.directory)}}, voice_rooms={ROOM})

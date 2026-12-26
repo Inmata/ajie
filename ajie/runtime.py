@@ -13,6 +13,8 @@ from wxbot_framework.app.bootstrap import open_knowledge
 from wxbot_framework.app.checks import check_runtime, check_plugins
 from wxbot_framework.app.runtime import BotApplication
 from wxbot_framework.feature_config import feature_options
+from wxbot_framework.integrations.media_resources import media_paths
+from wxbot_framework.integrations.voice_asr import has_model_files
 from wxbot_framework.integrations.wechat import TEXT_CAPABILITIES, image_rooms
 from wxbot_framework.locking import InstanceLock
 from wxbot_framework.messaging.pacing import TextSendDelay
@@ -52,9 +54,23 @@ class Runtime:
 
     def voice_recognition_status(self):
         with self.lock:
-            if self.running:
-                return self.app.voice_recognition_status()
-            return {"state": "stopped", "rooms": 0, "failure": ""}
+            if not self.running:
+                return {"state": "stopped", "rooms": 0, "failure": ""}
+            config = self.plugins.config
+            if not config.get("plugins", {}).get("voice_recognition", {}).get("enabled"):
+                return {"state": "disabled", "rooms": 0, "failure": ""}
+            rooms, failure = self.app.transcription
+            if self.connected and (rooms or failure):
+                return {"state": "failed" if failure else "ready", "rooms": rooms, "failure": failure}
+            if not self.plugins.is_active("voice_recognition"):
+                directory = media_paths(config, self.store.path.parent)["asr"]
+                try:
+                    present = has_model_files(directory)
+                except OSError:
+                    return {"state": "failed", "rooms": 0, "failure": "io"}
+                if not present:
+                    return {"state": "failed", "rooms": 0, "failure": "resources"}
+            return {"state": "waiting", "rooms": 0, "failure": ""}
 
     @property
     def plugins(self):

@@ -105,7 +105,7 @@ class LiveTest(unittest.TestCase):
         self.assertTrue(manager.enable("demo")["ok"])
         record = manager.records["demo"]
         app = SimpleNamespace(plugins=manager, _connection_ready=True, _last_connection_error="", memory_worker=None,
-                              voice_recognition_status=lambda: dict(state="disabled", rooms=0, failure=""))
+                              transcription=(0, ""))
         with patch.object(type(self.m.runtime), "running", True), patch.object(self.m.runtime, "app", app), \
                 patch.object(manager, "discover", wraps=manager.discover) as scan:
             state = self.m.state()
