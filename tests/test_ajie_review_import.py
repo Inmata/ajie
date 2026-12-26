@@ -29,6 +29,21 @@ class ReviewImport(TestCase):
         self.assertIn("A 姐：" + request["snapshot"][1]["text"], context)
         self.assertNotIn("wxid_", context)
 
+    def test_rewrite_keeps_both_model_calls_and_only_the_delivered_answer(self):
+        self.stream.insert(0, dict(self.stream[0], response_id="first"))
+        self.data["calls"].insert(0, dict(self.data["calls"][0], response_id="first"))
+        result = response(self.data, self.stream)
+        self.assertEqual(result["route"]["writing_calls"], 2)
+        self.assertEqual([e["kind"] for e in result["events"]], ["progress", "answer", "answer"])
+        self.assertNotIn("first", str(result))
+        self.data["calls"][0]["gateway_tries"] = "2"
+        with self.assertRaisesRegex(ValueError, "回执不匹配"):
+            response(self.data, self.stream)
+        self.data["calls"][0] = self.data["calls"][-1]
+        self.stream[0] = self.stream[1]
+        with self.assertRaisesRegex(ValueError, "回执不匹配"):
+            response(self.data, self.stream)
+
     def test_rejects_incomplete_or_misattributed_evidence(self):
         for key, value in (("gateway_tries", "2"), ("response_id", "another"), ("reasoning_effort", "high"),
                            ("evidence", "fixture"), ("provider", "other")):

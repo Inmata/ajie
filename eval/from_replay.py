@@ -34,13 +34,17 @@ def response(observation, stream):
         raise ValueError("只可导入改写的合成题")
     calls = observation["calls"]
     writes = [e for e in stream if e["kind"] == "model" and e.get("pinned_route")]
-    if len(writes) != 1 or len(calls) != 1:
-        raise ValueError("本组文字评审要求每轮恰好一次实际写回复")
-    call, source = calls[0], writes[0]
-    if not (call.get("response_id") and call["response_id"] == source.get("response_id")
-            and source["status"] == call["status"] == "ok" and call["purpose"] == "写回复"
-            and call.get("evidence") == "live" and HELIUM_LOW.verified({**source, **call})):
-        raise ValueError("请求和已核实的 Helium low 回执不匹配")
+    if not writes or len(writes) != len(calls):
+        raise ValueError("写回复请求和回执数量不一致")
+    # 应用可以要求重写。每次写作的网关路由均需独立核实，时间与用量保留所有调用。
+    seen = set()
+    for source, call in zip(writes, calls):
+        key = call.get("response_id")
+        if not (key and key == source.get("response_id") and key not in seen
+                and source["status"] == call["status"] == "ok" and call["purpose"] == "写回复"
+                and call.get("evidence") == "live" and HELIUM_LOW.verified({**source, **call})):
+            raise ValueError("请求和已核实的 Helium low 回执不匹配")
+        seen.add(key)
     attempt = {k: call[k] for k in ("provider", "model", "served_model", "reasoning_effort", "status")}
     start = observation["ingress_ns"]
     records = []
@@ -63,7 +67,7 @@ def response(observation, stream):
     if sum(event["kind"] == "answer" for event in records) != observation["confirmed_answers"]:
         raise ValueError("收件记录和统计的段数不匹配")
     return dict(events=records, evidence=["receipt"] if records else [],
-                route=dict(**attempt, verified=True, attempts=[attempt]))
+                route=dict(**attempt, verified=True, attempts=[attempt], writing_calls=len(writes)))
 
 
 def convert(folder, out):
