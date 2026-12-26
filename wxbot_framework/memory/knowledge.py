@@ -10,7 +10,7 @@ from string import whitespace
 
 from ..authorization import editor_label
 from ..commands import effective_text
-from ..conversation.members import MemberError, name_key, parse_aliases, parse_json_list
+from ..conversation.members import GROUP_NAME, MemberError, name_key, parse_aliases, parse_json_list
 from ..storage.migrations import initialize_database
 from ..timeutil import iso_utc
 from .admin import KnowledgeAdminMixin
@@ -21,8 +21,7 @@ from .proposals import event_date
 from .quiet import SOURCE_MESSAGE
 
 KINDS = frozenset({"人工确认", "本人陈述", "他人提及", "群内玩笑", "存在争议", "语言习惯"})
-GROUP_KEY = "group:本群"
-GROUP_NAME = "本群"
+GROUP_KEY = f"group:{GROUP_NAME}"
 # 群级公共记忆的自动沉淀门槛：至少 3 条去重原始消息，且来自 2 位不同成员。
 GROUP_EVIDENCE_MESSAGES = 3
 GROUP_EVIDENCE_SPEAKERS = 2

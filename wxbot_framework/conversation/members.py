@@ -22,6 +22,9 @@ from ..storage.migrations import initialize_base_schema
 from ..timeutil import iso_utc, parse_utc
 
 
+GROUP_NAME = "本群"
+
+
 class MemberError(ValueError):
     pass
 
@@ -889,7 +892,6 @@ class MemberStore:
 
     def register(self, name, room, wxid):
         """本人注册新称呼或改称呼；身份、旧称呼和记录仍由同一个 ID 关联。"""
-        from ..memory.knowledge import GROUP_NAME
         alias = name_key(name)
         if alias == name_key(GROUP_NAME):
             raise MemberError("「本群」用于群公共记忆，不能用作成员称呼")
