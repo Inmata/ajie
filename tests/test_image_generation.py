@@ -31,7 +31,7 @@ from wxbot_framework.integrations.jev import JevError
 from wxbot_framework.integrations.llm import LLMClient, LLMConnectionError, LLMContentBlocked, LLMError
 from wxbot_framework.integrations.reply_budget import CURRENT
 from wxbot_framework.integrations.reply_measure import DELIVERY_PURPOSE
-from wxbot_framework.messaging.text_receipts import PendingText, TextNotSubmitted
+from wxbot_framework.messaging.text_receipts import PendingText, RecentTextSubmissions, TextNotSubmitted
 from wxbot_framework.integrations.magpie_images import MagpieImages
 from wxbot_framework.integrations.magpie_tools import MagpieTools, MagpieToolsToolError, MagpieToolsUnavailableError
 from wxbot_framework.memory.knowledge import KnowledgeStore
@@ -393,6 +393,80 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertIsNone(task.question)
         self.assertFalse(self.server.calls)
         self.assertFalse(self.backend.images)
+
+    def deferred_image_receipt(self, message):
+        receipts = RecentTextSubmissions()
+        path = self.root / f"progress-{message.sequence}.json"
+        reports = []
+
+        def deliver(room, text, mentions):
+            self.backend.send_text(room, text)
+            reports.append(dict(target=room, text=text, at_members=",".join(mentions), completion_success=True))
+            return receipts.add(room, text, mentions, time.monotonic(), {"report_path": str(path)})
+
+        def write(system, user, **kwargs):
+            if "生图受理" in json.JSONDecoder().raw_decode(user)[0]["实际状态"]:
+                return "好，我来做这张群友卡片。"
+            raise LLMConnectionError("离线模拟")
+
+        with (patch.object(self.ctx._llm, "complete_json", side_effect=self.clarification_after_receipt),
+              patch.object(self.ctx._llm, "complete_text", side_effect=write),
+              patch.object(self.backend, "send_at_text", side_effect=deliver)):
+            self.plugin.on_message(message, self.ctx)
+            self.wait_done()
+        self.assertEqual(len(reports), 1)
+        self.assertIsNone(self.drawing.recent_task(message).question)
+
+        def confirm():
+            path.write_text(json.dumps(reports[0]), encoding="utf8")
+            receipts.check_reports(force=True)
+            self.wait_done()
+            receipts.check_reports(force=True)
+            self.wait_done()
+
+        return confirm
+
+    def test_progress_confirmed_after_failed_question_reports_pause_once(self):
+        message = self.message("/生图 帮我做张群友卡片", data={"native_message_id": "8976100000013"})
+        confirm = self.deferred_image_receipt(message)
+        self.assertEqual(len(self.backend.texts), 1)
+        confirm()
+        self.assertEqual(len(self.backend.texts), 2)
+        self.assertIn("没画", self.backend.texts[-1][1])
+        self.assertIsNone(self.drawing.recent_task(message).question)
+        self.assertEqual(self.server.calls, [])
+        self.assertEqual(self.backend.images, [])
+
+    def test_late_progress_cannot_revive_stale_image_request(self):
+        for index, cause in enumerate(("withdrawn", "replaced", "expired", "left", "reset")):
+            with self.subTest(cause=cause):
+                self.backend.texts.clear()
+                number = str(8976100000020 + index)
+                message = self.message("/生图 帮我做张群友卡片", sender=f"wxid_draw{index}",
+                                       data={"native_message_id": number})
+                confirm = self.deferred_image_receipt(message)
+                if cause == "withdrawn":
+                    self.members.turns.invalidate_dialogues(ROOM, revoked_number=number)
+                elif cause == "replaced":
+                    replacement = self.message("/生图 另画一幅肖像", sender=message.sender_id)
+                    with (patch.object(self.ctx._llm, "complete_json", return_value={"澄清问题": "新图画谁？"}),
+                          patch.object(self.ctx._llm, "complete_text", return_value="")):
+                        self.plugin.on_message(replacement, self.ctx)
+                        self.wait_done()
+                    self.assertEqual(self.drawing.recent_task(replacement).prompt, "另画一幅肖像")
+                elif cause == "expired":
+                    self.drawing.recent_task(message).clarification_until = time.monotonic() - 1
+                elif cause == "left":
+                    self.members.groups.remove(ROOM)
+                else:
+                    self.members.reset_context(ROOM)
+                try:
+                    confirm()
+                    self.assertEqual(len(self.backend.texts), 1)
+                finally:
+                    self.members.groups.add(ROOM)
+        self.assertEqual(self.server.calls, [])
+        self.assertEqual(self.backend.images, [])
 
     def test_missing_question_receipt_only_reports_a_proven_non_submission(self):
         pending = PendingText(ROOM, "这张卡片要画哪位群友？", (), time.monotonic())

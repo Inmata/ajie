@@ -142,6 +142,7 @@ class ImageJob:
     cancelled: object = field(default_factory=threading.Event)
     feedback_sent: bool = False
     progress_sent: bool = False
+    pause_pending: bool = False
     feedback_sending: bool = False
     feedback_receipt: PendingText | None = None
     repeat_notice_requested: bool = False
@@ -215,6 +216,17 @@ class ImageReply:
         self._jobs = OrderedDict()
         self._status = None
 
+    def _pause_unasked(self, job):
+        # 追问未提交和接单确认可能先后到达。后到的一方负责收尾。
+        with self._lock:
+            if not job.progress_sent:
+                job.pause_pending = True
+                return
+            if self.stopped.is_set() or self._jobs.get(job.key[:3]) is not job:
+                return
+        self._notify(job, job.message, job.ctx, {"结果": "这张图还有细节没问清，我先没画。"},
+                     stages=("needs_input",), question="", final=True)
+
     def _notify(self, job, message, ctx, facts, *, stages, question=None, receipt_deadline=None, once=False,
                 choice_question=None, final=False):
         if diag.active() and diag.current_scope():
@@ -233,6 +245,9 @@ class ImageReply:
                     if self._jobs.get(job.key[:3]) is not job or job.stage not in stages:
                         _trace_related("image.notice_guard", job, stage=job.stage, status="stale")
                         raise SnapshotExpired("生图状态已变化")
+                    if final and job.stage == "needs_input" and (
+                            message.chat_id not in ctx.members.groups or time.monotonic() >= job.clarification_until):
+                        raise SnapshotExpired("生图补充已失效")
                     if choice_question and (job.question is not choice_question
                                             or time.monotonic() >= job.clarification_until):
                         raise SnapshotExpired("生图追问已变化")
@@ -244,8 +259,13 @@ class ImageReply:
             def confirmed():
                 with self._lock:
                     job.feedback_sent = True
-                    if receipt_deadline is not None:
-                        job.progress_sent = True
+                    if receipt_deadline is None:
+                        return
+                    job.progress_sent = True
+                    if not job.pause_pending:
+                        return
+                    job.pause_pending = False
+                self._pause_unasked(job)
 
             @contextmanager
             def reserve():
@@ -261,6 +281,11 @@ class ImageReply:
             result = False
             try:
                 result = ctx.reply_at(message, text, delivery_guard=reserve)
+                if not choice_question:
+                    if result:
+                        confirmed()
+                    elif isinstance(result, PendingText):
+                        result.on_confirmation(confirmed)
                 return result
             finally:
                 with self._lock:
@@ -272,11 +297,8 @@ class ImageReply:
                                 text, result, choice_question.epoch,
                                 trace_ref=job.trace_ref if _same_scope(job) else None,
                                 trace_root=diag.current_root(), trace_scope=diag.current_scope())
-                    elif result:
-                        confirmed()
-                    elif isinstance(result, PendingText):
+                    elif isinstance(result, PendingText) and not result:
                         job.feedback_receipt = result
-                        result.on_confirmation(confirmed)
 
         recent = ()
         if receipt_deadline is not None:
@@ -1369,10 +1391,8 @@ class ImageReply:
                     reason = ("未取得合格问句" if not text else
                               "等待发送回执" if isinstance(result, PendingText) else "发送未确认")
                     job.ctx.logger.info("生图追问未确认发出：消息=%s 原因=%s", job.source_id, reason)
-                    if job.progress_sent and (not text or isinstance(result, TextNotSubmitted)):
-                        # job.failure 仍存着待确认内容，不能把它当成已审核的问句发出。
-                        self._notify(job, job.message, job.ctx, {"结果": "这张图还有细节没问清，我先没画。"},
-                                     stages=("needs_input",), question="", final=True)
+                    if not text or isinstance(result, TextNotSubmitted):
+                        self._pause_unasked(job)
                 return
             if diag.active() and diag.current_scope():
                 diag.emit("image.plan", subject=job.trace_ref, count=len(job.plan.references),
