@@ -8,6 +8,7 @@ from .field import body, profile
 
 
 INTERVALS = (5, 15, 30, 60, 90, 120)
+ACTORS = {"甲": "a", "乙": "b", "丙": "c", "丁": "d", "戊": "e", "姐": "bot"}
 
 
 def cases(split="development"):
@@ -21,10 +22,10 @@ def cases(split="development"):
                     or any(not 1 < turn <= len(turns) for turn, _, _ in row["between"])):
                 raise ValueError(f'{row["id"]} 插话或轮次时间不符')
             names = set(speakers) | {a for _, a, _ in row["between"]}
-            if not names <= {"甲", "乙", "丙", "丁"} or not 0 <= row["quote"] <= len(row["prelude"]):
+            if not names <= ACTORS.keys() - {"姐"} or not 0 <= row["quote"] <= len(row["prelude"]):
                 raise ValueError(f'{row["id"]} 角色或引用缺失')
             row.update(split=split, kind="positive" if row["issue"] == "KEEP" else "dialogue",
-                       context="甲乙丙丁表示不同群友，空白消息是单独艾特。", turns=list(turns))
+                       context="甲乙丙丁戊表示不同群友，空白消息是单独艾特。", turns=list(turns))
             yield row
 
 
@@ -33,8 +34,7 @@ def requests(split="development"):
     for n, case in enumerate(cases(split), 1):
         at = start + timedelta(minutes=10 * n)
         base = 910000 + n * 100
-        role = {"甲": "a", "乙": "b", "丙": "c", "丁": "d", "姐": "bot"}
-        actors = {name: f"wxid_test_{key}{n}" for name, key in role.items()}
+        actors = {name: f"wxid_test_{key}{n}" for name, key in ACTORS.items()}
         for turn, (name, text) in enumerate(case["chat"], 1):
             if turn == 1:
                 lines = case["prelude"]

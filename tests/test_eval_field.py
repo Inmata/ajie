@@ -297,18 +297,20 @@ class GroupReplayTests(unittest.TestCase):
         development = {c["id"] for c in cases()}
         self.assertEqual(len(cards), 32)
         self.assertFalse(development & {c["id"] for c in cards})
-        self.assertEqual(len({r["case_id"] for r in messages}), 51)
-        self.assertFalse(any(r.get("reply_to") for r in messages))
-        self.assertEqual(sum(len(c["between"]) for c in cards), 16)
+        self.assertEqual(len({r["case_id"] for r in messages}), 49)
+        self.assertEqual(sum(bool(r.get("reply_to")) for r in messages), 1)
+        self.assertEqual(sum(len(c["between"]) for c in cards), 26)
         self.assertEqual(profile([r["body"] for r in messages]), {
-            "条数": 51, "空艾特": 2, "不超过八字": 13, "无常用标点": 36, "含英文字母": 14, "重复原句": 2})
+            "条数": 49, "空艾特": 2, "不超过八字": 20, "无常用标点": 34, "含英文字母": 11, "重复原句": 2})
         for c in cards:
             part = [r for r in messages if r["case_id"].startswith(c["id"] + "-")]
             self.assertEqual(c["split"], "holdout")
             self.assertEqual([r["body"] for r in part], c["turns"])
-            gaps, (_, side) = sequence(part)
+            gaps, (roles, side) = sequence(part)
             self.assertEqual(gaps, c["gaps"])
             self.assertEqual(len(side), len(c["between"]))
+            if len(c["between"]) == 23:
+                self.assertEqual(len(set(roles + [speaker for _, speaker in side])), 5)
             for row in part:
                 self.assertTrue({"expect", "avoid", "issue", "split"}.isdisjoint(row))
 
