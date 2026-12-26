@@ -312,7 +312,7 @@ def analyze_case(events, plan):
                 final_answer_coverage=coverage(valid, start, final),
                 calls=calls, model_cache=cache_groups(calls), accounting=account_calls(calls),
                 preparation_coverage=coverage(valid, start, min(
-                    (call["start_ns"] for call in calls if call["purpose"] == "写回复"
+                    (call["start_ns"] for call in calls if call["purpose"] in ("写回复", "点名后的文字答复")
                      and type(call["start_ns"]) is int and start is not None and call["start_ns"] >= start),
                     default=None)))
 

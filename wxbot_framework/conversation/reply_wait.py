@@ -26,6 +26,25 @@ def timeout_reason(stage):
     return "刚才超时了，没拿到能发给你的结果。"
 
 
+def _failure_notice(budget, reason):
+    state = budget.reply_state
+    if state.notice != "submitted" and not state.expected:
+        return ""
+    if state.reason == "blocked":
+        return "刚才那条触发了内容过滤，我没法回答。"
+    if budget.research_started is not None:
+        if state.reason == "expired":
+            return "翻群里的记录超时了，我还没查完。"
+        if state.reason == "call_limit":
+            return "群里的记录我还没翻完，这次没查清。"
+    if (state.reason in ("call_limit", "invalid_reply", "error")
+            or state.reason == "interrupted" and budget.stage != "排队"):
+        return "刚才这条我没答上。"
+    if state.reason == "no_result":
+        return "我查了一圈，还是没核实清楚。"
+    return reason
+
+
 _RESEND = re.compile(r"(?:我?(?:刚才|刚刚)?(?:那条|上一条|你的回复)?(?:没收到|没看到|没看见))?"
                      r"(?:麻烦你?|请你?)?(?:(?:再|重新|重)(?:给我)?发(?:送)?"
                      r"(?:一下|一次|一遍|一遍给我|给我|上一条|刚才那条)?|补发(?:一下|一次|上一条)?)"
@@ -547,10 +566,9 @@ class ReplyWait:
                         raise SnapshotExpired("原问题已被替换或撤回")
                     yield
             with trace.message_scope(message):
-                fallback = reason if state.notice == "submitted" or state.expected else ""
                 self.status.submit(message, ctx, facts, personality=personality, guard=current_request,
                                    question="" if blocked else message.text, final=True, source_id=budget.source_id,
-                                   failure_notice=fallback)
+                                   failure_notice=_failure_notice(budget, reason))
         self._closed(budget, interrupted=True, blocked=blocked)
 
     def followup(self, message, ctx, question, *, addressed):

@@ -11,7 +11,7 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from wxbot_framework.integrations.reply_measure import usage_metadata
+from wxbot_framework.integrations.reply_measure import model_error_reason, usage_metadata
 
 
 TRACE = re.compile(
@@ -23,7 +23,7 @@ CASE_ID = re.compile(r"[RH][0-9]{2,4}")
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 STAGES = frozenset({
     "排队", "插件开始执行", "理解问题", "理解新条件", "看图", "查群聊资料", "确认取材范围",
-    "查已核实的纠错", "核对纠错来源", "联网查资料", "写回复", "核对回复", "合成语音",
+    "查已核实的纠错", "核对纠错来源", "联网查资料", "写回复", "点名后的文字答复", "核对回复", "合成语音",
     "准备发送文字", "判断语音偏好", "理解这句在接什么", "整理绘图要求", "组织回答", "核对上下文", "检索资料",
 })
 
@@ -70,6 +70,8 @@ def redacted_event(row):
                 event["stage"] = row["stage"]
         else:
             event.update(usage_metadata({key: row.get(key) for key in ("usage", "usageMetadata")}))
+            if error := model_error_reason(row.get("error")):
+                event.update(status="failed", error=error)
             for key in ("provider", "model", "response_model"):
                 value = row.get(key)
                 if isinstance(value, str) and LABEL.fullmatch(value) and "://" not in value:
@@ -138,13 +140,24 @@ def convert(log, manifest):
         if signal is not None and len(closes) == 1:
             segment, close = closes[0]
             closed_at = close["mono_ns"]
-            latest_receipt = max((event["at_ns"] for event in visible if
-                                  event["kind"] in ("submitted", "receipt_unknown")), default=closed_at)
-            end = max(closed_at, latest_receipt)
-            if (segment == signal[0] and close.get("interrupted") is not True
+            receipts = [e for e in visible if e["kind"] in ("submitted", "receipt_unknown")]
+            end = dict(kind="end", at_ns=max([closed_at] + [event["at_ns"] for event in receipts]))
+            if close.get("interrupted") is True:
+                # 写作中断后，只有确认交付的收尾说明才能补齐这一轮的失败终点。
+                finals = [row["mono_ns"] for _, row, _ in rows if row.get("kind") == "turn_notice"
+                          and row.get("final") is True and row.get("role") == "status"
+                          and row.get("status") == "submitted"]
+                if (close.get("submitted") is False and len(finals) == 1
+                        and any(e["kind"] == "submitted" and e.get("purpose") == "status"
+                                and e["at_ns"] <= finals[0] for e in receipts)
+                        and not any(e.get("purpose") == "answer" for e in receipts)):
+                    end.update(at_ns=max(end["at_ns"], finals[0]), status="failed")
+                else:
+                    end = None
+            if (segment == signal[0] and end is not None
                     and type(close.get("submitted")) is bool and len(segments) == 1
-                    and closed_at >= signal[1]["at_ns"] and watermark[segment] > end):
-                visible.append(dict(kind="end", at_ns=end))
+                    and closed_at >= signal[1]["at_ns"] and watermark[segment] > end["at_ns"]):
+                visible.append(end)
         for case_id, cohort in cases:
             for event in sorted(visible, key=lambda item: item["at_ns"]):
                 yield dict(source="history", case_id=case_id, cohort=cohort, **event)

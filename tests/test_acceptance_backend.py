@@ -25,6 +25,32 @@ def trace(kind, at, *, source=SOURCE, offset=10**15, **fields):
 
 
 class BackendAcceptanceTests(unittest.TestCase):
+    def test_direct_writer_failure_remains_visible_with_no_fake_backend_answer(self):
+        events = list(convert([
+            trace("ingress", 101_000_000, start_ns=100_000_000),
+            trace("stage", 106_000_000, start_ns=101_000_000, stage="理解问题"),
+            trace("model", 116_000_000, start_ns=106_000_000, purpose="点名后的文字答复", error="LLMTimeoutError"),
+            trace("stage", 117_000_000, start_ns=106_000_000, stage="点名后的文字答复"),
+            trace("model", 119_000_000, start_ns=117_000_000, error="PRIVATE_EXCEPTION_DATA"),
+            trace("turn_closed", 119_500_000, submitted=False, interrupted=True, reason="timeout"),
+            trace("backend_receipt", 121_000_000, boundary_ns=120_000_000, status="submitted",
+                  medium="text", purpose="status"),
+            trace("turn_notice", 122_000_000, final=True, role="status", status="submitted"),
+            trace("model_start", 125_000_000, source=None),
+        ], MANIFEST))
+        self.assertNotIn("PRIVATE_", json.dumps(events))
+        rows = [event for event in events if event["case_id"] == "R01"]
+        self.assertEqual([e["stage"] for e in rows if e["kind"] == "stage"], ["理解问题", "点名后的文字答复"])
+        report = analyze_case(rows, {})
+        self.assertEqual([call["error"] for call in report["calls"]], ["timeout", "model_error"])
+        self.assertEqual(report["accounting"]["failures"]["calls"], 2)
+        self.assertEqual(report["state"], "failed")
+        self.assertEqual(report["end_ns"], 122_000_000)
+        self.assertEqual(report["preparation_coverage"]["covered_ms"], 5)
+        self.assertEqual(report["preparation_coverage"]["unlocated_ms"], 1)
+        self.assertIsNone(report["first_backend_answer_ms"])
+        self.assertIsNone(report["first_answer_ms"])
+
     def test_progress_and_late_confirmation_preserve_backend_boundaries(self):
         events = list(convert([
             trace("ingress", 130_000_000, start_ns=100_000_000),
@@ -63,6 +89,11 @@ class BackendAcceptanceTests(unittest.TestCase):
             [ingress, closed, trace("model_start", 220, source=None, offset=10**15 + 2*10**9)],
             [ingress, ingress, closed, watermark],
             [ingress, trace("turn_closed", 180, submitted=True, interrupted=True), watermark],
+            [ingress, trace("turn_closed", 180, submitted=False, interrupted=True),
+             trace("backend_receipt", 195, boundary_ns=190, status="submitted", purpose="status"),
+             trace("turn_notice", 200, final=False, role="status", status="submitted"), watermark],
+            [ingress, trace("turn_closed", 180, submitted=False, interrupted=True),
+             trace("turn_notice", 200, final=True, role="status", status="submitted"), watermark],
         ):
             with self.subTest(lines=len(lines)):
                 self.assertNotIn("end", [event["kind"] for event in convert(lines, MANIFEST)])

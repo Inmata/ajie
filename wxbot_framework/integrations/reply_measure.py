@@ -80,6 +80,12 @@ _ERRORS = {"LLMTimeoutError": "timeout", "TimeoutError": "timeout", "LLMConnecti
            "SnapshotExpired": "snapshot_expired"}
 
 
+def model_error_reason(error):
+    if not error:
+        return None
+    return _ERRORS.get(error, "model_error") if isinstance(error, str) else "model_error"
+
+
 @contextmanager
 def model_call(provider, model, **fields):
     from .reply_budget import CURRENT
@@ -97,7 +103,7 @@ def model_call(provider, model, **fields):
     if scope:
         attempt = diag.ref(f"model-call:{call_id}")
         configured = _reference("requested-model", model)
-        stage = ({"理解问题":"intent", "写回复":"write", "查群聊资料":"local_history",
+        stage = ({"理解问题":"intent", "写回复":"write", "点名后的文字答复":"write", "查群聊资料":"local_history",
                   "确认取材范围":"history_scope", "看图":"vision", "查公开资料":"public_search"}
                  .get(details["purpose"], "other"))
         mode = "judge" if fields.get("format") == "jev" else "generation"
@@ -118,5 +124,5 @@ def model_call(provider, model, **fields):
             diag.emit("model.attempt", root=root, scope=scope, subject=attempt, stage=stage, mode=mode,
                       status="failed" if error else "returned", model_ref=configured,
                       actual_model_ref=observed_model, response_ref=response_ref,
-                      reason=_ERRORS.get(error, "model_error") if error else None,
+                      reason=model_error_reason(error),
                       start_ns=start_ns, duration_ns=monotonic_ns()-start_ns, **_usage(result))

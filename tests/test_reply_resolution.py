@@ -167,14 +167,28 @@ class ResolutionTests(TestCase):
         self.assertIn("排队", self.calls[0][1])
 
     def test_writer_timeout_followed_by_status_timeout_still_resolves_direct_request(self):
-        budget = self.accept()
-        budget.stage = "写回复"
-        self.wait.finish(budget, "写回复超时，未取得正文", quiet=True, outcome="timeout")
-        wait_for(lambda: not self.status.busy())
+        from tools.acceptance.backend import convert
+        from tools.acceptance.report import analyze_case
+        from wxbot_framework.integrations.reply_measure import emit
+
+        with self.assertLogs("wxbot_framework.integrations.reply_measure", "INFO") as logs:
+            budget = self.accept()
+            budget.stage = "写回复"
+            self.wait.finish(budget, "写回复超时，未取得正文", quiet=True, outcome="timeout")
+            wait_for(lambda: not self.status.busy())
+            emit("model_start")
         self.assertEqual([kind for kind, _ in self.calls], ["status"])
         self.assertFalse(budget.sent)
         self.assertIn("超时", self.calls[0][1])
         self.assertNotRegex(self.calls[0][1], "仅测试|正文|最后阶段|模型")
+        lines = (f"INFO [{record.name}] {record.getMessage()}" for record in logs.records)
+        manifest = dict(schema=1, cases=[dict(source_id=budget.source_id, case_id="H01", cohort="history")])
+        records = list(convert(lines, manifest))
+        self.assertEqual([e["purpose"] for e in records if e["kind"] == "submitted"], ["status"])
+        report = analyze_case(records, {})
+        self.assertEqual(report["state"], "failed")
+        self.assertIsNone(report["first_backend_answer_ms"])
+        self.assertIsNone(report["first_answer_ms"])
 
     def test_progress_and_status_do_not_replace_final_outcome(self):
         for sequence, roles in enumerate((("progress",), ("status",), ("progress", "status")), 2):
@@ -205,6 +219,29 @@ class ResolutionTests(TestCase):
                 self.assertEqual([r[0] for r in rows], [*roles, "status"])
                 self.assertFalse(budget.sent)
                 self.assertIn("超时", self.calls[-1][1])
+
+    def test_status_writer_failure_never_exports_internal_reasons(self):
+        for sequence, (outcome, clue) in enumerate((
+                ("blocked", "过滤"), ("call_limit", "没翻完"), ("expired", "超时"),
+                ("invalid_reply", "没答上"), ("error", "没答上"), ("no_result", "核实")), 11):
+            with self.subTest(outcome=outcome):
+                self.message = replace(self.message, sequence=sequence, data={"native_message_id": str(3500+sequence)})
+                self.members.record(self.message)
+                budget = self.accept()
+                budget.stage = "查群聊资料"
+                budget.local_research()
+                budget.reply_state.lookups.add("history")
+                budget.reply_state.notice = "submitted"
+                self.calls.clear()
+                self.wait.finish(budget, "仅测试，模型调用预算不够，内部正文丢失", quiet=True,
+                                 blocked=outcome == "blocked", expired=outcome == "expired", outcome=outcome)
+                wait_for(lambda: not self.status.busy())
+                (role, body), = self.calls
+                self.assertEqual(role, "status")
+                self.assertIn(clue, body)
+                self.assertNotRegex(body, "仅测试|正文|预算|模型|内部")
+                self.assertEqual(budget.reply_state.reason, outcome)
+                self.assertFalse(budget.sent)
 
     def test_unaddressed_or_no_longer_current_never_gets_a_late_answer(self):
         quiet = self.accept(expected=False)
