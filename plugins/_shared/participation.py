@@ -17,7 +17,6 @@ from .stickers import sticker_catalog
 
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.commands import is_control
-from wxbot_framework.conversation.context_tools import pick_speech_examples
 from wxbot_framework.conversation.members import BEIJING, SnapshotExpired
 from wxbot_framework.conversation.planner import (PARTICIPATION, REPLY, WAIT, JevSpeakPlanner, build_speak_context,
                                                   generate_proactive)
@@ -412,7 +411,6 @@ class Participation:
                                       recent_bot=self._recent_bot_texts(room),
                                       stickers=stickers,
                                       intent=intent, target=target, callback=callback,
-                                      examples=pick_speech_examples(self.members, room) if recall else (),
                                       person_messages=material).strip()
             sticker_name = text.removeprefix("表情:") if text.startswith("表情:") else ""
             sticker = stickers.get(sticker_name)

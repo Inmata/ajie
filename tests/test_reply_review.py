@@ -118,7 +118,7 @@ class ReplyReviewTests(unittest.TestCase):
                                         (other,), history=({**own, "speaker": "P1", "speaker_name": "小明"}, other, bot),
                                         speaker_tag="P1", participants=(("P1", "小明", ()), ("P2", "小红", ("红哥",))))
         memory = {"name": "小红", "kind": "群内玩笑", "content": "以前买蛋摔了一跤", "updated_at": "2025-01-01"}
-        context = MentionContext([memory], None, {"name": "小明", "bound": True}, [], [])
+        context = MentionContext([memory], None, {"name": "小明", "bound": True}, [])
         evidence = reply_evidence(snapshot, context, quote={"name": "机器人", "text": bot["text"]}, quote_is_bot=True)
         self.assertEqual(len(evidence["聊天原文"]), 3)
         self.assertEqual(evidence["聊天原文"][0]["编号"], "P1")

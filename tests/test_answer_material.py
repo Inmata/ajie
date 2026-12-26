@@ -530,7 +530,7 @@ class ChatEvidenceTests(unittest.TestCase):
             self._reply(message, message.text)
         system, prompt = model.complete_text.call_args.args
         self.assertNotIn("<查本群资料>", system)
-        self.assertNotIn("紫色门票", prompt.split("【群友说话的样子】")[0])
+        self.assertNotIn("紫色门票", prompt)
         model.complete_json.assert_not_called()
         self.assertIn("提前到场", self.fixture.backend.texts[-1][1])
 

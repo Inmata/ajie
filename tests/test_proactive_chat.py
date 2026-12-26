@@ -289,8 +289,7 @@ class PluginTests(unittest.TestCase):
         self.ctx.llm_for.return_value = self.model
 
     def consider(self):
-        with patch("plugins._shared.participation.pick_speech_examples", return_value=[]):
-            return self.plugin.consider(ROOM, make_message(), self.ctx)
+        return self.plugin.consider(ROOM, make_message(), self.ctx)
 
     def test_reply_sends_once_and_counts_quota(self):
         self.assertTrue(self.consider())
@@ -329,8 +328,7 @@ class PluginTests(unittest.TestCase):
             {"id": 10, "sender_id": latest_sender, "text": "刚进群", "received_at": now},
         ]
         message = make_message("刚进群", sender=latest_sender)
-        with patch("plugins._shared.participation.pick_speech_examples", return_value=[]):
-            self.assertTrue(self.plugin.consider(ROOM, message, self.ctx))
+        self.assertTrue(self.plugin.consider(ROOM, message, self.ctx))
         self.ctx.llm_for.assert_called_once_with(message, personality=state, for_reply=True, speaker=target_sender)
         system, user = self.model.complete_json.call_args.args
         self.assertIn(SELF_PROMPT, system)
@@ -349,15 +347,14 @@ class PluginTests(unittest.TestCase):
             {"id": 10, "sender_id": "wxid_b", "text": "这次真五分钟", "received_at": now},
         ]
         second = replace(make_message(rows[-1]["text"]), dispatch_sequence=10)
-        with patch("plugins._shared.participation.pick_speech_examples", return_value=[]):
-            self.assertFalse(self.plugin.consider(ROOM, second, self.ctx))
-            self.assertFalse(self.plugin.consider(ROOM, second, self.ctx, recheck=True))
-            self.ctx.reply.assert_not_called()
-            self.plugin.planner = JevSpeakPlanner(fake_jev(reply_banter=0.2, silent_conversation=0.8))
-            rows.append({"id": 11, "sender_id": "wxid_a", "text": "他又说五分钟", "received_at": now})
-            self.plugin.members.message_id.return_value = 11
-            third = replace(make_message(rows[-1]["text"]), dispatch_sequence=11)
-            self.assertTrue(self.plugin.consider(ROOM, third, self.ctx))
+        self.assertFalse(self.plugin.consider(ROOM, second, self.ctx))
+        self.assertFalse(self.plugin.consider(ROOM, second, self.ctx, recheck=True))
+        self.ctx.reply.assert_not_called()
+        self.plugin.planner = JevSpeakPlanner(fake_jev(reply_banter=0.2, silent_conversation=0.8))
+        rows.append({"id": 11, "sender_id": "wxid_a", "text": "他又说五分钟", "received_at": now})
+        self.plugin.members.message_id.return_value = 11
+        third = replace(make_message(rows[-1]["text"]), dispatch_sequence=11)
+        self.assertTrue(self.plugin.consider(ROOM, third, self.ctx))
         prompt = self.model.complete_json.call_args.args[1]
         self.assertIn("【本轮想接的原话】", prompt)
         self.assertIn("【同一话题先前的原话】我还有五分钟到", prompt)
@@ -406,8 +403,7 @@ class PluginTests(unittest.TestCase):
             self.plugin.on_message(make_message("@小助手 你好", is_at_self=True), self.ctx)
             return {"speak": True, "text": "在这呢"}
         self.model.complete_json.side_effect = mention
-        with patch("plugins._shared.participation.pick_speech_examples", return_value=[]):
-            self.assertFalse(self.plugin.consider(room, message, self.ctx, version=version))
+        self.assertFalse(self.plugin.consider(room, message, self.ctx, version=version))
         self.ctx.reply.assert_not_called()
 
     def guarded_reply(self, before_send=None):

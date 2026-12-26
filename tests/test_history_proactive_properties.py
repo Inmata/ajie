@@ -1,5 +1,4 @@
 import unittest
-from unittest.mock import patch
 
 
 class ProactiveReplyProperties(unittest.TestCase):
@@ -54,7 +53,6 @@ class ProactiveReplyProperties(unittest.TestCase):
                     fixture.tearDown()
 
     def deliver_due(self, fixture):
-        with patch("plugins._shared.participation.pick_speech_examples", return_value=[]):
-            for room, message, version, *stage in fixture.plugin._due():
-                options = {"recheck": stage[0]} if stage else {}
-                fixture.plugin.consider(room, message, fixture.ctx, version=version, **options)
+        for room, message, version, *stage in fixture.plugin._due():
+            options = {"recheck": stage[0]} if stage else {}
+            fixture.plugin.consider(room, message, fixture.ctx, version=version, **options)

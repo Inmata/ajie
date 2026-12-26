@@ -66,7 +66,7 @@ def run_case(case, config, repetition):
             if case["kind"] == "proactive":
                 lines = tuple((len(rows) - i, row["speaker_name"], row["text"]) for i, row in enumerate(rows))
                 reply = generate_proactive(model, lines, intent="reply_banter", target=len(lines) - 1,
-                                           local_time="11-12 21:00（晚上）", examples=["兄弟，又急了", "想得挺美"])
+                                           local_time="11-12 21:00（晚上）")
             elif case["kind"] == "hourly":
                 recent = [{"time": row["received_at"], "name": row["speaker_name"],
                            "speaker": row["speaker"], "text": row["text"]} for row in rows]
@@ -80,7 +80,7 @@ def run_case(case, config, repetition):
             else:
                 snapshot = ConversationSnapshot("fictional@chatroom", "2026-11-12", 0, "小栗", (), query,
                     tuple(row for row in rows if not row["bot_generated"]), 0, rows, "P1", ())
-                options = {"examples": ["兄弟，又急了", "想得挺美", "真的假的"]}
+                options = {}
                 if case["kind"] in ("chat", "voice") and not case.get("detail"):
                     options["system"] = SYSTEM + VOICE_PROMPT
                 if case.get("evidence"):

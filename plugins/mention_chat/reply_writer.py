@@ -72,11 +72,10 @@ class ReplyWriter:
         if self.recent_only and not (sources.personal or sources.investigation):
             turn.snapshot = replace(turn.snapshot, messages=(), group_messages=turn.snapshot.history[-8:])
         if not sources.recall or self.recent_only or sources.personal or sources.investigation and sources.investigation.coverage:
-            self.context = MentionContext([], None, None, [], [])
+            self.context = MentionContext([], None, None, [])
         elif sources.investigation is not None:
             self.context = MentionContext([], tools.call("speaker_style", room=message.chat_id, wxid=message.sender_id),
-                tools.call("speaker_profile", room=message.chat_id, wxid=message.sender_id), [],
-                [] if sources.fresh else tools.call("speech_examples", room=message.chat_id))
+                tools.call("speaker_profile", room=message.chat_id, wxid=message.sender_id), [])
         else:
             self.context = prefetch_mention_context(tools, message.chat_id, message.sender_id, clean_query)
         turn.mark("上下文")
@@ -87,7 +86,7 @@ class ReplyWriter:
         if enabled(ctx, message, "tools.vision") and sources.raw_quote.get("ref_type") == "3" and not (linked and linked.quoted_image):
             RECENT_IMAGES.restore_sent(plugin.members, message.chat_id, quote=sources.raw_quote, source_id=turn.snapshot.anchor_id)
             turn.mark("找回引用图")
-        self.options = {"detail": True} if self.detail else {"examples": self.context.examples}
+        self.options = {"detail": True} if self.detail else {}
         if linked and linked.generation==turn.snapshot.generation and linked.note:
             self.options["turn_context"]=linked.note
         if delivery.text_only:

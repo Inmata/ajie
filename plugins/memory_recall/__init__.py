@@ -8,7 +8,7 @@ class Recall:
     def __init__(self, members, knowledge):
         self.members = members
         self.knowledge = knowledge
-        self.tools = build_default_tools(knowledge, members)
+        self.tools = build_default_tools(knowledge)
 
     def evidence(self, snapshot, message, **options):
         return ConversationEvidence(self.members, self.knowledge, snapshot, message, **options)

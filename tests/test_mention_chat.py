@@ -204,14 +204,17 @@ class DialoguePayloadTests(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertEqual(SYSTEM.count(f"“{phrase}”"), 1)
 
-    def test_examples_section_is_rendered_last_and_only_when_given(self):
+    def test_switching_speakers_preserves_the_author_after_a_bot_reply(self):
         client = self.Client()
-        Dialogue(client).reply(self.snapshot(), room_game={"current": "甲"}, examples=["虚构短句一", "虚构短句二"])
-        user = client.user
-        self.assertLess(user.index("【本群接龙进度】"), user.index("【群友说话的样子】"))
-        self.assertTrue(user.endswith("- 虚构短句一\n- 虚构短句二"))
-        Dialogue(client).reply(self.snapshot())
-        self.assertNotIn("【群友说话的样子】", client.user)
+        rows = ({"speaker": "P1", "speaker_name": "小明", "text": "咱们把鱼缸搬了？"},
+                {"bot_generated": True, "text": "先问问鱼。"})
+        current = replace(self.snapshot(), speaker_tag="P2", speaker_name="小林", history=rows)
+        Dialogue(client).reply(current)
+        self.assertIn("上一位群友是 [P1]，现在回复[P2] 小林", client.user)
+        Dialogue(client).reply(replace(current, speaker_tag="P1", speaker_name="小明"))
+        self.assertNotIn("【发言人变化】", client.user)
+        Dialogue(client).reply(replace(current, history=rows[1:]))
+        self.assertNotIn("【发言人变化】", client.user)
 
     def test_detail_flag_is_passed_through_only_when_requested(self):
         class Recorder:
