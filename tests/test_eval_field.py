@@ -149,6 +149,68 @@ class GroupReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "收件分段"):
             response(observation, rows)
 
+    def test_route_retake_replaces_the_whole_pair_only_and_rechecks_the_account(self):
+        from hashlib import sha256
+        from unittest.mock import patch
+        from eval.from_replay import replay_inputs
+        from tools.acceptance.gateway import HELIUM_LOW
+        from tools.acceptance.run import retake_cases
+
+        base = Path(self.enterContext(RecyclableTemporaryDirectory()))
+        audit = dict(valid=False, sides={"baseline": {"unverified_cases": ["A-2"]},
+                                       "candidate": {"unverified_cases": []}})
+        prompts = [dict(case_id=k, cohort="synthetic", body=k) for k in ("A-1", "A-2", "B-1")]
+        repeat = retake_cases(prompts, audit)
+        self.assertEqual(repeat, prompts[:2])
+        self.assertFalse(retake_cases(prompts, {"valid": True}))
+        self.assertFalse(retake_cases([dict(prompts[0], cohort="history")], audit))
+
+        bills = []
+        def capture(label, questions, verdict, version="candidate"):
+            path = base / label
+            (path / "report").mkdir(parents=True)
+            manifest = json.dumps(dict(schema=1, cases=questions)).encode()
+            (path / "synthetic-1.json").write_bytes(manifest)
+            runs = []
+            for side in ("baseline", "candidate"):
+                leg = "synthetic-1-" + side
+                (path / leg).mkdir()
+                runs.append(dict(leg=leg, live_gateway=True, recorded_response=False, offline_http_fixture=False,
+                                 commit=version if side == "candidate" else side, batch_size=1,
+                                 manifest_sha256=sha256(manifest).hexdigest()))
+                with (path / leg / "events.jsonl").open("w", encoding="utf8") as stream:
+                    for q in questions:
+                        rid = f"{label}-{side}-{q['case_id']}"
+                        bills.append(dict(response_id=rid, status="200", requested_model=HELIUM_LOW.model,
+                                          provider="agy-tui", served_model="gemini-helium", effort="low",
+                                          tries="1", provider_key_id="same"))
+                        print(json.dumps(dict(kind="model", case_id=q["case_id"], cohort="synthetic", status="ok",
+                                             model=HELIUM_LOW.model, response_id=rid, pinned_route=True, at_ns=1)), file=stream)
+            data = dict(route_audit=verdict, runs=runs, pairs=[])
+            (path / "report/report.json").write_text(json.dumps(data), encoding="utf8")
+            return path, data
+
+        root, report = capture("first", prompts, audit)
+        retry, _ = capture("retry", repeat, {"valid": True})
+        with patch("eval.from_replay.billing_rows", return_value=bills):
+            _, selected, _, _ = replay_inputs(root, report, [retry])
+            for side, by_id in selected.items():
+                for uid in ("A-1", "A-2", "B-1"):
+                    source = "first" if uid == "B-1" else "retry"
+                    self.assertEqual(by_id[uid][0]["response_id"], f"{source}-{side}-{uid}")
+            bills[-1]["provider_key_id"] = "another"
+            with self.assertRaisesRegex(ValueError, "账号"):
+                replay_inputs(root, report, [retry])
+            for label, cases, version, reason in (
+                ("incomplete", repeat[1:], "candidate", "整段"),
+                ("extra", prompts, "candidate", "整段"),
+                ("new", repeat, "changed", "版本"),
+                ("changed", [repeat[0], dict(repeat[1], body="换题")], "candidate", "不一致"),
+            ):
+                with self.subTest(label=label), self.assertRaisesRegex(ValueError, reason):
+                    other, _ = capture(label, cases, {"valid": True}, version)
+                    replay_inputs(root, report, [other])
+
     def test_roles_quote_and_bare_mentions_are_wire_data_not_answer_hints(self):
         from eval.group_chat import cases, requests, review_context
         from tools.acceptance.replay import native_message

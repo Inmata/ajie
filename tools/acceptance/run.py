@@ -48,7 +48,7 @@ def route_audit(events_by_side, route):
         success = [e for e in calls if e.get("status") == "ok"]
         confirmed = [e for e in success if route.verified(e)]
         missing = sorted({e["case_id"] for e in calls if e.get("route_mismatch")
-                          or e.get("status") != "ok" or not route.verified(e)})
+                          or e.get("status") != "ok" or not route.verified(e) or not e.get("provider_account_key")})
         accounts.update(e["provider_account_key"] for e in confirmed if e.get("provider_account_key"))
         effective.update((e.get("reasoning_effort"), e.get("tier_sent")) for e in confirmed)
         judge_models.update(e["served_model"] for e in events if e["kind"] == "model" and not e.get("pinned_route")
@@ -60,6 +60,14 @@ def route_audit(events_by_side, route):
              and len(accounts) == len(effective) == 1 and not judge_models)
     return dict(valid=valid, fixed_route=asdict(route), sides=summaries, known_account_count=len(accounts),
                 judge_models=sorted(judge_models))
+
+
+def retake_cases(cases, audit):
+    """只重测固定路由未核实的整段合成题，两侧共用一份输入。"""
+    if audit.get("valid") or audit.get("judge_models") or any(c["cohort"] != "synthetic" for c in cases):
+        return []
+    bad = {uid.rsplit("-", 1)[0] for side in audit["sides"].values() for uid in side["unverified_cases"]}
+    return [c for c in cases if c["case_id"].rsplit("-", 1)[0] in bad]
 
 
 def run_legs(args, cases):
@@ -176,6 +184,10 @@ def main(argv=None):
     target = args.out / "report"
     write_report(report, target)
     if audit is not None and not audit["valid"]:
+        repeat = retake_cases(cases, audit)
+        if repeat:
+            write_json(args.out / "retake.json", dict(schema=1, cases=repeat))
+            print(f"已保留首轮。双侧补测清单 {args.out / 'retake.json'}")
         parser.exit(2, f"路由核验失败，已保存逐条记录供排查。{target}\n")
     print(f"已完成 {len(cases)} 条双版本回放。报告位于 {target}")
 

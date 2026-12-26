@@ -98,6 +98,14 @@ python -B -X utf8 -m eval.compare next --id ACK13 --answers out/partial.jsonl
 python -B -X utf8 -m eval.from_replay .runtime/paired-chat --out .runtime/anonymous
 ~~~
 
+如固定路由未通过，先看报告里的 `unverified_cases`。有明确异常轮次时，合成回放会在首轮目录生成 `retake.json`。再次使用同两版代码、同样的并发和模型运行双版本回放，把清单改为该文件，输出到新的目录。用下面的方式合并。再遇到路由异常可按先后顺序追加 `--retake`。
+
+~~~powershell
+python -B -X utf8 -m eval.from_replay .runtime/paired-chat --retake .runtime/paired-retry --out .runtime/anonymous-verified
+~~~
+
+合并会核对实际版本、整段双侧输入及本机账单中的服务账号。任意一侧发生路由重试时，这段对话两边都要从第一轮跑起。通过核验但答错的题留在原位。首轮文件和原始等待时间始终保留。
+
 其他题型可使用已准备好的答卷。
 
 ~~~powershell

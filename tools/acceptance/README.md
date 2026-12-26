@@ -23,11 +23,11 @@ python -B -X utf8 -m tools.acceptance.run `
   --cohort synthetic --batch-size 3 --gateway-config $gatewayConfig --helium-low
 ```
 
-- `--helium-low` 固定直连 `agy-tui/gemini-helium`，使用 low 推理。判断器使用离线替身。实际响应、路由与重试次数按网关记录核对。
+- `--helium-low` 固定直连 `agy-tui/gemini-helium`，使用 low 推理。判断器使用离线替身。根据网关记录核对实际响应、账号、路由和重试次数。遇到可定位的异常时，纯合成题可按[整段双侧补测](../../eval/README.md#交叉盲评)复核。
 - 以批次边界切分用例，前半先跑基线，后半先跑候选。少于两批时按基线、候选的顺序运行。`sample` 和 `history` 各自运行并出表。
 - 使用 `--recorded-response` 可做无网关调用的回放诊断。使用 `--song-catalog` 指向现有点歌曲库，可验证历史点歌的实际歌曲音频路径。
 - `--local-voice` 使用两版各自的星瞳资源，后跟绝对目录可共用同一份隔离模型。旧版会在资源目录写缓存，请指定独立副本。合成耗时计入请求，预热另计。
-- 合成题可设 `fixed_voice: true`，按群内已为该成员开启固定语音的状态运行。只在合成题下保留普通口播的 `voice-<delivery_id>.silk`，按事件编号回听。历史题和歌曲不留音频。回放工具的收件端位于本机。
+- 合成题可设 `fixed_voice: true`，按群内已为该成员开启固定语音的状态运行。只在合成题下保留普通口播的 `voice-<delivery_id>.silk`，按事件编号回听。历史题和歌曲不留音频。`voice_source` 记录交给合成器的原句。语音首答只看收件端实际收到的语音事件。回放工具的收件端位于本机。
 - 网关明细按响应编号关联。实际路线核验失败时，命令返回退出码 2，并保留逐条记录供排查。未返回的缓存或费用字段显示为未知。
 
 ## 看结果

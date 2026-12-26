@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
+from time import time
 from pathlib import Path
 import re
 
-from tools.acceptance.gateway import HELIUM_LOW
-from tools.acceptance.report import delivery_evidence, read_events
+from tools.acceptance.gateway import HELIUM_LOW, reconcile_billing
+from tools.acceptance.run import billing_rows, retake_cases, route_audit
+from tools.acceptance.report import build_report, delivery_evidence, read_events
 from . import group_chat
 from .answers import SIDES, measure_side
 from .compare import prepare
@@ -70,45 +73,84 @@ def response(observation, stream):
                 route=dict(**attempt, verified=True, attempts=[attempt], writing_calls=len(writes)))
 
 
-def convert(folder, out):
-    report = read(folder / "report/report.json")
-    if not (report.get("route_audit") or {}).get("valid"):
-        raise ValueError("请先核实两侧实际网关路由")
+def replay_inputs(folder, report, retakes):
     streams = {side: {} for side in SIDES}
-    versions = {}
+    conditions = {}
+    questions = {}
+    expected = None
+    earliest = time()
+    for attempt, path in enumerate((folder, *retakes)):
+        data = read(path / "report/report.json") if attempt else report
+        audit = data.get("route_audit") or {}
+        if not audit.get("valid") and attempt == len(retakes):
+            raise ValueError("请先核实两侧实际网关路由")
+        received = {side: set() for side in SIDES}
+        for run in data["runs"]:
+            match = re.fullmatch(r"(synthetic-\d+)-(baseline|candidate)", run["leg"])
+            if not match or not run["live_gateway"] or run["recorded_response"] or run["offline_http_fixture"]:
+                raise ValueError("需要全程真实主答的合成回放")
+            block, side = match.groups()
+            manifest = path / (block + ".json")
+            if retakes:
+                earliest = min(earliest, manifest.stat().st_mtime)
+                if sha256(manifest.read_bytes()).hexdigest() != run["manifest_sha256"]:
+                    raise ValueError("补测清单与实际回放输入不符")
+            settings = tuple(run.get(k) for k in ("commit", "tracked_patch_sha256", "untracked_source_sha256",
+                                                  "batch_size", "time_scale", "max_gap", "fixed_route"))
+            if conditions.setdefault(side, settings) != settings:
+                raise ValueError("同一侧的版本、并发、时间或路由条件不一致")
+            rows = read_events(path / run["leg"] / "events.jsonl")
+            for request in read(manifest)["cases"]:
+                uid = request["case_id"]
+                if uid in received[side] or questions.setdefault(uid, request) != request:
+                    raise ValueError(f"重复请求或两侧群聊前情、对象、时间不一致，{uid}")
+                received[side].add(uid)
+                streams[side][uid] = rows.get(uid, [])
+        if expected is not None and any(ids != expected for ids in received.values()):
+            raise ValueError("补测须原样覆盖路由未核实的整段双侧对话")
+        if attempt < len(retakes):
+            failed = retake_cases([questions[uid] for uid in received["baseline"]], audit)
+            if not failed:
+                raise ValueError("没有可按路由补测的合成题")
+            expected = {q["case_id"] for q in failed}
+    if retakes:
+        # 各次报告不留账号标识。用同一份本地账单核对最终选中的所有回复。
+        flat = [e for side in SIDES for rows in streams[side].values() for e in rows]
+        billed = iter(reconcile_billing(flat, billing_rows(time() - earliest)))
+        for side in SIDES:
+            for uid, rows in streams[side].items():
+                streams[side][uid] = [next(billed) for _ in rows]
+        combined = {s: [e for rows in streams[s].values() for e in rows] for s in SIDES}
+        if not route_audit(combined, HELIUM_LOW)["valid"]:
+            raise ValueError("合并后路由或账号未核实，保留所有原始记录")
+        report = build_report(streams["baseline"], streams["candidate"], questions)
+    return questions, streams, {s: data[0] for s, data in conditions.items()}, report["pairs"]
+
+
+def convert(folder, out, *, retakes=()):
+    report = read(folder / "report/report.json")
+    questions, streams, versions, pairs = replay_inputs(folder, report, retakes)
     group = any(p["case_id"].startswith("GRP") for p in report["pairs"])
     split = "holdout" if any(p["case_id"].startswith("GRPH") for p in report["pairs"]) else "development"
     library = {case["id"]: case for case in (group_chat.cases(split) if group else catalog())}
     expected = {r["case_id"]: r for r in group_chat.requests(split)} if group else {}
     turns, history = {}, {}
-    for run in report["runs"]:
-        match = re.fullmatch(r"(synthetic-\d+)-(baseline|candidate)", run["leg"])
-        if not match or not run["live_gateway"] or run["recorded_response"] or run["offline_http_fixture"]:
-            raise ValueError("需要全程真实主答的合成回放")
-        block, side = match.groups()
-        if versions.setdefault(side, run["commit"]) != run["commit"]:
-            raise ValueError("同一侧的提交版本不一致")
-        rows = read_events(folder / run["leg"] / "events.jsonl")
-        for request in read(folder / (block + ".json"))["cases"]:
-            ident = request["case_id"]
-            if group and expected.get(ident) != request:
-                raise ValueError(f"群聊前情、对象或题面不匹配，{ident}")
-            name, number = ident.rsplit("-", 1)
-            index = int(number) - 1
-            case = library.get(name)
-            if (not case or not 0 <= index < len(case["turns"]) or case["turns"][index] != request["body"]
-                    or request["cohort"] != "synthetic" or ident in streams[side]):
-                raise ValueError(f"重复请求或题面不匹配，{ident}")
-            turns[ident] = name, index
-            if index == 0:
-                snapshot = prelude(request)
-                if history.setdefault(name, snapshot) != snapshot:
-                    raise ValueError(f"两侧群聊前情不一致，{ident}")
-            streams[side][ident] = rows[ident]
+    for ident, request in questions.items():
+        if group and expected.get(ident) != request:
+            raise ValueError(f"群聊前情、对象或题面不匹配，{ident}")
+        name, number = ident.rsplit("-", 1)
+        index = int(number) - 1
+        case = library.get(name)
+        if (not case or not 0 <= index < len(case["turns"]) or case["turns"][index] != request["body"]
+                or request["cohort"] != "synthetic" or any(not streams[s].get(ident) for s in SIDES)):
+            raise ValueError(f"缺少双侧记录或题面不匹配，{ident}")
+        turns[ident] = name, index
+        if index == 0:
+            history[name] = prelude(request)
 
     sheets = {side: {} for side in SIDES}
     timing = {}
-    for pair in report["pairs"]:
+    for pair in pairs:
         ident = pair["case_id"]
         name, index = turns.pop(ident)
         measures = {}
@@ -130,7 +172,8 @@ def convert(folder, out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
+    parser.add_argument("--retake", type=Path, action="append", default=[], help="按时间顺序加入整段双侧补测目录")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    count, n = convert(args.folder, args.out)
+    count, n = convert(args.folder, args.out, retakes=args.retake)
     print(f"匿名评审包已生成，共 {count} 题、{n} 轮。")
