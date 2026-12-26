@@ -6,6 +6,8 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget
+from wxbot_framework.integrations.reply_measure import DELIVERY_PURPOSE
 from wxbot_framework.messaging.pacing import TextSendDelay
 from wxbot_framework.sdk import CapabilityError, LegacyService, Message, PluginContext, ServiceFacade
 
@@ -78,6 +80,51 @@ class TextPacingTests(unittest.TestCase):
         self.assertEqual(cancel.waits, [0.2] * 4)
         self.assertEqual(len(backend.sent), 4)
         service.close()
+
+    def drafting(self):
+        service = ServiceFacade(text_delay={"min_seconds": .02, "max_seconds": .02})
+        backend = MemoryBackend()
+        service.bind(backend)
+        self.addCleanup(service.close)
+        service._cancel = RecordingCancel()
+        ctx = PluginContext("test", {}, service, {"text.send"})
+        message = Message(text="你好", chat_id="wxid_friend", session_id=backend.session_id)
+        budget = ReplyBudget(time.monotonic())
+        self.addCleanup(CURRENT.reset, CURRENT.set(budget))
+        with budget.work("写回复", budget.answer_until):
+            time.sleep(.03)
+        return service, budget, lambda text: ctx.reply(message, text)
+
+    def test_first_answer_counts_its_writing_time_but_next_bubble_still_waits(self):
+        service, budget, answer = self.drafting()
+        answer("刚写好的第一句")
+        self.assertTrue(budget.sent)
+        answer("接着说")
+        self.assertEqual(service._cancel.waits, [0, .02])
+
+    def test_progress_and_another_sender_keep_their_spacing_before_the_answer(self):
+        service, budget, answer = self.drafting()
+        progress = DELIVERY_PURPOSE.set("progress")
+        try:
+            answer("我再看看")
+        finally:
+            DELIVERY_PURPOSE.reset(progress)
+        self.assertFalse(budget.sent)
+        answer("这回找到了")
+        self.assertEqual(service._cancel.waits, [.02, .02])
+
+        service, _, answer = self.drafting()
+        thread = threading.Thread(target=service.send_text, args=("filehelper", "旁边的消息"))
+        thread.start()
+        thread.join(2)
+        answer("轮到我了")
+        self.assertEqual(service._cancel.waits, [.02, .02])
+
+    def test_changed_question_does_not_inherit_old_writing_time(self):
+        service, budget, answer = self.drafting()
+        budget.revise()
+        answer("更正后再答")
+        self.assertEqual(service._cancel.waits, [.02])
 
     def test_invalid_text_is_rejected_before_wait_or_native_send(self):
         backend = MemoryBackend()

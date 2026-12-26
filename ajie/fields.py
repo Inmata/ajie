@@ -62,7 +62,8 @@ field("聊天", "members.history_enabled", "保存聊天记录", False, path="hi
       help="关闭时停用依赖记录的插件，保留人物目录和本机原记录。只根据本轮艾特和明确引用回复。")
 field("聊天", "members.daily_clear", "每天清空聊天记录", False, path="daily_clear", apply="stop",
       help="启用前请关闭后台学习和定时聊天。")
-field("聊天", "text_send_delay.enabled", "模拟打字间隔", True, apply="live")
+field("聊天", "text_send_delay.enabled", "模拟打字间隔", True, apply="live",
+      help="首条文字答复把撰写时间计入打字间隔。中间发过其他消息时，从上次发送后开始计算。后续气泡各自等待。")
 field("聊天", "text_send_delay.characters_per_group", "每组字数", 10, low=1, high=10000, apply="live")
 field("聊天", "text_send_delay.min_seconds", "每组最少秒数", 0.1, low=0, high=60, decimal=True, apply="live")
 field("聊天", "text_send_delay.max_seconds", "每组最多秒数", 0.3, low=0, high=60, decimal=True, apply="live")

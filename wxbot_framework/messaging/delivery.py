@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from time import monotonic_ns
 from types import FunctionType
 
@@ -123,6 +123,7 @@ class ServiceFacade:
     def __init__(self, *, text_delay=None):
         self._lock = threading.RLock()
         self._send_lock = threading.Lock()
+        self._last_delivery_ns = 0
         self.outbound = None
         self._backend = None
         self._available = False
@@ -157,6 +158,27 @@ class ServiceFacade:
     def session_id(self):
         with self._lock:
             return self._backend.session_id if self._backend is not None and self._available else None
+
+    @contextmanager
+    def _serialized_delivery(self):
+        with self._send_lock:
+            try:
+                yield
+            finally:
+                self._last_delivery_ns = monotonic_ns()
+
+    def _typing_delay(self, text):
+        from ..integrations.reply_budget import CURRENT
+        from ..integrations.reply_measure import DELIVERY_PURPOSE
+
+        seconds = self.text_delay.seconds_for(text)
+        budget = CURRENT.get()
+        if not budget or budget.sent or not budget.composition_ns or DELIVERY_PURPOSE.get() != "answer":
+            return seconds
+        # 同一段撰写时间只抵首个气泡，上次发送以前的部分不占用本次间隔。
+        start, end = budget.composition_ns
+        overlap = max(0, end - max(self._last_delivery_ns, start))
+        return max(0.0, seconds - overlap / 1e9)
 
     def send_text(self, to_wxid, content, *, expected_session=None, _mentions=(), delivery_guard=None, receipt=None):
         evidence = _delivery_evidence(receipt, "text")
@@ -193,12 +215,12 @@ class ServiceFacade:
         if evidence is not None:
             wait_started = monotonic_ns()
             evidence.stage = "send_lock"
-        with self._send_lock:
+        with self._serialized_delivery():
             if evidence is not None:
                 evidence.lock_wait_ns = monotonic_ns()-wait_started
             with self._lock:
                 self._check_pending(backend, cancel)
-            seconds = self.text_delay.seconds_for(content)
+            seconds = self._typing_delay(content)
             if evidence is not None:
                 evidence.delay_ms = round(seconds * 1000)
             logger.debug("文本发送等待 %.3f 秒（%d 个字符）", seconds, len(content))
@@ -287,7 +309,7 @@ class ServiceFacade:
         if evidence is not None:
             wait_started = monotonic_ns()
             evidence.stage = "send_lock"
-        with self._send_lock, self._lock:
+        with self._serialized_delivery(), self._lock:
             if evidence is not None:
                 evidence.lock_wait_ns = monotonic_ns()-wait_started
                 evidence.stage = "session"

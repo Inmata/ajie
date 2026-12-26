@@ -135,6 +135,7 @@ class ReplyBudget:
         self.revision = 0
         self.reviewing_additions = False
         self.ready = None
+        self.composition_ns = None
         self.lock = threading.RLock()
 
     def clock(self):
@@ -199,6 +200,7 @@ class ReplyBudget:
             self.recomputed = False
             self.recovery_valid = True
             self.ready = None
+            self.composition_ns = None
             self.stage = "理解新条件"
 
     def draft_is_current(self, draft):
@@ -216,6 +218,8 @@ class ReplyBudget:
         token = _WORK.set((self, until, reserve_llm, research and self.deep_research))
         try:
             yield
+            if stage in ("写回复", "点名后的文字答复"):
+                self.composition_ns = started, time.monotonic_ns()
         finally:
             _WORK.reset(token)
             emit("stage", source_id=self.source_id, stage=stage, start_ns=started)
