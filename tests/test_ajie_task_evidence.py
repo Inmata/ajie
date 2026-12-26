@@ -6,6 +6,7 @@ import json
 import logging
 from pathlib import Path
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 from unittest import TestCase
@@ -14,10 +15,13 @@ from zipfile import ZipFile
 
 import test_ajie_management as fixture
 from test_image_generation import PNG
+from test_framework import wait_for
+from wxbot_framework.messaging.text_receipts import PendingText
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.conversation import mention_tools
 from wxbot_framework.diagnostics.dashboard import summarize
 from wxbot_framework.diagnostics.reader import query, read_key
+from wxbot_framework.diagnostics.store import Store
 from wxbot_framework.diagnostics.task_evidence import evidence, model_names
 from wxbot_framework.integrations.llm import LLMTimeoutError
 from wxbot_framework.integrations.magpie_tools import MagpieTools
@@ -162,6 +166,82 @@ class TraceProducers(TestCase):
 
 
 class TaskPrivacy(TestCase):
+    def test_dropped_events_mark_overview_incomplete_without_hiding_kept_messages(self):
+        host = fixture.ManagementTest()
+        self.addCleanup(host.doCleanups)
+        host.setUp()
+        host.configure(history=True)
+        host.start_traced()
+        scope = diag.scope_ref(fixture.BOT, fixture.ROOM)
+        started, release = threading.Event(), threading.Event()
+        commit = Store.commit
+
+        def pause(store, *args):
+            started.set()
+            release.wait(3)
+            commit(store, *args)
+
+        recorder = diag._session
+        self.assertTrue(recorder.sync())
+        self.assertFalse(host.m.state()["metrics"]["incomplete"])
+        with patch.object(recorder, "capacity", 1), patch.object(Store, "commit", pause):
+            try:
+                self.assertTrue(diag.emit("ingress.received", scope=scope))
+                self.assertTrue(started.wait(2))
+                self.assertTrue(diag.emit("ingress.received", scope=scope))
+                self.assertIsNone(diag.emit("ingress.received", scope=scope))
+            finally:
+                release.set()
+        self.assertTrue(recorder.sync())
+        metrics = host.m.state()["metrics"]
+        self.assertTrue(metrics["incomplete"])
+        self.assertEqual(metrics["messages"], 2)
+        self.assertEqual(metrics["notice"], "")
+
+    def test_late_submission_corrects_pending_attempt_and_keeps_server_receipt_separate(self):
+        host = fixture.ManagementTest()
+        self.addCleanup(host.doCleanups)
+        host.setUp()
+        host.configure(history=True)
+        ack = host.temp / "ack.json"
+        sent = []
+
+        def send_pending(room, text):
+            host.receiver.messages.append((room, text))
+            sent.append(PendingText(room, text, (), time.monotonic(), server_ack_path=str(ack), local_id=45))
+            host.receiver.sent.set()
+            return sent[-1]
+
+        host.receiver.send_text = send_pending
+        host.start_traced()
+        host.receiver.receive(fixture.PRIVATE, sequence=74)
+        self.assertTrue(host.receiver.sent.wait(5))
+        wait_for(lambda: host.m.state()["metrics"]["unknown"] == 1, 5)
+        before = host.m.state()
+        self.assertEqual((before["metrics"]["paired"], before["metrics"]["unpaired"]), (0, 1))
+        pending, = sent
+        pending.confirm()
+        pending.confirm()
+        wait_for(lambda: host.m.state()["metrics"]["paired"] == 1, 5)
+        ack.write_text(json.dumps({"local_id": 45, "server_id": "510013770003"}), encoding="utf-8")
+        pending.check_report()
+        pending.check_report()
+        task = before["tasks"][0]
+
+        def details():
+            return host.api({"action": "task", "id": task["id"]})
+
+        wait_for(lambda: any(e["kind"] == "delivery.server_ack" for e in details()["events"]), 5)
+        detail = details()
+        kinds = [event["kind"] for event in detail["events"]]
+        self.assertEqual(kinds.count("delivery.confirmation"), 1)
+        self.assertEqual(kinds.count("delivery.server_ack"), 1)
+        self.assertEqual(len(host.receiver.messages), 1)
+        metrics = host.m.state()["metrics"]
+        self.assertEqual([metrics[k] for k in ("unknown", "unpaired", "paired", "replies")], [0, 0, 1, 1])
+        self.assertNotIn("510013770003", json.dumps(detail))
+        self.assertEqual(sum(s["duration_ms"] for s in detail["timing"]), detail["task"]["first_answer_ms"])
+
     def test_actual_management_task_and_default_export_keep_secrets_out(self):
         host = fixture.ManagementTest()
         self.addCleanup(host.doCleanups)

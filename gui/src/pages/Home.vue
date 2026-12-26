@@ -73,6 +73,7 @@ const subtitle = computed(() => {
         <div><button @click="go('settings', '日志')">查看日志设置<ChevronRight/></button></div>
       </div>
       <template v-else>
+        <div v-if="metrics.incomplete" class="callout">本次统计涉及的运行记录可能不全，数据只包含已保存的部分。</div>
         <dl class="numbers">
           <div><dt>收到消息</dt><dd>{{ number(metrics.messages) }}</dd></div>
           <div><dt>实际回复</dt><dd>{{ number(metrics.replies) }}</dd></div>

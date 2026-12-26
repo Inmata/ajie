@@ -57,18 +57,27 @@ class _DeliveryEvidence:
                 proof = "backend_submit_only" if submitted else "confirmation_pending"
         if type(ticket) is not int or not 0 < ticket < 2**63:
             ticket = 0
-        self.attempts.append((proof, ticket, native, monotonic_ns()))
+        pending = result if kind is PendingText and self.medium == "text" else None
+        self.attempts.append((proof, ticket, native, monotonic_ns(), pending))
 
     def finish(self, failed):
         diag.emit("delivery.request", root=self.root, scope=self.scope, subject=self.subject,
                   medium=self.medium, role=self.role, status="failed" if failed else "returned", stage=self.stage,
                   byte_size=self.byte_size, mentions=self.mentions, delay_ms=self.delay_ms,
                   start_ns=self.started, duration_ns=monotonic_ns()-self.started, lock_wait_ns=self.lock_wait_ns)
-        for ordinal, (proof, ticket, native, boundary) in enumerate(self.attempts, 1):
+        for ordinal, (proof, ticket, native, boundary, pending) in enumerate(self.attempts, 1):
             attempt = diag.ref(f"ledger:{self.scope}:{ticket}") if ticket else self.subject
-            diag.emit("delivery.attempt", root=self.root, scope=self.scope, parent=self.subject,
-                      subject=attempt, medium=self.medium, ordinal=ordinal, status=proof,
-                      native_ref=native, boundary_ns=boundary, role=self.role)
+            fields = dict(root=self.root, scope=self.scope, parent=self.subject, subject=attempt,
+                          medium=self.medium, ordinal=ordinal, role=self.role)
+            diag.emit("delivery.attempt", **fields, status=proof, native_ref=native, boundary_ns=boundary)
+            if pending is None:
+                continue
+            if proof == "confirmation_pending":
+                pending.on_confirmation(lambda p=pending, f=fields: diag.emit(
+                    "delivery.confirmation", **f, status="backend_submit_only", boundary_ns=p.confirmed_ns))
+            if type(pending.server_ack_path) is str and pending.server_ack_path:
+                pending.on_server_confirmation(lambda _, f=fields: diag.emit(
+                    "delivery.server_ack", **f, status="server_ack_only"))
 
 
 def _delivery_evidence(receipt, medium):

@@ -246,18 +246,21 @@ class BotApplication:
             logger.warning("人格补充已关闭：Jev 配置不可用 error=%s", type(error).__name__)
             return None
 
-    def run(self, *, seconds=0):
-        traced = diag.active()
-        run_trace = diag.new_ref() if traced else None
-        if run_trace:
-            diag.emit("app.lifecycle", root=run_trace, stage="runtime", status="started")
+    def run(self, *, seconds=0, trace_options=None):
+        run_trace = None
         started = time.monotonic()
         next_connect = 0
         next_rollover = 0
         try:
             startup_services(self)
-            if run_trace:
+            # 首次授权要读取刚建好的聊天表，在连接收件端之前完成。
+            if trace_options is not None:
+                diag.install(**trace_options)
+            elif diag.active():
                 diag.request_scope_refresh()
+            if diag.active():
+                run_trace = diag.new_ref()
+                diag.emit("app.lifecycle", root=run_trace, stage="runtime", status="started")
             self.plugins.reload()
             if self.maintenance_router:
                 self.maintenance_router.start()

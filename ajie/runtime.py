@@ -117,10 +117,12 @@ class Runtime:
         app = self.app
         logs = app.config["logs"]
         try:
+            trace_options = None
             if logs["trace"] and app.members.history_enabled and not app.members.daily_clear:
-                diag.install(self.store.path.parent / ".runtime" / "local-trace", build=VERSION,
-                             policy_file=self.store.path, retention_seconds=logs["retention_days"] * 86400)
-            app.run()
+                trace_options = dict(directory=self.store.path.parent / ".runtime" / "local-trace",
+                                     build=VERSION, policy_file=self.store.path,
+                                     retention_seconds=logs["retention_days"] * 86400)
+            app.run(trace_options=trace_options)
         except Exception as problem:
             self.error = f"机器人运行异常（{type(problem).__name__}），请查看本机任务记录"
             self._cleanup_failed = not app.members.database.closed

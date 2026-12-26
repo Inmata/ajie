@@ -48,6 +48,7 @@ async function exportDiagnostics() {
       <h2>今日模型用量</h2>
       <small>{{ state.metrics.model_attempts ? '已结束 ' + state.metrics.model_attempts + ' 次调用' : '暂无已结束的调用记录' }}</small>
     </div>
+    <div v-if="state.metrics.incomplete" class="callout">本次统计涉及的运行记录可能不全，数据只包含已保存的部分。</div>
     <UsageCounts :usage="state.metrics.usage" :attempts="state.metrics.model_attempts"/>
     <small>按模型服务返回的词元数统计。缓存读写单列，未上报的部分显示未知。</small>
   </section>

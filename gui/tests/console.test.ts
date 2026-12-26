@@ -955,6 +955,17 @@ it('任务采样不可用时保留后台说明，空样本不会计成零延迟'
   expect(page()).toContain('未配对 2 条')
 })
 
+it('统计有缺口时仍保留已记录的首答与任务', async () => {
+  state.metrics.incomplete = true
+  await mount()
+  expect(page()).toContain('运行记录可能不全')
+  expect(page()).toContain('已配对 10 条')
+  await click('任务与诊断')
+  expect(page()).toContain('运行记录可能不全')
+  expect(page()).toContain('今日模型用量')
+  expect(element('.task-row')).toBeDefined()
+})
+
 it('任务筛选支持后台提供的群名称，截断明细保留说明', async () => {
   state.tasks[0]!.room = '测试一群'
   respond = () => ({task: state.tasks[0], events: [], truncated: true})

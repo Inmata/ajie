@@ -49,13 +49,14 @@ STEPS = {
     "image.queued": "生图排队", "image.start": "开始处理图片", "image.error": "图片处理失败",
     "image.attempt_error": "图片请求异常", "voice.synthesis": "开始合成语音", "voice.synthesized": "语音合成结束",
     "voice.fallback": "语音回退", "delivery.request": "发送请求", "delivery.attempt": "发送回执",
+    "delivery.confirmation": "迟到的提交回执", "delivery.server_ack": "微信服务器回执",
     "slow.job": "回复队列", "status.end": "进度提醒处理结束", "history.read": "读取记录",
 }
 DELIVERIES = {"answer": "replies", "progress": "progress", "status": "status", "repeat": "repeat"}
 FAILED = {"not_submitted", "timeout", "expired", "invalid_reply", "queue_expired", "model_error",
           "blocked", "interrupted", "deadline", "call_limit"}
 CANCELLED = {"cancelled", "operator_cancelled", "snapshot_expired", "superseded"}
-SUMMARY_EVENTS = ("ingress.received", "delivery.attempt", "delivery.request", "model.attempt", "front.exit", "front.stop",
+SUMMARY_EVENTS = ("ingress.received", "delivery.attempt", "delivery.confirmation", "delivery.request", "model.attempt", "front.exit", "front.stop",
                   "reply.accept", "reply.closed", "reply.cancel", "image.start", "image.error",
                   "image.worker_end", "writer.failed", "background.hourly", "background.proactive")
 EVENT_FACTS = CODE_FIELDS | set(TOKENS) | {"usage_reported", "attempt", "ordinal", "count", "returned", "cached"}
@@ -64,7 +65,7 @@ EVENT_FACTS = CODE_FIELDS | set(TOKENS) | {"usage_reported", "attempt", "ordinal
 def allowed_events(directory, path, config, start, end):
     database = directory / DB
     if not database.is_file() or not config["logs"]["trace"]:
-        return []
+        return [], False
     with read_slot() as acquired:
         if not acquired:
             raise TimeoutError
@@ -76,20 +77,26 @@ def allowed_events(directory, path, config, start, end):
         rooms = {granted[ref][1]: room for room in config["groups"]
                  if (ref := token(key, "room", config["wechat_account"], room)) in granted}
         if not rooms:
-            return []
+            return [], False
         result = []
+        pending = {}
         with diagnostic_reader(database) as db:
             db.execute("BEGIN")
             tag = db.execute("SELECT tag FROM policy WHERE id=1").fetchone()
             if not tag or not compare_digest(expected, tag[0]):
                 raise PermissionError
             db.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
+            incomplete = any(
+                uncertain or pruned or any(gap["scope"] in rooms for gap in json.loads(gaps))
+                for uncertain, pruned, gaps in db.execute(
+                    "SELECT coverage_unknown, pruned, gaps FROM runs WHERE started_ns<=? AND updated_ns>=?",
+                    (end, start)))
             marks = ",".join("?" for _ in SUMMARY_EVENTS)
-            for row in db.execute(f"""SELECT occurred_ns,monotonic_ns,root,kind,scope,fields FROM events
+            for row in db.execute(f"""SELECT occurred_ns,monotonic_ns,root,kind,scope,fields,subject FROM events
                     WHERE occurred_ns BETWEEN ? AND ? AND expires_ns>? AND kind IN ({marks})
                     AND scope NOT IN (SELECT scope FROM retired) ORDER BY occurred_ns,position""",
                                   (start, end, end, *SUMMARY_EVENTS)):
-                occurred, mono, root, kind, scope, fields = row
+                occurred, mono, root, kind, scope, fields, subject = row
                 if scope not in rooms:
                     continue
                 info = json.loads(fields)
@@ -97,8 +104,14 @@ def allowed_events(directory, path, config, start, end):
                     if kind == "model.attempt":
                         info["requested"] = names.get(info.get("model_ref"))
                         info["actual_model"] = names.get(info.get("actual_model_ref"))
+                    if kind == "delivery.attempt" and info.get("status") == "confirmation_pending":
+                        pending[root, subject] = len(result)
+                    elif kind == "delivery.confirmation":
+                        slot = pending.pop((root, subject), None)
+                        if slot is not None:
+                            result[slot] = None
                     result.append((occurred, mono, root, kind, rooms[scope], info))
-        return result
+        return [row for row in result if row is not None], incomplete
 
 
 def _windows(now):
@@ -200,7 +213,7 @@ def summarize(rows, config, now, cancellable=()):
                 add_usage(metrics["usage"], f)
                 if any(observed(f, key) is None for key in ("input_tokens", "output_tokens")):
                     metrics["usage_missing"] += 1
-        if kind == "delivery.attempt":
+        if kind in {"delivery.attempt", "delivery.confirmation"}:
             _delivery(item, f, today, metrics, bucket)
         else:
             _advance(item, kind, f)
@@ -258,10 +271,10 @@ def overview(store, config, cancellable):
     zone = ZoneInfo(config["display_timezone"])
     now = datetime.now(zone)
     first, midnight = _windows(now)
-    rows, problem = [], ""
+    rows, problem, incomplete = [], "", False
     if config["history_enabled"] and not config["daily_clear"] and config["logs"]["trace"]:
         try:
-            rows = allowed_events(store.path.parent / ".runtime/local-trace", store.path, config,
+            rows, incomplete = allowed_events(store.path.parent / ".runtime/local-trace", store.path, config,
                                   min(first * 1_000_000_000, midnight), time.time_ns())
         except (sqlite3.Error, OSError, ValueError, TimeoutError):
             problem = "任务记录暂时无法读取"
@@ -269,6 +282,7 @@ def overview(store, config, cancellable):
         problem = "当前没有启用持久任务记录"
     metrics, tasks = summarize(rows, config, now, cancellable)
     metrics["notice"] = problem
+    metrics["incomplete"] = incomplete
     return metrics, tasks
 
 

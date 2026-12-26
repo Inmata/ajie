@@ -109,6 +109,7 @@ export type State = {
     progress: number
     source: string
     notice: string
+    incomplete: boolean
     trend: {time: string; messages: number; replies: number}[]
   }
   learning: {

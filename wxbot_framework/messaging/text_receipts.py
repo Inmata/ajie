@@ -5,7 +5,7 @@ import json
 import logging
 from pathlib import Path
 from threading import Lock
-from time import monotonic
+from time import monotonic, monotonic_ns
 
 
 TEXT_RECEIPT_SECONDS = 120
@@ -32,6 +32,7 @@ class PendingText:
     preserve_server_ack: bool = False
     _callbacks: list = field(default_factory=list, repr=False)
     _server_callbacks: list = field(default_factory=list, repr=False)
+    confirmed_ns: int | None = field(default=None, init=False)
     _server_id: str = field(default="", init=False, repr=False)
     _lock: object = field(default_factory=Lock, repr=False)
 
@@ -60,6 +61,7 @@ class PendingText:
         with self._lock:
             if self.confirmed:
                 return
+            self.confirmed_ns = monotonic_ns()
             self.confirmed = True
             callbacks, self._callbacks = self._callbacks, []
         for callback in callbacks:

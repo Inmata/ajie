@@ -11,7 +11,7 @@ delivery.attempt delivery.link delivery.observation delivery.request model.attem
 SCOPED_STATIONS = frozenset("""
 feature.sticker feature.identity feature.idiom feature.knowledge feature.knowledge.item
 app.announcement image.upload image.change image.dispatch front.coverage front.provenance
-delivery.link_set ingress.bridge_media background.hourly background.proactive background.proactive.candidate
+delivery.link_set delivery.confirmation delivery.server_ack ingress.bridge_media background.hourly background.proactive background.proactive.candidate
 learning.batch learning.commit learning.commit.item learning.context learning.proposal.item
 summary.chunk summary.command summary.material summary.part
 front.addition front.adopt front.continuation front.exit front.history_vote front.intent

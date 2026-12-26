@@ -137,7 +137,7 @@ def evidence(rows, names, zone):
             ingress = row
         elif kind == "ingress.decision" and ingress and f.get("reason") in ("plugins", "cold_plugins", "maintenance_group"):
             spans.append(("接收至分发", ingress["monotonic_ns"], mono))
-        elif kind == "delivery.attempt" and not first and f.get("role") == "answer" and status in ACK:
+        elif kind in ("delivery.attempt", "delivery.confirmation") and not first and f.get("role") == "answer" and status in ACK:
             first = row
         elif kind == "delivery.request":
             spans.append(("提交消息", *_interval(None, row)[:2]))
