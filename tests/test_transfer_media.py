@@ -11,7 +11,11 @@ from unittest.mock import patch
 
 from ajie.settings import Settings
 from ajie.transfer import DB_FILE, backup, migrate, restore
+from wxbot_framework.app.bootstrap import open_knowledge, startup_services
+from wxbot_framework.app.checks import check_runtime
+from wxbot_framework.app.runtime import BotApplication
 from wxbot_framework.conversation.members import MemberStore
+from wxbot_framework.memory.knowledge import KnowledgeStore
 from wxbot_framework.messaging.message import Message
 from wxbot_framework.storage.diagnostic_sqlite import diagnostic_reader
 
@@ -39,6 +43,47 @@ class LegacyTransferTests(unittest.TestCase):
     def catalog(self, folder):
         folder.mkdir(parents=True)
         (folder / "曲库.json").write_text('{"songs": []}', encoding="utf-8")
+
+    def test_import_archives_old_upgrade_without_replaying_it_or_losing_applied_records(self):
+        self.bot(maintenance={"upgrade_file": "upgrade.json"})
+        payload = {"id": "pending", "account": BOT, "room": ROOM,
+                   "remove_aliases": {"示例甲": ["保留称呼"]}, "profiles": [{"name": "未导入的新人物"}]}
+        self.write("upgrade", payload)
+        legacy = MemberStore(self.source / "members_config.json", BOT)
+        try:
+            legacy.initialize()
+            knowledge = KnowledgeStore(legacy)
+            knowledge.initialize()
+            entity = knowledge.entity(ROOM, "示例甲", aliases=["保留称呼"], pinned=True)
+            prior = (BOT, "script-from-earlier-version", "2025-01-02T03:04:05Z")
+            with legacy.connection() as db:
+                db.execute("INSERT INTO applied_upgrades VALUES(?,?,?)", prior)
+        finally:
+            legacy.close()
+
+        migrate(self.store, str(self.source), True)
+        archive = self.store.path.parent / "resources/applied_upgrade.json"
+        self.assertFalse(archive.exists())
+        migrate(self.store, str(self.source), False)
+        self.assertEqual(archive.read_bytes(), (self.source / "upgrade.json").read_bytes())
+        data = self.store.load()
+        self.assertNotIn("upgrade_file", data["maintenance"])
+        # 旧键可能随手工配置一起恢复，实际启动也不得执行归档。
+        data["maintenance"]["upgrade_file"] = "resources/applied_upgrade.json"
+        self.store.save(data)
+        app = BotApplication(Path(__file__).resolve().parents[1], self.store)
+        self.addCleanup(app.members.close)
+        check_runtime(app, self.store, data)
+        startup_services(app)
+
+        members, reopened = open_knowledge(data, self.store.path.parent)
+        try:
+            self.assertEqual(reopened.find_person(ROOM, "保留称呼")["id"], entity["id"])
+            self.assertIsNone(reopened.resolve_person(ROOM, "未导入的新人物"))
+            rows = reopened.connection().execute("SELECT account, upgrade_id, applied_at FROM applied_upgrades")
+            self.assertEqual([tuple(row) for row in rows], [prior])
+        finally:
+            members.close()
 
     def test_missing_source_catalog_never_attaches_the_current_users_downloads(self):
         self.bot()

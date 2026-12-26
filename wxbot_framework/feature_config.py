@@ -78,15 +78,13 @@ def maintenance_options(config, *, contributors=None):
     options = config.get("maintenance", {})
     if not isinstance(options, dict):
         raise ValueError("maintenance 应为 JSON 对象")
-    options = {"default_room": None, "upgrade_file": None, "announcement": None,
+    options = {"default_room": None, "announcement": None,
                "announcements": [], "startup_greeting": None, **options}
+    options.pop("upgrade_file", None)
     if options["default_room"] is not None:
         validate_target(options["default_room"])
         if not options["default_room"].endswith("@chatroom"):
             raise ValueError("维护默认目标必须是群 ID")
-    path = options["upgrade_file"]
-    if path is not None and (not isinstance(path, str) or not path.strip() or "\0" in path):
-        raise ValueError("upgrade_file 应为本地文件路径或 null")
     greeting = options["startup_greeting"]
     if greeting is not None:
         if not isinstance(greeting, dict):

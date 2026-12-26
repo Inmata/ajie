@@ -9,7 +9,6 @@ from ..integrations.llm import LLMClient
 from ..memory.knowledge import read_seed
 from ..plugin_engine.manifest import validate_options
 from ..plugin_engine.packages import check_sources
-from .upgrades import read_upgrade
 
 
 def enabled_specs(specs, config):
@@ -32,7 +31,7 @@ def _llm_config(store, config):
 
 
 def check_runtime(app, store, config):
-    """长期记忆、知识种子、资料修订与维护目标的可用性检查。"""
+    """长期记忆、知识种子与维护目标的可用性检查。"""
     if app.memory_options["enabled"] or app.hourly_options["enabled"]:
         if app.members is None or not app.members.history_enabled or app.members.daily_clear:
             raise ValueError("长期记忆需要 history_enabled=true、daily_clear=false")
@@ -42,11 +41,6 @@ def check_runtime(app, store, config):
     seed = store.path.parent / app.memory_options["seed_file"]
     if seed.is_file():
         read_seed(seed)
-    upgrade = app.maintenance_options["upgrade_file"]
-    if upgrade:
-        if app.knowledge is None:
-            raise ValueError("资料修订需要成员目录和知识库")
-        read_upgrade(app.knowledge, store.path.parent / upgrade)
     if app.maintenance_options["default_room"]:
         if app.maintenance is None:
             raise ValueError("维护目标需要成员目录")

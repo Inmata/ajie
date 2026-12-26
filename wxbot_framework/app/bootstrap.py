@@ -1,6 +1,6 @@
 """服务装配与显式初始化：在线启动、离线脚本共用同一顺序。
 
-顺序即契约：建库与自愈 → 本地资料修订 → 知识种子 → 补做待完成的别名修订 → 群状态 → 启动公告。
+顺序即契约：建库与自愈 → 重放已确认的称呼纠错 → 知识种子 → 补做待完成的称呼纠错 → 群状态 → 启动公告。
 只有显式调用这里才会写库；解析配置或读取上下文属性不会触发建库。
 停止顺序同样固定：先断原生连接，再等后台与插件，最后关闭数据库。
 """
@@ -10,25 +10,21 @@ import logging
 from pathlib import Path
 
 from ..conversation.members import MemberStore
-from ..feature_config import maintenance_options
 from ..memory.knowledge import KnowledgeStore
 from .announcements import AnnouncementQueue, StartupGreeting
-from .upgrades import apply_upgrade
 
 logger = logging.getLogger("Bot")
 
 DEFAULT_SEED = ".runtime/group_knowledge_seed.json"
 
 
-def _load_knowledge_data(knowledge, directory, upgrade, seed):
+def _load_knowledge_data(knowledge, directory, seed):
     seed_path = directory / seed if seed else None
     if seed_path is not None and not seed_path.is_file():
         seed_path = None
     revisions = knowledge.corrections.nickname_revisions()
     pending = knowledge.replay_nickname_revisions(revisions) if revisions else 0
-    if upgrade:
-        apply_upgrade(knowledge, directory / upgrade, seed_path=seed_path)
-    elif seed_path is not None:
+    if seed_path is not None:
         knowledge.import_seed(seed_path)
     if pending and seed_path is not None:
         pending = knowledge.replay_nickname_revisions(revisions)
@@ -49,7 +45,7 @@ def open_knowledge(config, directory, *, display_timezone=None, seed=True, rollo
         members, display_timezone=display_timezone or config.get("display_timezone", "Asia/Shanghai"))
     knowledge.initialize()
     seed_file = (config.get("memory") or {}).get("seed_file") or DEFAULT_SEED
-    _load_knowledge_data(knowledge, directory, maintenance_options(config)["upgrade_file"], seed_file if seed else None)
+    _load_knowledge_data(knowledge, directory, seed_file if seed else None)
     return members, knowledge
 
 
@@ -59,8 +55,7 @@ def startup_services(app):
         return
     app.members.initialize()
     app.knowledge.initialize()
-    _load_knowledge_data(app.knowledge, app.store.path.parent,
-                         app.maintenance_options["upgrade_file"], app.memory_options["seed_file"])
+    _load_knowledge_data(app.knowledge, app.store.path.parent, app.memory_options["seed_file"])
     if app.room_state is not None:
         app.room_state.initialize()
     notices = app.maintenance_options["announcements"]
