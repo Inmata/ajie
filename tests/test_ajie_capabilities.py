@@ -164,6 +164,32 @@ class OfficialPlugins(TestCase):
         self.plugin("local_demo", "disable")
         self.assertIn("/help", self.send("/下班提醒啦"))
 
+    def test_cold_policy_survives_hot_reload_without_restarting_chat(self):
+        self.plugin("cold_reply", "save", include_rooms=[ROOM])
+        self.plugin("cold_reply", "enable")
+        self.start()
+        chat = self.manager.records["mention_chat"]
+        old = self.manager.records["cold_reply"]
+        message = Message("提问", ROOM, sender_id=FRIEND, is_group=True)
+        self.assertIn("已设置", self.send(f"/冷处理 {FRIEND} 5m", sender=OWNER))
+        with chat.context.service("chat.cold", OFF) as disabled:
+            self.assertIsNone(disabled)
+        with chat.context.service("chat.cold", ROOM) as first:
+            self.assertTrue(first.active(message))
+        self.plugin("cold_reply", "reload")
+        self.assert_released(old)
+        with chat.context.service("chat.cold", ROOM) as second:
+            self.assertIsNot(first, second)
+            self.assertTrue(second.active(message))
+        self.plugin("cold_reply", "disable")
+        with chat.context.service("chat.cold", ROOM) as disabled:
+            self.assertIsNone(disabled)
+        self.plugin("cold_reply", "enable")
+        self.assertIn("已解除", self.send(f"/冷处理 {FRIEND} 0m", sender=OWNER))
+        with chat.context.service("chat.cold", ROOM) as restored:
+            self.assertFalse(restored.active(message))
+        self.assertIs(self.manager.records["mention_chat"], chat)
+
     def test_consumer_scope_and_dependency_refusals_follow_live_state(self):
         self.plugin("mention_chat", "save", include_rooms=[ROOM])
         for name in (*MENTION_FEATURES, "memory_recall", "voice_recognition"):

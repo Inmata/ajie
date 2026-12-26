@@ -14,7 +14,7 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from PIL import Image
 
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
@@ -407,6 +407,18 @@ class ImageGenerationTests(unittest.TestCase):
             self.wait_done()
         self.assertEqual(self.backend.images, [(ROOM, PNG)])
         self.assertEqual(sum(call["name"] == "generate_image" for call in self.server.calls), 1)
+
+    def test_cold_policy_enabled_during_drawing_stops_delivery(self):
+        self.server.release.clear()
+        self.plugin.on_message(self.message(), self.ctx)
+        self.assertTrue(self.server.submitted.wait(5))
+        cold = Mock()
+        cold.active.return_value = True
+        bind_media(self.ctx, cold=cold)
+        self.server.release.set()
+        self.wait_done()
+        self.assertTrue(cold.active.called)
+        self.assertFalse(self.backend.images)
 
     def test_old_image_request_still_draws_without_writing_a_late_receipt(self):
         with patch.object(self.ctx._llm, "complete_text", wraps=self.ctx._llm.complete_text) as write:

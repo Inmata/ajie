@@ -4,6 +4,8 @@ from contextlib import nullcontext
 from dataclasses import replace
 import json
 from pathlib import Path
+
+from support.media import bind_media
 from threading import Event
 from types import SimpleNamespace
 from unittest import TestCase
@@ -293,7 +295,8 @@ class ResolutionTests(TestCase):
         self.assertEqual(self.calls, [])
 
     def test_cold_processing_before_deadline_blocks_draft_and_final_notice(self):
-        self.plugin.cold = SimpleNamespace(active=lambda message: True)
+        self.plugin._context = self.ctx
+        bind_media(self.ctx, cold=SimpleNamespace(active=lambda message: True))
         self.wait.finish(self.draft(), "准备交付时已冷处理", quiet=True, expired=True)
         self.wait.finish(self.accept(), "等待中已冷处理", quiet=True, expired=True)
         wait_for(lambda: not self.status.busy())

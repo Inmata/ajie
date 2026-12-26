@@ -17,6 +17,7 @@ from support.recyclable_tempdir import RecyclableTemporaryDirectory
 from plugins.mention_chat import Plugin
 from plugins.voice_reply.voice import VoiceReply
 from support.media import bind_media
+from plugins.cold_reply.policy import ColdReply
 from wxbot_framework.app.ingress import MessageIngress
 from wxbot_framework.conversation.tool_router import ActionDecision
 from wxbot_framework.commands import help_text
@@ -82,6 +83,7 @@ class RoomGameTests(unittest.TestCase):
     def test_game_commands_are_not_answered_by_chat(self):
         plugin = Plugin()
         ctx = Mock()
+        bind_media(ctx)
         plugin.members = Mock(account="wxid_robot", groups={ROOM})
         for text in ("接龙提示", "接龙换题", "接龙认输", "接龙状态", "/接龙 意气风发"):
             message = Message("@机器人\u2005" + text, ROOM, sender_id="wxid_player", is_group=True,
@@ -1054,7 +1056,7 @@ class ColdReplyTests(unittest.TestCase):
         self.sequence = 1
         self.members.record(replace(mention("初次发言"), session_id="test-session", sequence=self.sequence))
         self.now = 2000.5
-        clock = patch("plugins.mention_chat.cold_reply.time", side_effect=lambda: self.now)
+        clock = patch("plugins.cold_reply.policy.time", side_effect=lambda: self.now)
         clock.start()
         self.addCleanup(clock.stop)
         self.plugin, self.ctx = self.build(self.members)
@@ -1065,6 +1067,7 @@ class ColdReplyTests(unittest.TestCase):
         ctx.personality_guard = members.personality_delivery_guard
         ctx.config = {"tools": {"enabled": False}}
         ctx.room_state = RoomStateStore(members)
+        bind_media(ctx, cold=ColdReply(members, ctx.room_state))
         ctx.llm = ctx.client
         plugin.on_load(ctx)
         plugin._slow.close()
@@ -1195,8 +1198,8 @@ class ColdReplyTests(unittest.TestCase):
         with patch.object(self.ctx.client, "complete_text", side_effect=finish_generation):
             self.ask("还在吗")
         self.assertFalse(any(method == "reply_at" for method, _ in self.ctx.sent))
-        self.assertFalse(self.plugin.cold.active(mention("还在吗")))
-        self.assertTrue(self.plugin.cold.active(replace(mention("在吗"), sender_id="wxid_other")))
+        self.assertFalse(self.ctx.media["chat.cold"].active(mention("还在吗")))
+        self.assertTrue(self.ctx.media["chat.cold"].active(replace(mention("在吗"), sender_id="wxid_other")))
 
     def test_existing_reply_is_canceled_at_send_guard(self):
         def set_cold_before_send(_):

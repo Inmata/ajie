@@ -3,6 +3,8 @@ from time import time
 
 
 FEATURE = "mention_cold_reply"
+COMMAND = "/冷处理"
+LIST_COMMAND = "/冷处理列表"
 
 
 def member_active(entries, sender, *, now=None):

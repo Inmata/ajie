@@ -320,48 +320,48 @@
     "count": 1
   },
   {
-    "fingerprint": "46f739d535db98b8f9dd14319dd5e66df26a68633d07440695564101bfc319f1",
-    "path": "plugins/mention_chat/cold_reply.py",
+    "fingerprint": "55c5a562b89b93a302693e54975950291bf4095416255ee6372f04a7fabcf197",
+    "path": "plugins/cold_reply/policy.py",
     "scope": "ColdReply.command",
     "text": "仅维护者可以使用 {…}。",
     "reason": "管理命令：冷处理",
     "count": 1
   },
   {
-    "fingerprint": "37d7c55cdea6388cec3049b809e80e0759a7b11e1d4acd3d81c292854079ba4a",
-    "path": "plugins/mention_chat/cold_reply.py",
+    "fingerprint": "56eeb7b964f4902afd4a16b6fba7923415fb44c9a4d71f8866f9eb4f83004ff1",
+    "path": "plugins/cold_reply/policy.py",
     "scope": "ColdReply.command",
     "text": "用法：/冷处理 <@群友|M序号|微信ID> <30m|2h|0m>",
     "reason": "管理命令：冷处理",
     "count": 3
   },
   {
-    "fingerprint": "341a59b89416d9e7a6902da836df9445fe6ea84c670179f1baa73767089a02ea",
-    "path": "plugins/mention_chat/cold_reply.py",
+    "fingerprint": "7227ca28323980fe3e5e14befabc15f73f7bd85f1165a0dd17992a87b892575b",
+    "path": "plugins/cold_reply/policy.py",
     "scope": "ColdReply.command",
     "text": "请从微信成员列表艾特一位群友，或填写微信 ID、M序号。",
     "reason": "管理命令：冷处理",
     "count": 1
   },
   {
-    "fingerprint": "99ff2b8f0b14fb3673c79002b7fdff32c8663dc29dcf9ad6bdc930a9da846a0b",
-    "path": "plugins/mention_chat/cold_reply.py",
+    "fingerprint": "fd7b92b8cc838d2caa30945935b9ac4d3d2f4f79682e20639672348f91de41ae",
+    "path": "plugins/cold_reply/policy.py",
     "scope": "ColdReply.command",
     "text": "不能对机器人自己设置冷处理。",
     "reason": "管理命令：冷处理",
     "count": 1
   },
   {
-    "fingerprint": "585486826febcf954a18ca9de37c28d3c38c3860f232259fa2896ad2aa0008da",
-    "path": "plugins/mention_chat/cold_reply.py",
+    "fingerprint": "31018a3688529ddcf89eabe74c8057b4799d61059a7620eaecf80f0ca7a67ce0",
+    "path": "plugins/cold_reply/policy.py",
     "scope": "ColdReply.command",
     "text": "本群冷处理已设置，持续 {…}。",
     "reason": "管理命令：冷处理",
     "count": 1
   },
   {
-    "fingerprint": "d665bb6095827d79273762475dc98d4ea16215213997403b074f81b1772b2fbc",
-    "path": "plugins/mention_chat/cold_reply.py",
+    "fingerprint": "b44e4d165365bc3dd39d94f7678b9f92556b46cbbe31b023615b724471ee28a9",
+    "path": "plugins/cold_reply/policy.py",
     "scope": "ColdReply.command",
     "text": "本群冷处理已解除。",
     "reason": "管理命令：冷处理",

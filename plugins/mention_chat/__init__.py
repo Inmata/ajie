@@ -37,9 +37,9 @@ from wxbot_framework.commands import IMAGE_COMMAND, command_text, is_control
 from wxbot_framework.conversation.authorship import ACCOUNT
 
 from .._shared import idiom_state
-from .cold_reply import COMMAND as COLD_COMMAND, LIST_COMMAND as COLD_LIST_COMMAND, ColdReply
+from wxbot_framework.conversation.cold_state import COMMAND as COLD_COMMAND, LIST_COMMAND as COLD_LIST_COMMAND
 from .reply_actions import FORMAT_SECONDS, ReplyActions
-from plugins._shared.availability import enabled, room_enabled
+from plugins._shared.availability import cold_active, enabled, room_enabled
 from .features import allowed_action
 from .conversation_frame import FrameCache, Plan, build_scene, has_anchor, native_reply
 from .brief import read as decide_frame
@@ -90,7 +90,7 @@ class Plugin:
         self._followup_lock = threading.Lock()
         self._slow = None
         self.without_history = False
-        self.cold = None
+        self._context = None
         self.actions = None
         self.contextual_rooms = None
         self.contextual_model = "google/gemini-decision-1"
@@ -130,8 +130,7 @@ class Plugin:
     def on_load(self, ctx):
         self.members = ctx.members
         self.room_state = getattr(ctx, "room_state", None)
-        if self.room_state is not None:
-            self.cold = ColdReply(self.members, self.room_state, ctx=ctx)
+        self._context = ctx
         self.contextual_routing = ctx.config.get("contextual_routing", False) is True
         if self.contextual_routing:
             rooms=ctx.config.get("contextual_rooms",[])
@@ -179,7 +178,7 @@ class Plugin:
     def _delivery_guard(self, message, guard, *args):
         with guard(*args):
             self._ensure_running()
-            if self.cold is not None and self.cold.active(message):
+            if self._context is not None and cold_active(self._context, message):
                 raise SnapshotExpired("发言者已被冷处理")
             yield
 
@@ -428,7 +427,7 @@ class Plugin:
         if not message.is_group or message.chat_id not in self.members.groups:
             return
         cold_at_receipt = enabled(ctx, message, "chat.cold") and (
-            message.data.get("cold_at_ingress") or self.cold is not None and self.cold.active(message))
+            message.data.get("cold_at_ingress") or cold_active(ctx, message))
         if self.without_history:
             if (cold_at_receipt or message.is_self or message.type != 1 or message.data.get("bot_generated")
                     or message.data.get("profile_confirmation") or "WXBOT_AT_CHAT_PROBE" in message.text
@@ -446,7 +445,7 @@ class Plugin:
             if not cold_at_receipt:
                 with ctx.service("tools.image", message.chat_id) as images:
                     if images:
-                        images.portrait_upload(message, ctx, cold=self.cold)
+                        images.portrait_upload(message, ctx)
             return
         if (message.type != 1 or "WXBOT_AT_CHAT_PROBE" in message.text or message.data.get("bot_generated")
                 or (message.data.get("profile_confirmation") and not cold_at_receipt)):
@@ -570,8 +569,8 @@ class Plugin:
                 return
             if parts[0] == IMAGE_COMMAND:
                 with ctx.service("tools.image", message.chat_id) as images:
-                    if images and not images.followup(message, ctx, args, addressed=True, can_revise=True, cold=self.cold):
-                        images.request(message, ctx, args, cold=self.cold)
+                    if images and not images.followup(message, ctx, args, addressed=True, can_revise=True):
+                        images.request(message, ctx, args)
                 return
             if parts[0] == "/想听清单":
                 with ctx.service("media.song", message.chat_id) as songs:
@@ -584,8 +583,10 @@ class Plugin:
                         voice.command(message, ctx, args)
                     elif voice and not message.is_self:
                         voice.reply_command(message, ctx, args)
-            elif parts[0] in (COLD_COMMAND, COLD_LIST_COMMAND) and self.cold is not None and not message.is_self:
-                self.cold.command(message, ctx, parts[0], args)
+            elif parts[0] in (COLD_COMMAND, COLD_LIST_COMMAND) and not message.is_self:
+                with ctx.service("chat.cold", message.chat_id) as cold:
+                    if cold:
+                        cold.command(message, ctx, parts[0], args)
             if message.is_self:
                 return
             if parts[0] == "/点歌":
@@ -658,7 +659,7 @@ class Plugin:
                 yield from self._read_text(message, ctx, text, voice)
 
     def _read_text(self, message, ctx, text, voice):
-        if self.cold is not None and self.cold.active(message):
+        if cold_active(ctx, message):
             self._reply_when_cold(message, ctx, None)
             return
         if not text:
@@ -702,7 +703,7 @@ class Plugin:
                 voice.review_read(message, ctx, " ".join(sent_parts))
 
     def _reply_when_cold(self, message, ctx, turns):
-        if self.cold is None or message.is_self:
+        if message.is_self:
             return
         source = self._source(message)
         question = self._clean_query(message, source)
@@ -723,7 +724,9 @@ class Plugin:
             game = self.room_game(message.chat_id, ctx, message=message)
             if game and self.is_move(question, game):
                 return
-        self.cold.reply(message, ctx, question, self._ensure_running)
+        with ctx.service("chat.cold", message.chat_id) as cold:
+            if cold:
+                cold.reply(message, ctx, question, self._ensure_running)
 
     def _process_message(self, message, ctx, turns, address, *, song_request=None, cold_at_receipt=False):
         # 判断、模型生成和工具等待都在成员队列内，不占插件收消息的线程。
@@ -735,7 +738,7 @@ class Plugin:
                 # 路由也可能将请求直接交给图片或点歌插件，只有走正文发送守卫的任务可中止。
                 active_budget.reply_state.cancellable = False
                 active_budget.stage = "理解问题"
-        if enabled(ctx, message, "chat.cold") and (cold_at_receipt or self.cold is not None and self.cold.active(message)):
+        if enabled(ctx, message, "chat.cold") and (cold_at_receipt or cold_active(ctx, message)):
             if trace.enabled():
                 diag.emit("front.stop", reason="cold")
             self._reply_when_cold(message, ctx, turns)
@@ -957,12 +960,12 @@ class Plugin:
                     if frame_plan.mode == "image_input":
                         action = frame_plan.reason
                         result, selected = drawing.use_waiting_input(
-                            image_input, message, ctx, frame_plan.image_text, action, cold=self.cold)
+                            image_input, message, ctx, frame_plan.image_text, action)
                         ctx.logger.info("生图追问处理：消息=%s 建议=%s 判定=%s", snapshot.anchor_id, action, result)
                         if selected:
                             message, original, mode = selected
                             if mode == "create":
-                                drawing.request(message, ctx, original, mode=mode, cold=self.cold,
+                                drawing.request(message, ctx, original, mode=mode,
                                                          recovery_epoch=image_input.question.epoch,
                                                          recovery_refs=(image_input.question.native_number,))
                                 return
@@ -1035,7 +1038,7 @@ class Plugin:
                                     # This was judged a self-contained new picture, not a grant to copy the attachment.
                                     message = replace(message, data={**message.data, "quote": {}})
                                 drawing.request(message,ctx,prompt,mode=frame_plan.mode,
-                                    previous_prompt=previous_prompt if frame_plan.mode=="edit" else "", cold=self.cold,
+                                    previous_prompt=previous_prompt if frame_plan.mode=="edit" else "",
                                     raw_create=raw_create, image_quote=frame_plan.quoted_image)
                             return
                         if frame_plan.image_text and image_input:
@@ -1052,7 +1055,7 @@ class Plugin:
             if mode == "create":
                 if turns is not None:
                     turns.claim(message)
-                drawing.request(message, ctx, original, mode=mode, cold=self.cold)
+                drawing.request(message, ctx, original, mode=mode)
                 return
             clean_query = original + "\n请写成文字。"
             source = "format"
@@ -1068,8 +1071,8 @@ class Plugin:
         if frame_plan:
             chat_answer = True
         if images and not chat_answer and not message.is_self and image_input is None:
-            if ((eligible and drawing.archive_followup(message, ctx, clean_query, cold=self.cold))
-                    or drawing.followup(message, ctx, clean_query, addressed=directed, cold=self.cold)):
+            if ((eligible and drawing.archive_followup(message, ctx, clean_query))
+                    or drawing.followup(message, ctx, clean_query, addressed=directed)):
                 if turns is not None:
                     turns.claim(message)
                 return
@@ -1126,14 +1129,13 @@ class Plugin:
                     return
             else:
                 if (action.mode in ("create", "edit") and recent_job and
-                        image_input is None and drawing.followup(message, ctx, clean_query, addressed=True, can_revise=True,
-                                                  cold=self.cold)):
+                        image_input is None and drawing.followup(message, ctx, clean_query, addressed=True, can_revise=True)):
                     return
                 edit_job = (recent_job if action.mode == "edit" and recent_job and
                             (source == "image_follow" or EDIT_HINT.search(clean_query)) and
                             not message.data.get("quote") else None)
                 drawing.request(message, ctx, clean_query, mode=action.mode,
-                                         previous_prompt=action.previous_prompt, cold=self.cold, edit_job=edit_job)
+                                         previous_prompt=action.previous_prompt, edit_job=edit_job)
                 return
         if (not checked_status and not frame_plan and eligible and not chat_answer and self._wait is not None and
                 self._wait.followup(message, ctx, clean_query, addressed=directed)):
@@ -1315,7 +1317,7 @@ class Plugin:
     def _reply_once(self, message, ctx, clean_query, game, **callbacks):
         if self._slow is not None and self._slow.stopped.is_set():
             return
-        if self.cold is not None and self.cold.active(message):
+        if cold_active(ctx, message):
             return  # 本轮排队期间设置了冷处理。
         turn = ReplyTurn(self, message, ctx, clean_query, game, **callbacks)
         # 引用不同图片时，相同文字也可以是两个问题，按原消息与引用目标一起去重。

@@ -27,7 +27,7 @@ from wxbot_framework.messaging.message import IdentifiedSubmission
 from wxbot_framework.messaging.text_receipts import PendingText
 from wxbot_framework.recent_images import ImageRecord, QuotedImage, RECENT_IMAGES, READY
 from plugins._shared import image_choice
-from plugins._shared.availability import enabled
+from plugins._shared.availability import cold_active, enabled
 from plugins._shared.image_choice import ImageChoice
 from plugins._shared.images import EDIT_HINT, MAX_REFERENCES, PROGRESS_WORDS
 from .portraits import MissingPortrait
@@ -564,7 +564,7 @@ class ImageReply:
         except SnapshotExpired:
             return False
 
-    def use_waiting_input(self, item, message, ctx, text, action, *, cold=None):
+    def use_waiting_input(self, item, message, ctx, text, action):
         if not item or item.relation == "unbound" or not self.waiting_is_current(item, message, ctx):
             diag.emit("image.consume", status="stale")
             return "no_longer_waiting", None
@@ -596,10 +596,10 @@ class ImageReply:
                 if asset.status != READY or item.kind != "等可选人物资料":
                     return "missing_required_input", None
                 portrait = (job.portrait_question.name, asset.record)
-                queued = self.request(message, ctx, job.prompt, cold=cold, prior=job, supplement=text, portrait_answer=portrait,
+                queued = self.request(message, ctx, job.prompt, prior=job, supplement=text, portrait_answer=portrait,
                                       image_quote=asset, waiting_question=item.question)
             else:
-                queued = self.request(message, ctx, job.prompt, cold=cold, prior=job, supplement=text, image_quote=asset)
+                queued = self.request(message, ctx, job.prompt, prior=job, supplement=text, image_quote=asset)
             return ("queued" if queued else "not_queued"), None
         if action == "status" and job:
             return ("status" if self.status(message, ctx, text, known_job=job) else "no_longer_waiting"), None
@@ -615,7 +615,7 @@ class ImageReply:
                     return "no_longer_waiting", None
             if action == "replace":
                 independent = replace(message, data={**message.data, "quote": {}})
-                queued = self.request(independent, ctx, text, mode="replace", cold=cold,
+                queued = self.request(independent, ctx, text, mode="replace",
                                       recovery_epoch=item.question.epoch)
                 return ("queued" if queued else "not_queued"), None
             if action == "cancel":
@@ -634,7 +634,7 @@ class ImageReply:
                 return "incompatible", None
             if item.kind != "等可选人物资料":
                 return "missing_required_input", None
-            queued = self.request(message, ctx, job.prompt, cold=cold, prior=job, supplement=text,
+            queued = self.request(message, ctx, job.prompt, prior=job, supplement=text,
                                   portrait_answer=(choice.person, None), waiting_question=item.question)
             return ("queued" if queued else "not_queued"), None
         recovery_refs = ()
@@ -657,7 +657,7 @@ class ImageReply:
             return "missing_required_input", None
         # When the answer provides or explicitly changes source material, the regular image
         # planner revalidates actual available files and preserves mandatory references.
-        queued = self.request(message, ctx, job.prompt, cold=cold, prior=job, supplement=text,
+        queued = self.request(message, ctx, job.prompt, prior=job, supplement=text,
                               waiting_question=item.question, recovery_refs=recovery_refs)
         return ("queued" if queued else "not_queued"), None
 
@@ -701,7 +701,7 @@ class ImageReply:
                         ctx.members.message_id(original), mode)
         return replace(message, data=data), prompt, mode
 
-    def archive_followup(self, message, ctx, text, *, cold=None):
+    def archive_followup(self, message, ctx, text):
         if not re.fullmatch(r"(?:(?:用|就用|都用)?(?:库里|档案库里|照片库里)(?:的|面的)?(?:照片|档案照)?"
                             r"|都用上|用.{1,32}的档案照)[啊呀吧。！!]*", text.strip()):
             return False
@@ -721,10 +721,10 @@ class ImageReply:
                 pass
         except SnapshotExpired:
             return False
-        self.request(message, ctx, job.prompt, cold=cold, prior=job, supplement=text)
+        self.request(message, ctx, job.prompt, prior=job, supplement=text)
         return True
 
-    def followup(self, message, ctx, text, *, addressed=False, can_revise=False, cold=None):
+    def followup(self, message, ctx, text, *, addressed=False, can_revise=False):
         if not enabled(ctx, message, "tools.image") or message.is_self or not text or len(text) > 2000:
             return False
         key = message.session_id, message.chat_id, message.sender_id
@@ -744,7 +744,7 @@ class ImageReply:
         if quote_added:
             if job.stage == "needs_input" and (not job.question_text or time.monotonic() >= job.clarification_until):
                 return False
-            self.request(message, ctx, job.prompt, cold=cold, prior=job)
+            self.request(message, ctx, job.prompt, prior=job)
             return True
         if job.stage == "needs_input":
             if not job.question_text or time.monotonic() >= job.clarification_until:
@@ -773,7 +773,7 @@ class ImageReply:
                     return False
                 if action in ("new", "replace") or not text:
                     return False
-                result, _ = self.use_waiting_input(item, message, ctx, text, action, cold=cold)
+                result, _ = self.use_waiting_input(item, message, ctx, text, action)
                 return result in ("queued", "waiting", "cancel", "status")
             if picture:
                 missing_picture = (job.portrait_question or job.material_question
@@ -796,7 +796,7 @@ class ImageReply:
                 record = RECENT_IMAGES.quoted(message.chat_id, svrid=quote.get("svrid") or "",
                                               md5=quote.get("image_md5") or "", members=ctx.members)
                 if record is not None:
-                    self.request(message, ctx, job.prompt, cold=cold, prior=job, supplement=text,
+                    self.request(message, ctx, job.prompt, prior=job, supplement=text,
                                  portrait_answer=(job.portrait_question.name, record))
                 return True
         elif can_revise and active and job.stage in ("queued", "reference", "planning", "submitting", "waiting"):
@@ -816,10 +816,10 @@ class ImageReply:
                 return False
         else:
             return False
-        self.request(message, ctx, job.prompt, cold=cold, prior=job, supplement=text)
+        self.request(message, ctx, job.prompt, prior=job, supplement=text)
         return True
 
-    def portrait_upload(self, message, ctx, *, cold=None):
+    def portrait_upload(self, message, ctx):
         if not enabled(ctx, message, "tools.image") or message.is_self or message.image_status != READY:
             return
         with self._lock:
@@ -860,15 +860,15 @@ class ImageReply:
             return
         _trace_related("image.upload", job, reason="bound",
                   target_ref=locator(record.path), edge="consumes")
-        self.request(replace(job.message, received_at=message.received_at), ctx, job.prompt, cold=cold, prior=job,
+        self.request(replace(job.message, received_at=message.received_at), ctx, job.prompt, prior=job,
                      supplement="已补发照片", portrait_answer=(job.portrait_question.name, record),
                      waiting_question=question, recovery_refs=(number, record.native_message_id))
 
-    def request(self, message, ctx, prompt, *, mode="command", cold=None, prior=None, supplement="", previous_prompt="",
+    def request(self, message, ctx, prompt, *, mode="command", prior=None, supplement="", previous_prompt="",
                 edit_job=None, portrait_answer=None, raw_create=False, recovery_epoch=None, recovery_refs=(),
                 image_quote=None, waiting_question=None):
         if (not enabled(ctx, message, "tools.image") or message.is_self or self.stopped.is_set()
-                or cold is not None and cold.active(message)):
+                or cold_active(ctx, message)):
             return
         try:
             snapshot = ctx.members.conversation_snapshot(message)
@@ -890,7 +890,7 @@ class ImageReply:
         def guard():
             with ctx.response_guard(snapshot, personality):
                 if (self.stopped.is_set() or not enabled(ctx, message, "tools.image") or
-                    (cold is not None and cold.active(message)) or
+                    cold_active(ctx, message) or
                     (callable(current) and not current(message.chat_id,accepted_epoch,refs,
                                                         strict=bool(job and job.read_recovered),
                                                         incomplete=bool(job and job.references)))):

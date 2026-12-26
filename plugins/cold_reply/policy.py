@@ -5,14 +5,12 @@ from math import ceil
 from time import time
 
 from wxbot_framework.account import validate_account
-from wxbot_framework.conversation.cold_state import FEATURE, active
+from wxbot_framework.conversation.cold_state import FEATURE, LIST_COMMAND, active
 from wxbot_framework.conversation.members import SnapshotExpired
 from wxbot_framework.conversation.summary import split_text
 from wxbot_framework.integrations.llm import LLMError
 
 
-COMMAND = "/冷处理"
-LIST_COMMAND = "/冷处理列表"
 INTERVAL = 600
 USAGE = "用法：/冷处理 <@群友|M序号|微信ID> <30m|2h|0m>"
 SYSTEM = """你正在冷处理这位群友。抓住对方原话里最欠吐槽的地方，像群里忍够了的人，直接刺回去一句。只加个「您」、喊声「大佛」或把问题推回去，劲儿都太轻。
@@ -25,10 +23,9 @@ SYSTEM = """你正在冷处理这位群友。抓住对方原话里最欠吐槽�
 
 
 class ColdReply:
-    def __init__(self, members, room_state, *, ctx=None):
+    def __init__(self, members, room_state):
         self.members = members
         self.room_state = room_state
-        self.ctx = ctx
 
     def command(self, message, ctx, command, args):
         if not self.members.is_admin(message.sender_id):
@@ -102,8 +99,7 @@ class ColdReply:
         return "\n".join(lines)
 
     def active(self, message):
-        from plugins._shared.availability import enabled
-        return enabled(self.ctx, message, "chat.cold") and active(self.room_state, message, now=time())
+        return active(self.room_state, message, now=time())
 
     def reply(self, message, ctx, query, ensure_running):
         state = self.room_state.get(message.chat_id, FEATURE) or {}

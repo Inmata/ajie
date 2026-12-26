@@ -8,3 +8,8 @@ def room_enabled(ctx, room, name):
 
 def enabled(ctx, message, name):
     return room_enabled(ctx, message.chat_id, name)
+
+
+def cold_active(ctx, message):
+    with ctx.service("chat.cold", message.chat_id) as cold:
+        return cold is not None and cold.active(message)

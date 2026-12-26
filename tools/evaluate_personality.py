@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from plugins.mention_chat.cold_reply import SYSTEM as COLD_SYSTEM
+from plugins.cold_reply.policy import SYSTEM as COLD_SYSTEM
 from plugins._shared.voice import VOICE_PROMPT, voice_reply_format
 from wxbot_framework.conversation.dialogue import Dialogue, SYSTEM
 from wxbot_framework.conversation.members import ConversationSnapshot

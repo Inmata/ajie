@@ -118,9 +118,9 @@ class FeatureTests(TestCase):
         h = self.h
         plugin, ctx = h.f.plugin, h.f.ctx
         songs, voice = Mock(), Mock()
-        bind_media(ctx, songs=songs, voice=voice)
-        plugin.cold = Mock()
-        plugin.cold.active.return_value = False
+        cold = Mock()
+        cold.active.return_value = False
+        bind_media(ctx, songs=songs, voice=voice, cold=cold)
         for command in (IMAGE_COMMAND+" 画小熊", "/点歌", "/想听清单", VOICE_READ_COMMAND+" 你好",
                         COLD_COMMAND+" 甲 5m"):
             plugin.on_message(h.f.message(command), ctx)
@@ -129,7 +129,7 @@ class FeatureTests(TestCase):
         self.assertFalse(h.f.backend.images)
         self.assertFalse(songs.mock_calls)
         self.assertFalse(voice.mock_calls)
-        self.assertFalse(plugin.cold.mock_calls)
+        self.assertFalse(cold.mock_calls)
         self.assertFalse(h.model.plan_inputs)
         self.allowed.add("media.song")
         plugin.on_message(h.f.message("/想听清单"), ctx)
