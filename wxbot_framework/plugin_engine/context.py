@@ -237,14 +237,17 @@ class PluginContext:
     def _receipt(self, message, kind, *, text="", path=None, source_id=0, revision=0):
         purpose = DELIVERY_PURPOSE.get()
         piece = CURRENT_PIECE.get()
+        members = self._members
+        persist = members is not None and members.history_enabled and message.chat_id in members.groups
 
         def record(result):
             boundary = monotonic_ns()
             budget = CURRENT.get()
             if result and budget is not None and purpose == "answer":
                 budget.submitted()
-            members = self._members
-            if members is None or message.chat_id not in members.groups:
+            if isinstance(result, PendingText) and not result:
+                result.bind_piece(piece)
+            if not persist:
                 return
             room = message.chat_id
             try:
@@ -276,7 +279,6 @@ class PluginContext:
                 emit("backend_receipt", **delivery, status=status, boundary_ns=boundary,
                      client_message_id=native_id if isinstance(native_id, str) else None)
                 if isinstance(result, PendingText) and not result:
-                    result.bind_piece(piece)
                     def confirmed():
                         confirmation = monotonic_ns()
                         try:
@@ -297,8 +299,8 @@ class PluginContext:
         def metadata():
             budget = CURRENT.get()
             source = source_id or (budget.source_id if budget is not None else 0)
-            if not source and self._members is not None:
-                source = self._members.message_id(message) or 0
+            if not source and persist:
+                source = members.message_id(message) or 0
             return source, str(path) if kind == "image" else text
         record._outbound_metadata = metadata
         record._diagnostic_scope = getattr(message, "trace_scope", None)

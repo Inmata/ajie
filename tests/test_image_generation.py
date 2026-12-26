@@ -30,6 +30,8 @@ from wxbot_framework.conversation.status_replies import StatusReplies
 from wxbot_framework.integrations.jev import JevError
 from wxbot_framework.integrations.llm import LLMClient, LLMConnectionError, LLMContentBlocked, LLMError
 from wxbot_framework.integrations.reply_budget import CURRENT
+from wxbot_framework.integrations.reply_measure import DELIVERY_PURPOSE
+from wxbot_framework.messaging.text_receipts import PendingText, TextNotSubmitted
 from wxbot_framework.integrations.magpie_images import MagpieImages
 from wxbot_framework.integrations.magpie_tools import MagpieTools, MagpieToolsToolError, MagpieToolsUnavailableError
 from wxbot_framework.memory.knowledge import KnowledgeStore
@@ -351,6 +353,73 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertIn("没有拿到图片", self.backend.texts[-1][1])
         self.assertIn("远端结果未知", self.backend.texts[-1][1])
         self.assertEqual(self.backend.images, [])
+
+    def clarification_after_receipt(self, *args, **kwargs):
+        self.wait_for(lambda: bool(self.backend.texts) and not self.plugin._status.busy())
+        return {"澄清问题": "这张卡片要画哪位群友？"}
+
+    def test_accepted_image_with_no_usable_question_reports_pause_once(self):
+        pending = PendingText(ROOM, "好，我来做这张群友卡片。", (), time.monotonic())
+
+        def write(system, user, **kwargs):
+            facts = json.JSONDecoder().raw_decode(user)[0]["实际状态"]
+            if "生图受理" in facts:
+                return pending.content
+            if "待确认" in facts:
+                pending.confirm()
+            raise LLMConnectionError("离线模拟")
+
+        roles = []
+        send = self.backend.send_text
+
+        def record(room, text):
+            roles.append(DELIVERY_PURPOSE.get())
+            result = send(room, text)
+            return pending if DELIVERY_PURPOSE.get() == "progress" else result
+
+        self.backend.send_text = record
+        message = self.message("/生图 帮我做张群友卡片", data={"native_message_id": "8976100000012"})
+        with (patch.object(self.ctx._llm, "complete_json", side_effect=self.clarification_after_receipt),
+              patch.object(self.ctx._llm, "complete_text", side_effect=write)):
+            self.plugin.on_message(message, self.ctx)
+            self.wait_done()
+            self.plugin.on_message(message, self.ctx)
+            self.wait_done()
+        self.assertEqual(roles, ["progress", "status"])
+        self.assertIn("没画", self.backend.texts[-1][1])
+        self.assertNotRegex(self.backend.texts[-1][1], "哪位群友|离线模拟")
+        task = self.drawing.recent_task(message)
+        self.assertEqual(task.stage, "needs_input")
+        self.assertIsNone(task.question)
+        self.assertFalse(self.server.calls)
+        self.assertFalse(self.backend.images)
+
+    def test_missing_question_receipt_only_reports_a_proven_non_submission(self):
+        pending = PendingText(ROOM, "这张卡片要画哪位群友？", (), time.monotonic())
+        send = self.backend.send_text
+        for index, result in enumerate((pending, False, TextNotSubmitted("忙碌"))):
+            with self.subTest(result=type(result).__name__):
+                self.backend.texts.clear()
+                attempts = []
+
+                def deliver(room, text):
+                    if "哪位群友" in text:
+                        attempts.append(text)
+                        return result
+                    return send(room, text)
+
+                message = self.message("/生图 帮我做张群友卡片", sender=f"wxid_member{index}")
+                with (patch.object(self.ctx._llm, "complete_json", side_effect=self.clarification_after_receipt),
+                      patch.object(self.backend, "send_text", side_effect=deliver)):
+                    self.plugin.on_message(message, self.ctx)
+                    self.wait_done()
+                self.assertEqual(len(attempts), 1)
+                self.assertEqual(len(self.backend.texts), 2 if isinstance(result, TextNotSubmitted) else 1)
+                if result is pending:
+                    pending.confirm()
+                    self.assertIn("哪位群友", self.drawing.recent_task(message).question_text)
+        self.assertFalse(self.server.calls)
+        self.assertFalse(self.backend.images)
 
     def test_new_image_request_delivers_one_model_written_receipt(self):
         for text, wording in (("@机器人\u2005画一只小狗", "行，接下啦。"),
@@ -1852,6 +1921,8 @@ class ImageGenerationTests(unittest.TestCase):
             self.wait_done()
         self.assertEqual(self.server.calls, [])
         self.assertIn("未提交图片生成", self.backend.texts[-1][1])
+        notice, = [call for call in self.ctx._llm.calls if "结果" in call["实际状态"]]
+        self.assertEqual(notice["群友原话"], "")
 
     def test_only_requester_can_quote_the_question_to_continue_the_same_task(self):
         self.bind_text_question()

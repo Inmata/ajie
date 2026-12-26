@@ -20,6 +20,10 @@ from .turns import CLARIFICATION_SECONDS, FOLLOW_SECONDS, judge_turn, turn_key
 from .utterance import Interjected
 
 
+BLOCKED_NOTICE = "刚才那条触发了内容过滤，我没法回答。"
+MODEL_ERROR_NOTICE = "刚才没能写出回复，你这条我还没答上。"
+
+
 def timeout_reason(stage):
     if stage in ("写回复", "点名后的文字答复"):
         return "刚才写回复超时了，这条我没答上。"
@@ -31,7 +35,7 @@ def _failure_notice(budget, reason):
     if state.notice != "submitted" and not state.expected:
         return ""
     if state.reason == "blocked":
-        return "刚才那条触发了内容过滤，我没法回答。"
+        return BLOCKED_NOTICE
     if budget.research_started is not None:
         if state.reason == "expired":
             return "翻群里的记录超时了，我还没查完。"
@@ -507,7 +511,7 @@ class ReplyWait:
                 elif outcome == "timeout":
                     reason = timeout_reason(budget.stage)
                 elif outcome == "model_error":
-                    reason = "刚才没能写出回复，你这条我还没答上。"
+                    reason = MODEL_ERROR_NOTICE
                 draft = budget.ready
                 # 发送入口可能正在等待后端回执，截止时不能再交付一次同稿。
                 if (blocked or budget.attempted or budget.sending or budget.sent

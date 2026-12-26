@@ -11,8 +11,9 @@ from wxbot_framework import diagnostics as diag
 from wxbot_framework.conversation import foreground_trace as trace
 from wxbot_framework.integrations.reply_measure import emit
 from wxbot_framework.conversation.slow_replies import SlowReplies
+from wxbot_framework.conversation.outbound import native_key
 from wxbot_framework.conversation.public_search import is_open_lookup
-from wxbot_framework.conversation.reply_wait import ReplyWait
+from wxbot_framework.conversation.reply_wait import BLOCKED_NOTICE, MODEL_ERROR_NOTICE, ReplyWait, timeout_reason
 from wxbot_framework.conversation.preview import history_preview
 from wxbot_framework.conversation.status_replies import StatusReplies
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget, ReplyExpired
@@ -433,7 +434,10 @@ class Plugin:
             question = self._clean_query(message, source)
             if asks_for_silence(question) or not (question or message.data.get("quote")):
                 return
-            self._schedule(turn_key(message), lambda: self._current_message(message, ctx, question))
+            number = native_key(message.data.get("native_message_id"))
+            if number and not self.frame_cache.claim((self.members.account, message.chat_id, message.sender_id, number)):
+                return
+            self._schedule(turn_key(message), lambda: self._current_message(message, ctx, question, number))
             return
         if message.is_image:
             if not cold_at_receipt:
@@ -620,28 +624,47 @@ class Plugin:
                     on_full()
                 turn.close()
 
-    def _current_message(self, message, ctx, question):
+    def _current_message(self, message, ctx, question, number):
         """关掉群聊历史时，模型只接本条文本和微信随附的明文引用。"""
         yield
         self._ensure_running()
         persona = ctx.personality(message)
-        guard = lambda: self._delivery_guard(message, ctx.personality_guard, persona)
+        sources = {number, native_key((message.data.get("quote") or {}).get("svrid"))} - {""}
+
+        @contextmanager
+        def guard():
+            with self._delivery_guard(message, ctx.personality_guard, persona):
+                if sources and not self.members.turns.recovery_current(message.chat_id, 0, sources, strict=False):
+                    raise SnapshotExpired("提问或引用已撤回")
+                yield
+
         budget = ReplyBudget(message.received_at, reply_seconds(question))
         quote, missing = resolve_reply_quote(message.data.get("quote"), lambda _: None)
         name = self.members.at_display_name(message.sender_id, message.chat_id) or "群友"
         snapshot = ConversationSnapshot(message.chat_id, "", 0, name, (), question)
         token = CURRENT.set(budget)
         try:
+            with guard():
+                pass
             with budget.work("写回复", budget.answer_until):
                 model = ctx.llm_for(message, personality=persona, for_reply=True)
                 answer = Dialogue(model).reply(snapshot, quote=quote, detail=wants_detail(question),
                     turn_context="本群未开启历史记录。本轮仅能读当前消息和随附的引用文字，没有查过历史或使用工具。" + missing)
             speak(answer, tier=QA, byte_budget=1023 - len(("@" + name + "\u2005\n").encode()),
                   send_at=lambda part: ctx.reply_at(message, part, display_name=name, delivery_guard=guard))
+        except SnapshotExpired:
+            return
         except (LLMError, ReplyExpired) as error:
             ctx.logger.info("本轮独立对话未取得正文：%s", type(error).__name__)
-            self._status.submit(message, ctx, {"结果": "这次未能生成可发出的答复"},
-                                personality=persona, guard=guard, question=question, final=True)
+            blocked = isinstance(error, LLMContentBlocked)
+            if blocked:
+                reason = BLOCKED_NOTICE
+            elif isinstance(error, (LLMTimeoutError, ReplyExpired)):
+                reason = timeout_reason(budget.stage)
+            else:
+                reason = MODEL_ERROR_NOTICE
+            self._status.submit(message, ctx, {"结果": reason}, personality=persona, guard=guard,
+                                question="" if blocked else question, final=True, failure_notice=reason)
         finally:
             CURRENT.reset(token)
             budget.close()
@@ -896,7 +919,6 @@ class Plugin:
                     if self._advance_turn(turns, turn, ctx):
                         if active_budget is not None:
                             active_budget.revise()
-                            from wxbot_framework.conversation.outbound import native_key
                             number = native_key(turn.message.data.get("native_message_id"))
                             if number:
                                 active_budget.recovery_sources.add(number)
@@ -941,7 +963,6 @@ class Plugin:
         # 引用不同图片时，相同文字也可以是两个问题，按原消息与引用目标一起去重。
         identity = clean_query
         if native_reply(message):
-            from wxbot_framework.conversation.outbound import native_key
             identity = (native_key(message.data["quote"]["svrid"]),
                         native_key(message.data.get("native_message_id")) or clean_query)
         key = (message.session_id, message.chat_id, message.sender_id, identity)

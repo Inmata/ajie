@@ -24,7 +24,7 @@ from wxbot_framework.integrations.magpie_tools import MagpieToolsError, MagpieTo
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget
 from wxbot_framework.messaging.mentions import addressed_elsewhere, strip_at_labels
 from wxbot_framework.messaging.message import IdentifiedSubmission
-from wxbot_framework.messaging.text_receipts import PendingText
+from wxbot_framework.messaging.text_receipts import PendingText, TextNotSubmitted
 from wxbot_framework.recent_images import ImageRecord, QuotedImage, RECENT_IMAGES, READY
 from plugins._shared import image_choice
 from plugins._shared.availability import cold_active, enabled
@@ -240,13 +240,19 @@ class ImageReply:
 
         def send_status(message, text, *, delivery_guard):
             reserved = False
+
+            def confirmed():
+                with self._lock:
+                    job.feedback_sent = True
+                    if receipt_deadline is not None:
+                        job.progress_sent = True
+
             @contextmanager
             def reserve():
                 nonlocal reserved
                 with delivery_guard():
                     if once and job.feedback_receipt is not None:
                         job.feedback_receipt.check_report()
-                        job.feedback_sent |= job.feedback_receipt.confirmed
                     if once and (job.feedback_sent or (job.feedback_sending and not reserved)):
                         raise SnapshotExpired("生图任务已向群友应声")
                     job.feedback_sending = reserved = True
@@ -267,11 +273,10 @@ class ImageReply:
                                 trace_ref=job.trace_ref if _same_scope(job) else None,
                                 trace_root=diag.current_root(), trace_scope=diag.current_scope())
                     elif result:
-                        job.feedback_sent = True
-                        if receipt_deadline is not None:
-                            job.progress_sent = True
+                        confirmed()
                     elif isinstance(result, PendingText):
                         job.feedback_receipt = result
+                        result.on_confirmation(confirmed)
 
         recent = ()
         if receipt_deadline is not None:
@@ -281,7 +286,7 @@ class ImageReply:
         self._status.submit(message, ctx, facts, personality=job.personality, guard=guard, question=question,
                             receipt_deadline=receipt_deadline, send_status=send_status, final=final, recent=recent,
                             source_id=ctx.members.message_id(message),
-                            failure_notice=job.failure if final and job.progress_sent else "")
+                            failure_notice=facts["结果"] if final and job.progress_sent else "")
 
     def _sync_observed(self,job):
         # Send guards take the member/DB lock before the image lock. Never call SQLite
@@ -1212,9 +1217,10 @@ class ImageReply:
         except (MagpieToolsError, OSError, ValueError, TimeoutError, RuntimeError) as error:
             job.ctx.logger.warning("生图失败：task=%s stage=%s remote=%s error=%s",
                                    job.filename, job.stage, job.task_id, type(error).__name__)
+            blocked = isinstance(error, (MagpieImageRejectedError, LLMContentBlocked))
             diag.emit("image.error", subject=job.trace_ref, stage=job.stage, present=bool(job.task_id),
                       reason="timeout" if isinstance(error, TimeoutError) else
-                      "blocked" if isinstance(error, (MagpieImageRejectedError, LLMContentBlocked)) else
+                      "blocked" if blocked else
                       "interrupted" if isinstance(error, MagpieImageInterruptedError) else "failed")
             if job.stage == "sending":
                 job.failure = "图片已生成；提交结果未确认，已停止补发"
@@ -1236,7 +1242,8 @@ class ImageReply:
                 job.failure = "生图服务出错，未取到图片"
             job.stage = ("delivery_unknown" if job.stage == "sending" else
                          "expired" if isinstance(error, TimeoutError) else "failed")
-            self._notify(job, job.message, job.ctx, {"结果": job.failure}, stages=(job.stage,), final=True)
+            self._notify(job, job.message, job.ctx, {"结果": job.failure}, stages=(job.stage,),
+                         question="" if blocked else None, final=True)
         finally:
             self._finish(job)
             diag.emit("image.worker_end", subject=job.trace_ref, stage=job.stage, revision=len(job.revisions))
@@ -1362,6 +1369,10 @@ class ImageReply:
                     reason = ("未取得合格问句" if not text else
                               "等待发送回执" if isinstance(result, PendingText) else "发送未确认")
                     job.ctx.logger.info("生图追问未确认发出：消息=%s 原因=%s", job.source_id, reason)
+                    if job.progress_sent and (not text or isinstance(result, TextNotSubmitted)):
+                        # job.failure 仍存着待确认内容，不能把它当成已审核的问句发出。
+                        self._notify(job, job.message, job.ctx, {"结果": "这张图还有细节没问清，我先没画。"},
+                                     stages=("needs_input",), question="", final=True)
                 return
             if diag.active() and diag.current_scope():
                 diag.emit("image.plan", subject=job.trace_ref, count=len(job.plan.references),

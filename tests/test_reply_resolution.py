@@ -24,20 +24,22 @@ from wxbot_framework.conversation.slow_replies import SlowReplies
 from wxbot_framework.conversation.status_replies import StatusReplies
 from wxbot_framework.conversation.turns import turn_key
 from wxbot_framework.conversation.utterance import QA
-from wxbot_framework.integrations.llm import LLMTimeoutError
+from wxbot_framework.integrations.llm import LLMContentBlocked, LLMTimeoutError
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyDraft
 from wxbot_framework.integrations.reply_measure import DELIVERY_PURPOSE
 from wxbot_framework.messaging.text_receipts import PendingText
 from wxbot_framework.sdk import Message, PluginContext, ServiceFacade
 
 
-class ResolutionTests(TestCase):
+class DeliveryFixture(TestCase):
+    history_enabled = True
+
     def setUp(self):
         root = Path(self.enterContext(RecyclableTemporaryDirectory()))
         room = "112@chatroom"
         (root / "members.db").write_bytes(empty_database())
         config = root / "members.json"
-        config.write_text(json.dumps({"database_file": "members.db", "history_enabled": True,
+        config.write_text(json.dumps({"database_file": "members.db", "history_enabled": self.history_enabled,
                                       "daily_clear": False, "groups": {room: []}}), encoding="utf-8")
         self.members = MemberStore(config, "wxid_bot")
         self.members.initialize()
@@ -51,14 +53,7 @@ class ResolutionTests(TestCase):
         self.addCleanup(service.close)
         self.ctx = PluginContext("chat", {}, service, {"group.text.mention"}, member_store=self.members)
         self.service = service
-        self.ctx.llm_for = lambda *args, **kwargs: SimpleNamespace(complete_text=self.timeout)
-        self.status = StatusReplies(self.ctx.logger)
-        self.addCleanup(self.status.close)
         self.plugin = Plugin()
-        self.plugin.members = self.members
-        self.plugin.room_state = None
-        self.wait = self.plugin._wait = ReplyWait(self.status, delivery_guard=self.plugin._delivery_guard)
-        self.addCleanup(self.wait.close)
         self.message = Message("@机器人 请核对时间", room, sender_id="wxid_one", sequence=1, is_group=True,
                                session_id="offline", data={"at_members": ["wxid_bot"], "native_message_id": "3121"})
         self.members.record(self.message)
@@ -71,6 +66,88 @@ class ResolutionTests(TestCase):
     @staticmethod
     def timeout(*args, **kwargs):
         raise LLMTimeoutError("仅测试，禁止向群内展示")
+
+
+class CurrentMessageTests(DeliveryFixture):
+    history_enabled = False
+
+    def setUp(self):
+        super().setUp()
+        self.message = replace(self.message, text="@机器人\u2005请核对时间",
+                               data={**self.message.data, "is_at_self": True})
+        self.ctx._llm = SimpleNamespace(complete_text=self.timeout)
+        self.plugin.on_load(self.ctx)
+        self.addCleanup(self.plugin.on_unload, self.ctx)
+
+    def deliver(self, message):
+        self.plugin.on_message(message, self.ctx)
+        wait_for(lambda: not self.plugin.has_pending_callbacks())
+
+    def test_writer_and_status_timeout_close_once_without_storing_text(self):
+        self.deliver(self.message)
+        self.deliver(replace(self.message, sequence=2))
+        self.assertEqual([role for role, _ in self.calls], ["status"])
+        self.assertIn("超时", self.calls[0][1])
+        self.assertNotIn("仅测试", self.calls[0][1])
+        self.ctx._llm.complete_text = lambda *args, **kw: "周六上午。"
+        self.deliver(replace(self.message, sequence=3, data={**self.message.data, "native_message_id": "3122"}))
+        self.assertEqual(self.calls[1:], [("answer", "周六上午。")])
+        self.assertEqual(self.targets, [(self.message.chat_id, (self.message.sender_id,))] * 2)
+        for table in ("messages", "reply_receipts", "outbound_attempts"):
+            self.assertIsNone(self.members.connection().execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone())
+
+    def test_blocked_question_is_not_repeated_to_status_writer(self):
+        requests = []
+
+        def write(system, user, **options):
+            requests.append(user)
+            if len(requests) == 1:
+                raise LLMContentBlocked("仅测试")
+            return "刚才那句被过滤了。"
+
+        self.ctx._llm.complete_text = write
+        self.ctx._jev = SimpleNamespace(noul=lambda *args, **kw: [.99, .01])
+        self.deliver(self.message)
+        self.assertEqual(len(requests), 2)
+        self.assertIn("核对时间", requests[0])
+        self.assertNotIn("核对时间", requests[1])
+        self.assertEqual(self.calls, [("status", "刚才那句被过滤了。")])
+
+    def test_withdrawal_during_writing_stops_answer_and_timeout_notice(self):
+        writes = []
+        for number, timeout in (("3121", False), ("3122", True)):
+            def write(*args, **kwargs):
+                writes.append(number)
+                self.members.turns.invalidate_dialogues(self.message.chat_id, revoked_number=number)
+                if timeout:
+                    self.timeout()
+                return "周六上午。"
+
+            self.ctx._llm.complete_text = write
+            self.deliver(replace(self.message, data={**self.message.data, "native_message_id": number}))
+            self.assertEqual(self.calls, [])
+        self.assertEqual(writes, ["3121", "3122"])
+
+    def test_delayed_confirmation_keeps_the_piece_in_memory_only(self):
+        pending = PendingText(self.message.chat_id, "周六上午。", (self.message.sender_id,), self.message.received_at)
+        self.backend.send_at_text = lambda *args: pending
+        self.assertIs(self.ctx.reply_at(self.message, pending.content), pending)
+        self.assertIsNotNone(pending.piece)
+        pending.confirm()
+        self.assertTrue(pending.confirmed)
+        self.assertIsNone(self.members.connection().execute("SELECT 1 FROM reply_receipts LIMIT 1").fetchone())
+
+
+class ResolutionTests(DeliveryFixture):
+    def setUp(self):
+        super().setUp()
+        self.ctx.llm_for = lambda *args, **kwargs: SimpleNamespace(complete_text=self.timeout)
+        self.status = StatusReplies(self.ctx.logger)
+        self.addCleanup(self.status.close)
+        self.plugin.members = self.members
+        self.plugin.room_state = None
+        self.wait = self.plugin._wait = ReplyWait(self.status, delivery_guard=self.plugin._delivery_guard)
+        self.addCleanup(self.wait.close)
 
     def accept(self, *, expected=True):
         return self.wait.accept(self.message, self.ctx, 90, expected=expected)
