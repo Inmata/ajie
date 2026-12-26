@@ -350,7 +350,7 @@ class PersonaDeriver:
                 with self.members.database.lock:
                     revision = self.members.persona_revision(room)
                     generation = self._generation(room)
-            result = self._build(room, dry_run=dry_run)
+            result = self.summarize(room, *self.sample(room), dry_run=dry_run)
             if not dry_run:
                 self._commit(room, result, revision, generation, source)
         finally:
@@ -385,15 +385,20 @@ class PersonaDeriver:
                 return
             raise
 
-    def _build(self, room, *, dry_run):
+    def sample(self, room):
+        """读取本群素材，管理台可在模型请求期间释放实例和数据库。"""
         messages = collect_messages(self.members, room, days=self.days, limit=self.limit)
+        try:
+            return messages, member_names(self.members, room) if messages else set()
+        except PersonaNamesUnavailable as error:
+            logger.warning("人格补充成员名单读取失败，本次不归纳：room=%s error=%s", room, error)
+            return messages, None
+
+    def summarize(self, room, messages, names, *, dry_run):
         result = PersonaResult("no_messages", message_count=len(messages))
         if not messages:
             return result
-        try:
-            names = member_names(self.members, room)
-        except PersonaNamesUnavailable as error:
-            logger.warning("人格补充成员名单读取失败，本次不归纳：room=%s error=%s", room, error)
+        if names is None:
             result.status = "names_failed"
             return result
         result.stats = redact_statistics(statistics(messages), names)

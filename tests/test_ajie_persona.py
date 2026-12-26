@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest.mock import patch
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
@@ -33,6 +34,41 @@ class PersonaMemoryTests(unittest.TestCase):
 
     def change(self, revision, op, **payload):
         return self.call("change_room_persona", op=op, revision=revision, **payload)
+
+    def test_preview_filters_a_single_group_and_leaves_current_persona_untouched(self):
+        self.call("person", op="bind", wxid=fixture.FRIEND, name="小枣")
+        with self.m.runtime.knowledge(ROOM) as kb:
+            for i, (room, body) in enumerate(((ROOM, "小枣来下棋"), (OTHER, "山上的风筝")), 1):
+                kb.members.record(Message(body, room, sender_id=fixture.FRIEND, is_group=True,
+                                          session_id="local", sequence=i))
+        before = self.call("room_persona")
+        with (patch("wxbot_framework.integrations.llm.LLMClient.complete_json",
+                   return_value={"topics": ["棋局", "小枣"], "rhythm": "爱讨论棋谱"}) as write,
+                patch("wxbot_framework.integrations.jev.JevClient.noul",
+                      side_effect=lambda state, qs: [0.0] * len(qs))):
+            preview = self.call("preview_room_persona", revision=before["revision"])
+            write.assert_called_once()
+            payload = json.loads(write.call_args.args[1])
+            self.assertEqual(payload["message_count"], 1)
+            self.assertNotIn("风筝", str(payload))
+            self.assertNotIn("小枣", str(payload))
+            self.assertEqual(preview["count"], 1)
+            self.assertIn("棋谱", preview["text"])
+            self.assertNotIn("小枣", preview["text"])
+            self.assertEqual(before, self.call("room_persona"))
+            self.assertFalse(self.host.receiver.messages)
+            self.change(before["revision"], "save", text=preview["text"])
+            with self.assertRaisesRegex(ValueError, "变化"):
+                self.call("preview_room_persona", revision=before["revision"])
+            write.assert_called_once()
+
+    def test_preview_needs_this_groups_history_before_it_calls_any_model(self):
+        with self.assertRaisesRegex(ValueError, "没有.*发言"):
+            self.call("preview_room_persona", revision=self.call("room_persona")["revision"])
+        self.host.save({"members.history_enabled": False})
+        with self.assertRaisesRegex(ValueError, "记录"):
+            self.call("preview_room_persona", revision=0)
+        self.assertFalse(self.host.target.inputs)
 
     def test_versions_keep_previous_text_and_relationships_across_restarts(self):
         creator = self.call("person", op="bind", wxid=fixture.OWNER, name="小松")["id"]

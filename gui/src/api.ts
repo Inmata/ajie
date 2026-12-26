@@ -185,6 +185,7 @@ type Inputs = {
   install: {path: string; trusted: true; name?: string}
   chat: {text: string; history: ChatLine[]}
   room_persona: {room: string}
+  preview_room_persona: {room: string; revision: number}
   change_room_persona: {room: string; revision: number} & PersonaChange
   room_voice: {room: string}
   change_room_voice: {room: string; voice: string | null}
@@ -214,6 +215,7 @@ type Outputs = {
   memories: {items: Memory[]}
   memory_detail: MemoryDetail
   room_persona: RoomPersona
+  preview_room_persona: {text: string; count: number; kept: number}
   change_room_persona: {version: number}
   room_voice: RoomVoice
   change_room_voice: RoomVoice

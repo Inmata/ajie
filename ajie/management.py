@@ -23,6 +23,7 @@ EVENTS = {
     "test_model": "测试模型", "avatar": "更新头像", "backup": "备份实例", "restore": "恢复备份",
     "migrate": "迁移数据", "learn": "请求后台学习", "person": "维护人物", "cancel": "取消任务",
     "forget_memory": "停用记忆", "edit_memory": "修订记忆", "persona_import": "导入人格",
+    "preview_room_persona": "试生成群人格",
     "restore_memory": "恢复记忆", "change_room_persona": "更新群人格", "change_room_voice": "更新群音色",
     "persona_export": "导出人格", "export_diagnostics": "导出诊断包",
 }
@@ -218,6 +219,8 @@ class Management:
                 result = extensions.operate(rt, action, body)
                 self._source = None
                 return result
+        if action == "preview_room_persona":
+            return community.preview_room_persona(rt, body)
         if action in ("people", "person", "memories", "memory_detail", "edit_memory", "forget_memory",
                       "restore_memory", "room_persona", "change_room_persona", "room_voice", "change_room_voice"):
             return community.operate(rt, action, body)

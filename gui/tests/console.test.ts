@@ -544,6 +544,31 @@ it('群人格展示生效文本，回退后仍能切回原版本，编辑只保�
   expect(calls('save')).toHaveLength(0)
 })
 
+it('试生成群人格要先确认发送范围，结果只写入草稿，取消后原版本不变', async () => {
+  state.config['members.history_enabled'] = true
+  state.config['memory.persona_days'] = 5
+  respond = data => data.action === 'preview_room_persona'
+    ? {text: '爱聊棋局', count: 26, kept: 2}
+    : {version: 1, revision: 3, supplement: '常聊天文', versions: [], max_chars: 400}
+  await mount()
+  await click('人格与试聊')
+  await click('各群人格与历史版本')
+  await click('试生成补充')
+  expect(page()).toContain('近 5 天')
+  expect(page()).toContain('学习模型')
+  await click('取消', 'dialog:last-of-type')
+  expect(calls('preview_room_persona')).toHaveLength(0)
+  await click('试生成补充')
+  await click('确认试生成')
+  expect(calls('preview_room_persona')).toEqual([{action: 'preview_room_persona', room: roomId, revision: 3}])
+  expect(element<HTMLTextAreaElement>('#room-persona').value).toBe('爱聊棋局')
+  expect(page()).toContain('参考 26 条发言')
+  expect(button('试生成补充').disabled).toBe(true)
+  await click('取消修改')
+  expect(element<HTMLTextAreaElement>('#room-persona').value).toBe('常聊天文')
+  expect(calls('change_room_persona')).toHaveLength(0)
+})
+
 it('跨群切换时迟到的旧群人格不会替换新群草稿', async () => {
   state.groups[1]!.enabled = true
   let reply!: (body: Values) => void

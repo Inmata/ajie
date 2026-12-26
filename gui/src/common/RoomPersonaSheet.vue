@@ -14,7 +14,10 @@ const groups = computed(() => state.value.groups.filter(g => g.enabled))
 const current = computed(() => groups.value.find(g => g.id === room.value))
 const draft = ref('')
 const dirty = computed(() => !!result.value && draft.value.trim() !== result.value.supplement)
-const saving = computed(() => pending.has('change_room_persona'))
+const generating = computed(() => pending.has('preview_room_persona'))
+const saving = computed(() => pending.has('change_room_persona') || generating.value)
+const canPreview = computed(() => state.value.config['members.history_enabled'] && !state.value.config['members.daily_clear'])
+const summary = ref('')
 const labels: Record<string, string> = {manual: '管理台编辑', derived: '后台归纳', console: '手动归纳'}
 const versionName = (v: number) => v ? '第 ' + v + ' 版' : '基准人格'
 
@@ -25,7 +28,27 @@ watch(groups, list => {
   if (!current.value && list.length) room.value = list[0]!.id
 }, {immediate: true})
 watch([room, () => current.value?.id, () => state.value.account], refresh, {immediate: true})
-watch(result, value => { draft.value = value?.supplement || '' })
+watch(result, value => {
+  draft.value = value?.supplement || ''
+  summary.value = ''
+})
+
+async function preview() {
+  if (!current.value || !result.value || dirty.value || saving.value) return
+  const target = room.value
+  const revision = result.value.revision
+  const days = state.value.config['memory.persona_days']
+  if (!await ask({
+    title: '用本群的聊天试生成补充？',
+    body: '将统计「' + roomName(current.value) + '」近 ' + days + ' 天的发言，把词频和隐去已知人名的短句样本发给学习模型，再用判断服务筛查。样本仍可能包含私密内容。结果只填入草稿。',
+    ok: '确认试生成',
+  })) return
+  const next = await run('preview_room_persona', {room: target, revision}, '', false)
+  if (!next || room.value !== target) return
+  draft.value = next.text
+  summary.value = '参考 ' + next.count + ' 条发言，保留 ' + next.kept + ' 项。' +
+    (dirty.value ? '草稿可编辑，保存后生效。' : '和当前补充相同。')
+}
 
 async function close() {
   if (saving.value) return
@@ -80,13 +103,20 @@ async function change(operation: PersonaChange) {
           <p class="preserve">{{ result.prompt }}</p>
         </details>
         <form class="field" @submit.prevent="change({op: 'save', text: draft.trim()})">
-          <label for="room-persona">本群人格补充</label>
-          <textarea id="room-persona" v-model="draft" :maxlength="result.max_chars" :disabled="saving" rows="5"
+          <div class="row wrap between">
+            <label for="room-persona">本群人格补充</label>
+            <button type="button" :disabled="!canPreview || dirty || saving" @click="preview">
+              {{ generating ? '正在归纳…' : '试生成补充' }}
+            </button>
+          </div>
+          <small v-if="!canPreview">试生成需要保存聊天记录，并关闭每日清空。</small>
+          <small v-else-if="summary" role="status">{{ summary }}</small>
+          <textarea id="room-persona" v-model="draft" @input="summary = ''" :maxlength="result.max_chars" :disabled="saving" rows="5"
             placeholder="当前使用基准人格，可以在这里添加本群的习惯和说话方式。"/>
           <div class="row wrap between">
             <small>{{ draft.length }} / {{ result.max_chars }} 字</small>
             <div class="row">
-              <button v-if="dirty" type="button" :disabled="saving" @click="draft = result.supplement">取消修改</button>
+              <button v-if="dirty" type="button" :disabled="saving" @click="draft = result.supplement; summary = ''">取消修改</button>
               <button class="primary" type="submit" :disabled="!dirty || !draft.trim() || saving">保存为新版本</button>
             </div>
           </div>

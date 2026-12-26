@@ -6,11 +6,14 @@ from wxbot_framework.authorization import LOCAL_EDITOR
 from wxbot_framework.conversation.dialogue import CHAT_STYLE_PROMPT
 from wxbot_framework.conversation.members import parse_json_list
 from wxbot_framework.conversation.personality import DEFAULT_VOICE, VOICE_FEATURE, room_voice, system_with_personality
+from wxbot_framework.integrations.jev import JevClient
+from wxbot_framework.integrations.llm import LLMClient
 from wxbot_framework.integrations.media_resources import media_paths
 from wxbot_framework.integrations.voice_local import LocalVoice
-from wxbot_framework.memory.persona import MAX_TEXT_CHARS
+from wxbot_framework.memory.persona import MAX_TEXT_CHARS, PersonaDeriver
 from wxbot_framework.timeutil import format_local
 from . import VERSION
+from .settings import require_model
 
 
 def room_persona(knowledge, room):
@@ -27,6 +30,31 @@ def room_persona(knowledge, room):
                           created_at=format_local(v["created_at"], knowledge.display_timezone))
                      for v in reversed(versions)],
     }
+
+
+def preview_room_persona(runtime, body):
+    room = body.get("room")
+    with runtime.knowledge(room) as knowledge:
+        data = runtime.store.load()
+        if not data["history_enabled"] or data["daily_clear"]:
+            raise ValueError("试生成需要保存聊天记录，并关闭每日清空")
+        if knowledge.members.persona_revision(room) != body.get("revision"):
+            raise ValueError("本群人格已有变化，请刷新后再操作")
+        require_model(data)
+        path = runtime.store.path
+        deriver = PersonaDeriver(knowledge.members, LLMClient.learning_from_file(path),
+                                 JevClient.from_file(path), days=data["memory"]["persona_days"])
+        sample = deriver.sample(room)
+    result = deriver.summarize(room, *sample, dry_run=True)
+    if result.status != "dry_run":
+        raise ValueError({
+            "no_messages": "观察期内没有可用于归纳的群友发言",
+            "names_failed": "无法读取群成员名单，已停止归纳",
+            "llm_failed": "归纳失败，请检查学习模型设置",
+            "jev_failed": "筛查失败，请检查判断服务设置",
+            "empty": "本次没有筛选出合适的表达习惯",
+        }[result.status])
+    return {"text": result.data["text"], "count": result.message_count, "kept": result.kept}
 
 
 def change_room_persona(knowledge, room, body):
