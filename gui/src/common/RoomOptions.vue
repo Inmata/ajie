@@ -64,27 +64,30 @@ defineExpose({edits, dirty, error, reset: () => { edits.value = {} }})
 </script>
 
 <template>
-  <div class="stack form-area">
+  <div class="stack form-area room-options">
     <Empty v-if="!choices.length" title="还没有添加群聊" hint="添加并启用群聊后，可以在这里单独调整参数。"/>
     <template v-else>
       <div class="field">
-        <label for="options-room">选择群聊</label>
+        <div class="row between wrap">
+          <label for="options-room">选择群聊</label>
+          <small>{{ room }}</small>
+        </div>
         <select id="options-room" v-model="room" :disabled="busy">
           <option v-for="g in choices" :key="g.id" :value="g.id">
             {{ g.name }}{{ g.hint ? ' · ' + g.hint : '' }}{{ edits[g.id] ? ' · 未保存' : '' }}
           </option>
         </select>
-        <small>{{ room }}</small>
       </div>
       <p v-if="selected?.hint" class="callout">{{ selected.hint }}，仅可撤销已有的单独设置。</p>
-      <small v-else>留空跟随「插件参数」中的全局值。填入数字后本群固定使用该值，保存后自动重载。</small>
-      <div v-for="field in fields" :key="room + field.key" class="stack compact">
+      <small v-else>留空跟随全局值。填入数字只影响本群，保存后自动重载。</small>
+      <div v-for="field in fields" :key="room + field.key" class="room-option">
         <fieldset :disabled="busy || !!selected?.hint">
           <FieldInput :model-value="values[field.key] ?? ''" :field="field" hide-policy
             :placeholder="String(defaults[field.key] ?? '')" @update:model-value="change(field.key, $event)"/>
         </fieldset>
-        <div class="row between wrap">
-          <small>{{ values[field.key] == null ? '跟随全局' : '单独设置 · 全局值' }} {{ defaults[field.key] }}</small>
+        <div class="row between wrap option-state">
+          <small v-if="values[field.key] == null">跟随全局 {{ defaults[field.key] }}</small>
+          <small v-else><strong>本群单独设置</strong> · 全局 {{ defaults[field.key] }}</small>
           <button v-if="values[field.key] != null" class="link" type="button" :disabled="busy"
             :aria-label="field.label + '恢复继承'" @click="change(field.key, null)">恢复继承</button>
         </div>
@@ -92,3 +95,25 @@ defineExpose({edits, dirty, error, reset: () => { edits.value = {} }})
     </template>
   </div>
 </template>
+
+<style scoped>
+.room-options { gap: 10px; }
+.room-option { padding-top: 13px; border-top: 1px solid var(--hair); }
+.option-state { gap: 0 10px; margin-top: 5px; }
+.option-state strong { color: var(--focus); font-weight: 550; }
+.option-state .link { min-height: 25px; padding-block: 1px; }
+@container fields (min-width: 290px) {
+  .room-option :deep(.field.number) {
+    grid-template-columns: minmax(0, 1fr) 106px;
+    align-items: center;
+    gap: 4px 16px;
+  }
+  .room-option :deep(.field.number input) {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .room-option :deep(.field.number > small) { grid-column: 1; }
+}
+</style>

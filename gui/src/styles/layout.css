@@ -177,6 +177,15 @@ dialog > header { border-bottom: 1px solid var(--hair); }
 dialog > header h2 { font-size: 17px; }
 dialog > footer { border-top: 1px solid var(--hair); }
 dialog > .notice { margin: 8px var(--pad); }
+dialog > .notice:not(.error) {
+  align-self: flex-start;
+  max-width: calc(100% - 2 * var(--pad));
+  margin-block: 0 6px;
+  padding: 2px 3px 2px 10px;
+  border: none;
+  background: var(--hover);
+  box-shadow: none;
+}
 .sheet-content { overflow-y: auto; padding: var(--pad); flex: auto; overscroll-behavior: contain; }
 .sheet-content > * { flex-shrink: 0; }
 @media (max-height: 710px) {

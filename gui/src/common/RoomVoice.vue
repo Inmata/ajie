@@ -27,14 +27,16 @@ void refresh()
 </script>
 
 <template>
-  <form class="stack compact" @submit.prevent="save">
-    <h3>群音色</h3>
+  <form class="stack compact room-voice" @submit.prevent="save">
+    <div class="row between wrap">
+      <h3>群音色</h3>
+      <p v-if="result">当前 {{ result.voice }}<small> · {{ result.override ? '本群覆盖' : '继承全局默认' }}</small></p>
+    </div>
     <p v-if="error" role="alert" class="negative">{{ error }}</p>
     <button v-if="error" type="button" :disabled="busy || !!offline" @click="refresh">重新读取群音色</button>
     <p v-else-if="busy">正在读取群音色…</p>
     <template v-if="result">
-      <p>当前 {{ result.voice }}<small> · {{ result.override ? '本群覆盖' : '继承全局默认' }}</small></p>
-      <div class="row wrap">
+      <div class="row wrap voice-choices">
         <select v-model="choice" aria-label="本群音色" :disabled="saving || !!offline">
           <option value="">继承全局默认（{{ result.default_voice }}）</option>
           <option v-if="result.override && !result.choices.includes(result.override)" :value="result.override" disabled>
@@ -48,3 +50,9 @@ void refresh()
     </template>
   </form>
 </template>
+
+<style scoped>
+.room-voice { border-block: 1px solid var(--hair); padding-block: 16px; }
+.room-voice .row p { font-size: 14px; color: var(--ink); }
+.voice-choices select { flex: 1 1 178px; }
+</style>

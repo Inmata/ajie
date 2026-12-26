@@ -56,7 +56,7 @@ async function remove() {
     <p>只接收已启用群的消息，停用后保留成员绑定。</p>
     <button class="primary" @click="open()"><Plus/>添加群聊</button>
   </div>
-  <div v-if="state.running" class="callout row wrap">
+  <div v-if="state.running" class="callout room-pause row wrap">
     <span class="grow">更改群收发范围前请先停止服务。运行中仍可修改群名、添加或移除未启用的群。</span>
     <RuntimeControls stop-only/>
   </div>
@@ -122,7 +122,7 @@ async function remove() {
         <input id="room-name" v-model.trim="edit.name" maxlength="128" placeholder="留空显示群 ID">
       </div>
       <label class="check"><input v-model="edit.enabled" type="checkbox" class="toggle" role="switch">启用此群</label>
-      <div v-if="editNeedsStop" class="callout row wrap">
+      <div v-if="editNeedsStop" class="callout room-pause row wrap">
         <span class="grow">请先停止服务。群聊草稿会保留，停止后可继续编辑并保存。</span>
         <RuntimeControls stop-only/>
       </div>
@@ -133,3 +133,7 @@ async function remove() {
     </template>
   </Sheet>
 </template>
+
+<style scoped>
+.room-pause { background: var(--hover); color: var(--ink); }
+</style>

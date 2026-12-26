@@ -117,8 +117,8 @@ textarea { resize: vertical; min-height: 84px; }
 select, input[type=checkbox] { cursor: pointer; }
 input:not([type=checkbox]):focus, select:focus, textarea:focus {
   outline: none;
-  border-color: var(--brand);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 17%, transparent);
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 17%, transparent);
 }
 input:not([type=checkbox])[aria-invalid=true], textarea[aria-invalid=true] { border-color: var(--alert); }
 input[type=checkbox] { accent-color: var(--button); margin: 0; width: 17px; height: 17px; flex: none; }
@@ -197,18 +197,19 @@ label.check { display: flex; align-items: center; gap: 10px; font-weight: 500; c
 .notice {
   background: var(--paper);
   display: flex;
-  gap: 10px;
+  gap: 9px;
   align-items: center;
-  padding: 8px 10px 8px 15px;
+  padding: 5px 6px 5px 13px;
   font-size: 14px;
-  border-radius: 11px;
-  color: var(--brand);
-  border: 1px solid currentColor;
+  border-radius: 9px;
+  color: var(--ink);
+  border: 1px solid var(--hair);
   box-shadow: 0 8px 24px #241a351a;
   animation: appear .16s ease;
 }
+.notice:not(.error) > svg { color: var(--focus); }
 .notice > span { max-height: 35dvh; overflow-y: auto; }
-.notice.error { color: var(--alert); }
+.notice.error { color: var(--alert); background: var(--alert-paper); border-color: var(--alert); }
 .work > .notice { position: fixed; top: 14px; right: 24px; max-width: min(460px, 88vw); z-index: 6; }
 .empty, .connect {
   display: flex;

@@ -1,20 +1,178 @@
 """用隔离浏览器验证正式构建和真实本机服务。"""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from playwright.sync_api import expect, sync_playwright
 
 from ajie.management import Management
 from ajie.server import serve
+from tests.test_ajie_management import Receiver
+from wxbot_framework.authorization import LOCAL_EDITOR
+
+ROOM = "120010@chatroom"
+OTHER = "220020@chatroom"
+DESKTOP = {"width": 1280, "height": 840}
+SMALL = {"width": 880, "height": 620}
+PHONE = {"width": 390, "height": 844}
 
 
-def forbidden():
-    raise AssertionError("界面测试不得连接微信")
+def seed_members(app):
+    names = {"wxid_example_lan": "小岚", "wxid_example_qiao": "阿桥", "wxid_example_mi": "米粒"}
+    for wxid, name in names.items():
+        target = app.action(dict(action="person", room=ROOM, op="bind", wxid=wxid, name=name))["id"]
+        if name == "小岚":
+            app.action(dict(action="person", room=ROOM, op="friend", id=target))
+            app.action(dict(action="person", room=ROOM, op="alias", id=target, alias="+放映员"))
+        with app.runtime.knowledge(ROOM) as kb:
+            if name == "阿桥":
+                kb.add_memory(ROOM, target, "日常", "人工确认", "负责每周三的放映排期", LOCAL_EDITOR)
+            elif name == "米粒":
+                kb.add_memory(ROOM, target, "喜好", "人工确认", "看电影时喜欢坐最后一排", LOCAL_EDITOR)
+    with app.runtime.knowledge(ROOM) as kb:
+        kb.members.sync_room_directory(ROOM, names)
+
+
+def button(page, name):
+    return page.get_by_role("button", name=name, exact=True)
+
+
+def dismiss_notice(page):
+    close = button(page, "关闭提示")
+    if close.is_visible():
+        close.click()
+
+
+def room_voice_check(page, app, picture):
+    voice = page.get_by_label("本群音色", exact=True)
+    save = button(page, "保存群音色")
+    expect(voice).to_have_value("")
+    expect(page.locator(".member-row")).to_have_count(3)
+    expect(page.get_by_text("放映员", exact=False)).to_be_visible()
+    expect(page.locator(".room-voice")).to_contain_text("继承全局默认")
+    picture("rooms")
+    voice.select_option("炫神")
+    save.click()
+    expect(page.locator(".room-voice")).to_contain_text("本群覆盖")
+    assert app.action(dict(action="room_voice", room=ROOM))["override"] == "炫神"
+    dismiss_notice(page)
+    page.set_viewport_size(SMALL)
+    picture("rooms-small")
+    page.set_viewport_size(PHONE)
+    voice.evaluate("el => el.closest('section').scrollIntoView({block:'start'})")
+    picture("rooms-mobile")
+    voice.select_option("")
+    save.click()
+    expect(page.locator(".room-voice")).to_contain_text("继承全局默认")
+    expect(save).to_be_disabled()
+    assert app.action(dict(action="room_voice", room=ROOM))["override"] is None
+    page.set_viewport_size(DESKTOP)
+    print("成员列表、群音色覆盖、恢复全局默认与本机读回通过")
+
+
+def room_options_check(page, app, picture):
+    def saved():
+        plugin = next(item for item in app.state()["plugins"] if item["name"] == "repeat")
+        return plugin["room_overrides"]
+
+    page.get_by_text("自动加一", exact=True).first.click()
+    detail = page.get_by_role("dialog")
+    button(detail, "分群参数").click()
+    panel = detail.locator(".room-options")
+    value = panel.get_by_role("spinbutton", name="群聊停顿秒数")
+    group = panel.get_by_label("选择群聊")
+    expect(group).to_have_value(ROOM)
+    expect(value).to_have_value("")
+    expect(value).to_have_attribute("placeholder", "3")
+    value.fill("5")
+    group.select_option(OTHER)
+    expect(value).to_be_disabled()
+    expect(value).to_have_value("")
+    group.select_option(ROOM)
+    expect(value).to_have_value("5")
+    button(detail, "保存修改").click()
+    expect(button(detail, "完成")).to_be_visible()
+    assert saved() == {ROOM: {"quiet_seconds": 5}}
+    expect(value).to_have_value("5")
+    expect(detail.locator(".notice[role=status]")).to_be_visible()
+    picture("room-options-saved")
+    dismiss_notice(page)
+    expect(panel.get_by_text("跟随全局 24", exact=True)).to_be_in_viewport()
+    picture("room-options")
+    page.set_viewport_size(PHONE)
+    value.scroll_into_view_if_needed()
+    picture("room-options-mobile")
+    value.fill("")
+    expect(panel).to_contain_text("跟随全局 3")
+    button(detail, "保存修改").click()
+    expect(button(detail, "完成")).to_be_visible()
+    assert saved() == {}
+    expect(value).to_have_value("")
+    expect(value).to_have_attribute("placeholder", "3")
+    button(detail, "完成").click()
+    page.set_viewport_size(DESKTOP)
+    print("分群参数数字覆盖、跨群草稿与停用限制、清空恢复全局继承通过")
+
+
+def draft_check(page, app, receiver, picture):
+    def start():
+        button(page, "运行概览").click()
+        button(page, "启动离线服务").click()
+        expect(button(page, "停止")).to_be_visible()
+        assert app.state()["running"] and receiver.connected.wait(3)
+        dismiss_notice(page)
+
+    start()
+    button(page, "系统设置").click()
+    button(page, "微信").click()
+    owner = page.get_by_label("维护者微信 ID", exact=True)
+    owner.fill("wxid_example_editor")
+    save = button(page, "保存修改")
+    expect(save).to_be_disabled()
+    expect(page.get_by_text("草稿会保留", exact=False)).to_be_visible()
+    picture("stop-draft")
+    button(page, "停止").click()
+    button(page.get_by_role("dialog"), "取消").click()
+    expect(owner).to_have_value("wxid_example_editor")
+    expect(save).to_be_disabled()
+    assert app.state()["running"]
+    page.set_viewport_size(SMALL)
+    button(page, "停止").click()
+    button(page.get_by_role("dialog"), "停止运行").click()
+    expect(save).to_be_enabled()
+    expect(owner).to_have_value("wxid_example_editor")
+    assert not app.state()["running"]
+    assert app.state()["config"]["wechat.owner"] == "wxid_example_owner"
+    save.click()
+    expect(save).to_be_disabled()
+    expect(page.get_by_text("有未保存的修改", exact=True)).to_have_count(0)
+    assert app.state()["config"]["wechat.owner"] == "wxid_example_editor"
+    start()
+    button(page, "群与成员").click()
+    page.get_by_text("周末一起去看展", exact=True).first.click()
+    button(page, "编辑群聊").click()
+    form = page.get_by_role("dialog", name="编辑群聊")
+    form.get_by_label("群名称").fill("周末一起去看展 · 春季场")
+    form.get_by_role("switch", name="启用此群").check()
+    save = button(form, "保存群聊")
+    expect(save).to_be_disabled()
+    page.set_viewport_size(PHONE)
+    picture("room-stop-mobile")
+    button(form, "停止").click()
+    button(page.get_by_role("dialog", name="停止运行？"), "停止运行").click()
+    expect(save).to_be_enabled()
+    expect(form.get_by_label("群名称")).to_have_value("周末一起去看展 · 春季场")
+    save.click()
+    expect(form).to_have_count(0)
+    group = next(g for g in app.state()["groups"] if g["id"] == OTHER)
+    assert group["enabled"] and group["name"] == "周末一起去看展 · 春季场"
+    assert not receiver.messages and not app.state()["running"]
+    page.set_viewport_size(DESKTOP)
+    print("账号和群聊两种停机草稿、取消停止、确认停止后继续保存与小屏检查通过")
 
 
 def sample_events():
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
-    from unittest.mock import patch
     from wxbot_framework.diagnostics.dashboard import summarize
 
     now = datetime(2026, 12, 26, 16, 40, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -44,10 +202,11 @@ def check(label="screens", review=None, photo=None):
     folder = Path.cwd() / ".runtime" / label
     folder.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=folder) as temp, sync_playwright() as browser_api:
-        app = Management(temp, backend_factory=forbidden)
+        receiver = Receiver()
+        app = Management(temp, backend_factory=lambda: receiver)
         browser = browser_api.chromium.launch(headless=True)
         try:
-            with serve(app) as service:
+            with serve(app) as service, patch("ajie.community.LocalVoice.available_voices", return_value=("星瞳", "炫神")):
                 page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="zh-CN", color_scheme="light",
                                         device_scale_factor=1.5)
                 problems = []
@@ -57,10 +216,12 @@ def check(label="screens", review=None, photo=None):
                 page.set_default_timeout(6000)
                 def picture(name):
                     page.evaluate("document.fonts.ready")
+                    expect(page.get_by_text("正在读取群音色…", exact=True)).to_have_count(0)
+                    expect(page.get_by_text("正在查找成员…", exact=True)).to_have_count(0)
                     if not page.locator("main").inner_text().strip():
                         raise AssertionError(f"{name} 未显示正文，浏览器错误 {problems}")
                     page.screenshot(path=str(folder / (name + ".png")), animations="disabled")
-                    doc = page.evaluate("""() => [document.documentElement, document.querySelector('main')]
+                    doc = page.evaluate("""() => [document.documentElement, ...document.querySelectorAll('main, dialog[open], .sheet-content')]
                         .map(el => el.scrollWidth - el.clientWidth)""")
                     assert max(doc) <= 1, (name, doc)
 
@@ -81,8 +242,9 @@ def check(label="screens", review=None, photo=None):
                             "changes":{"wechat.account":"wxid_example_bot","wechat.owner":"wxid_example_owner",
                                        "members.history_enabled":True, "llm.base_url":"http://127.0.0.1:1/v1",
                                        "llm.api_key":"test-only"},
-                            "groups":[{"id":"120010@chatroom","name":"周三放映室","enabled":True},
-                                      {"id":"220020@chatroom","name":"周末一起去看展","enabled":False}]})
+                            "groups":[{"id":ROOM,"name":"周三放映室","enabled":True},
+                                      {"id":OTHER,"name":"周末一起去看展","enabled":False}]})
+                seed_members(app)
                 page.reload(wait_until="networkidle")
                 expect(page.get_by_role("button", name="试聊", exact=True)).to_be_visible()
                 expect(page.get_by_text("今日收发", exact=True)).to_be_visible()
@@ -98,12 +260,24 @@ def check(label="screens", review=None, photo=None):
                     page.set_viewport_size({"width":390,"height":844})
                     picture("activity-mobile")
                     page.set_viewport_size({"width":1280,"height":840})
+                    button(page, "任务与诊断").click()
+                    expect(page.locator(".task-row").first).to_be_visible()
+                    picture("tasks-active")
                 page.reload(wait_until="networkidle")
-                for title, name in [("群与成员","rooms"),("人格与试聊","persona"),("模型连接","models"),
+                button(page, "群与成员").click()
+                room_voice_check(page, app, picture)
+                for title, name in [("人格与试聊","persona"),("模型连接","models"),
                                     ("插件中心","plugins"),("群聊记忆","memory"),("媒体资源","media"),
                                     ("任务与诊断","tasks"),("系统设置","settings")]:
                     page.get_by_text(title, exact=True).first.click()
+                    if name == "memory":
+                        expect(page.get_by_text("负责每周三的放映排期", exact=True)).to_be_visible()
+                    elif name == "media":
+                        expect(page.locator(".resource").first).to_be_visible()
                     picture(name)
+                    if name == "plugins":
+                        room_options_check(page, app, picture)
+                draft_check(page, app, receiver, picture)
                 if review:
                     page.get_by_text("匿名评审", exact=True).first.click()
                     page.get_by_label("读取评审包").set_input_files(review)
@@ -123,7 +297,7 @@ def check(label="screens", review=None, photo=None):
                     page.get_by_role("button", name="下一道待评").click()
                     expect(first).to_have_attribute("aria-pressed", "false")
                     print("匿名评审包载入、投票、导出、撤销、恢复、跳转通过")
-                page.set_viewport_size({"width":880,"height":620})
+                page.set_viewport_size(SMALL)
                 page.get_by_text("插件中心", exact=True).first.click()
                 picture("small")
                 switch = page.get_by_role("switch", name="启用联网搜索")
@@ -133,6 +307,7 @@ def check(label="screens", review=None, photo=None):
                 assert app.store.load()["plugins"]["web_search"]["enabled"]
                 page.get_by_text("联网搜索", exact=True).first.click()
                 expect(page.get_by_role("dialog")).to_be_visible()
+                dismiss_notice(page)
                 picture("plugin-detail")
                 page.keyboard.press("Escape")
                 switch.click()
