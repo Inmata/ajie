@@ -51,8 +51,9 @@ class Store:
             self.pages = (owner.max_bytes - 16384) // (3 * page)
             if db.execute(f"PRAGMA max_page_count={self.pages}").fetchone()[0] > self.pages:
                 raise sqlite3.OperationalError("existing store exceeds cap")
-            db.executescript(DDL)
             with db:
+                # 首次建表、建索引和绑定访问策略只提交一次。失败时整批回滚。
+                db.executescript("BEGIN;\n" + DDL)
                 db.execute("INSERT OR IGNORE INTO policy(id,tag) VALUES(1,?)", (owner.policy_tag,))
                 if db.execute("SELECT tag FROM policy WHERE id=1").fetchone()[0] != owner.policy_tag:
                     raise PermissionError

@@ -6,6 +6,7 @@ import logging
 import os
 import py_compile
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -322,6 +323,16 @@ class Plugin:
         self.assertTrue(self.manager.enable("system")["ok"])
         self.assertEqual(self.row("system")["source"], "official")
 
+    def test_install_from_windows_short_name(self):
+        from win32api import GetShortPathName
+
+        with tempfile.TemporaryDirectory(prefix="Ajie plugin source ") as root:
+            source = self.plugin("shortname", folder=Path(root))
+            short_name = Path(GetShortPathName(str(source)))
+            installed = self.manager.install(short_name, trusted=True)
+            self.assertTrue(installed["ok"], installed)
+            self.assertTrue((self.manager.local_directory / "shortname" / "plugin.json").is_file())
+
     def test_package_refuses_links_in_source_target_and_nested_directory(self):
         def link(path, destination):
             if os.name == "nt":
@@ -336,6 +347,8 @@ class Plugin:
         external = self.root / "linked"
         link(external, outside)
         self.assertFalse(self.manager.install(external, trusted=True)["ok"])
+        self.plugin("child", folder=outside)
+        self.assertFalse(self.manager.install(external / "child", trusted=True)["ok"])
         sample = self.plugin("local", folder=self.root / "source")
         link(sample / "nested", outside)
         self.assertFalse(self.manager.install(sample, trusted=True)["ok"])

@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from wxbot_framework import diagnostics as diag
@@ -22,6 +23,17 @@ class Faults(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.directory = Path(tmp.name)
         self.addCleanup(diag.uninstall)
+
+    def test_cold_start_rolls_back_partial_tables_before_retry(self):
+        owner = SimpleNamespace(directory=self.directory, max_bytes=33554432, policy_tag="test")
+        broken = "CREATE TABLE policy(id, tag); SELECT value FROM missing_table;"
+        with patch("wxbot_framework.diagnostics.store.DDL", broken):
+            with self.assertRaises(sqlite3.OperationalError):
+                Store(owner)
+        with closing(sqlite3.connect(self.directory / DB)) as db:
+            self.assertEqual([], db.execute("SELECT name FROM sqlite_master").fetchall())
+        with closing(Store(owner)) as store:
+            self.assertEqual([("test",)], store.db.execute("SELECT tag FROM policy").fetchall())
 
     def test_safe_schema_rejects_verbatim_and_unbounded(self):
         rec = diag.install(self.directory)

@@ -16,9 +16,10 @@ def checked_path(path):
     if ".." in path.parts or path.drive.startswith("\\\\"):
         raise ValueError("插件仅支持本机目录，不允许上级目录或网络路径")
     path = path.absolute()
-    if path.resolve() != path:
+    # Windows 会把合法的 8.3 短路径展开成长名。只拒绝实际经过的链接。
+    if any(p.is_symlink() or p.is_junction() for p in (path, *path.parents)):
         raise ValueError("插件路径不允许链接或目录联接")
-    return path
+    return path.resolve()
 
 
 def _check_tree(directory):
