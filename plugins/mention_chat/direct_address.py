@@ -244,8 +244,8 @@ def explain_recovery(plugin,message,ctx,snapshot,state,*,parts=()):
         facts = {"本机发送记录": "；".join(f"第{i}段{status}" for i, status in parts)
                  or "当前上下文无法核实对应答复的分段记录",
                  "收件情况": "对方是否收到、是否看过均未知"}
-        if state == "pending":
-            facts["原回复"] = "仍有分段待核对，本次仅查询状态。"
+        if state in ("pending", "no_new_copy"):
+            facts["原回复"] = _RECOVERY_FACT[state]
     else:
         intent = "回应当前点名的追问，用自己的话说明原件处理状态；不是重写原答案"
         facts = {"可核实的处理结果":_RECOVERY_FACT[state]}
