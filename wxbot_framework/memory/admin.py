@@ -8,7 +8,7 @@ import secrets
 import unicodedata
 
 from ..authorization import editor_label
-from ..conversation.members import MemberError, name_key, parse_aliases
+from ..conversation.members import GROUP_NAME, MemberError, name_key, parse_aliases
 
 
 def _nickname_text(text):
@@ -35,17 +35,16 @@ class KnowledgeAdminMixin:
         self.connection().execute("UPDATE chat_buffers SET generation=generation+1 WHERE account=? AND room=?",
                            (self.account, room))
 
-    def assert_person_names(self, room, name, aliases=(), entity_id=None):
-        from .knowledge import GROUP_NAME
-        names = {name_key(name), *(name_key(value) for value in aliases)}
+    def assert_names_available(self, room, values, entity_id=None):
+        names = {name_key(value) for value in values}
         if name_key(GROUP_NAME) in names:
             raise MemberError("「本群」用于群公共记忆，不能用作人物名或别名")
         for entity in self._entities(room):
-            if entity["id"] == entity_id or not entity["entity_key"].startswith("person:"):
+            if entity["id"] == entity_id or not entity["entity_key"].startswith(("person:", "group:")):
                 continue
             existing = {name_key(entity["name"]), *parse_aliases(entity["aliases"])}
             if names & existing:
-                raise MemberError("人物主名或别名已属于另一人物，请先核对归属")
+                raise MemberError("主名或别名已被其他档案使用，请先核对归属")
 
     def admin_entity(self, room, value):
         self._room(room)
@@ -188,7 +187,8 @@ class KnowledgeAdminMixin:
                     aliases.add(alias)
                     db.execute("DELETE FROM knowledge_alias_blocks WHERE entity_id=? AND alias=?", (entity["id"], alias))
             aliases.discard(name_key(entity["name"]))
-            self.assert_person_names(room, entity["name"], aliases, entity["id"])
+            names = aliases if entity["entity_key"].startswith("group:") else [entity["name"], *aliases]
+            self.assert_names_available(room, names, entity["id"])
             if unlink:
                 entity["wxid"] = None
             entity["aliases"] = json.dumps(sorted(aliases), ensure_ascii=False)

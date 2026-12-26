@@ -161,3 +161,18 @@ class HistoryRelationships(unittest.TestCase):
             self.assertEqual(knowledge.member_entity(ROOM, USER)["id"], ident)
             self.assertEqual(knowledge.search(ROOM, "", entity_id=ident), [])
             self.assertEqual(knowledge.search(ROOM, "", entity_id=group["id"])[0]["id"], item)
+
+    def test_group_aliases_are_editable_and_never_hide_a_person(self):
+        members, knowledge = open_knowledge(self.config, self.settings.path.parent, seed=False)
+        with closing(members):
+            group = knowledge.group_entity(ROOM)["id"]
+            member = person(knowledge, ROOM, "bind", name="小沫", wxid=USER)["id"]
+            knowledge.change_identity(ROOM, group, LOCAL_EDITOR, alias="读书社")
+            self.assertEqual(knowledge.find_entity(ROOM, "读书社")["id"], group)
+            with self.assertRaises(MemberError):
+                knowledge.change_identity(ROOM, group, LOCAL_EDITOR, alias="小沫")
+            with self.assertRaises(MemberError):
+                knowledge.change_identity(ROOM, member, LOCAL_EDITOR, alias="读书社")
+            self.assertEqual(knowledge.find_entity(ROOM, "小沫")["id"], member)
+            knowledge.change_identity(ROOM, group, LOCAL_EDITOR, alias="读书社", remove=True)
+            self.assertFalse(knowledge.group_aliases(ROOM))

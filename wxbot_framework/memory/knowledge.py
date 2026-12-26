@@ -160,7 +160,7 @@ class KnowledgeStore(KnowledgeAdminMixin):
                 clean = parse_aliases(existing["aliases"])
             if existing:
                 clean = [alias for alias in clean if alias not in self.blocked_aliases(existing["id"])]
-            self.assert_person_names(room, name, clean, existing["id"] if existing else None)
+            self.assert_names_available(room, [name, *clean], existing["id"] if existing else None)
             db.execute("""INSERT OR IGNORE INTO knowledge_entities
                 (account,room,entity_key,name,aliases,pinned,status) VALUES(?,?,?,?,?,?,'active')""",
                 (self.account, room, key, name.strip(), json.dumps(clean, ensure_ascii=False), int(pinned)))
