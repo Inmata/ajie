@@ -184,10 +184,11 @@ class Runtime:
                 if "llm" in reloads and data["plugins"]["mention_chat"]["enabled"]:
                     require_model(data)
                 targets = []
+                rows = app.plugins.status() if reloads else ()
                 if reloads & {"llm", "media"}:
                     specs = app.plugins.discover()
                     media = {MEDIA_PROVIDERS[k] for k in changed if k in MEDIA_PROVIDERS}
-                    for row in app.plugins.status():
+                    for row in rows:
                         name = row["name"]
                         spec = specs.get(name)
                         if not spec or not row["enabled"] or name in BACKGROUND:
@@ -195,21 +196,24 @@ class Runtime:
                         if not (media.intersection(spec.provides)
                                 or "llm" in reloads and "llm" in spec.services):
                             continue
-                        if row["busy"]:
-                            raise ValueError(f"{name} 正在处理任务，请稍后保存")
                         targets.append(name)
+                targets.extend(name for name, section in BACKGROUND.items()
+                               if section in reloads or ("llm" in reloads and data[section]["enabled"]))
+                for row in rows:
+                    if row["name"] in targets and row["busy"]:
+                        raise ValueError(f"{row['name']} 正在处理任务，请稍后保存")
                 saved = self.store.save(data)
                 try:
-                    self._refresh(saved, reloads, targets)
+                    self._refresh(saved, targets)
                 except Exception:
                     restored = self.store.save(old)
-                    self._refresh(restored, reloads, [n for n in targets if n in app.plugins.records])
+                    self._refresh(restored, [n for n in targets if n in BACKGROUND or n in app.plugins.records])
                     raise
                 if restarted:
                     self.restart_required = True
                 return saved
 
-    def _refresh(self, data, reloads, targets):
+    def _refresh(self, data, targets):
         app = self.app
         app.members.persona = data["persona"]
         app.service.text_delay = TextSendDelay.from_config(data["text_send_delay"])
@@ -220,9 +224,4 @@ class Runtime:
             row = app.plugins.reload(name)[0]
             if not row["ok"]:
                 raise ValueError(row["error"] or f"{name} 重载失败")
-        for name, section in BACKGROUND.items():
-            if section in reloads or ("llm" in reloads and data[section]["enabled"]):
-                row = app.plugins.reload(name)[0]
-                if not row["ok"]:
-                    raise ValueError(row["error"])
         app.memory_options, app.hourly_options = feature_options(app.config)

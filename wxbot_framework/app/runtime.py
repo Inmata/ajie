@@ -189,17 +189,23 @@ class BotApplication:
             data = self.store.load()
             self.config.update(memory=data["memory"], hourly_chat=data["hourly_chat"])
             self.memory_options, self.hourly_options = feature_options(self.config)
-            for key, attr in (("memory.learning", "memory_worker"), ("timers.hourly", "hourly_scheduler")):
-                worker = getattr(self, attr)
-                if key in features and worker:
-                    worker.close()
-                    setattr(self, attr, None)
+            # 管理器在通知前已经卸载了旧实例。仅撤掉宿主给入站和维护命令用的引用。
+            if "memory.learning" in features:
+                self.memory_worker = None
+            if "timers.hourly" in features:
+                self.hourly_scheduler = None
             self._start_background()
 
     def _service_rooms(self, feature):
         allowed = self.config.get("chat_allowlist") or self.members.groups
         return {room for room in self.members.groups.intersection(allowed)
                 if "ajie_version" not in self.config or self.plugins.has_feature(feature, room=room)}
+
+    def _activate(self, feature, rooms, **settings):
+        with self.plugins.borrow_service(feature, min(rooms)) as provider:
+            if provider is None:
+                raise ValueError(f"未找到后台服务：{feature}")
+            return provider.activate(rooms, **settings)
 
     def _start_background(self):
         if self.stop_event.is_set():
@@ -208,29 +214,36 @@ class BotApplication:
             return
         if self.members is None or not self.members.history_enabled or self.members.daily_clear:
             raise ValueError("长期记忆和定时聊天需要成员记录，history_enabled=true、daily_clear=false")
-        from ..integrations.llm import LLMClient
+        managed = "ajie_version" in self.config
+        if not managed:
+            from ..integrations.llm import LLMClient
         path = self.store.path.parent / self.config.get("llm_config_file", "llm_config.json")
         memory_rooms = self._service_rooms("memory.learning")
         hourly_rooms = self._service_rooms("timers.hourly")
         if self.memory_options["enabled"] and not self.memory_worker and memory_rooms:
-            from ..memory.worker import MemoryWorker
-            self.memory_worker = MemoryWorker(self.knowledge, LLMClient.learning_from_file(path),
-                                              batch_size=self.memory_options["batch_size"],
-                                              flush_seconds=self.memory_options["flush_seconds"],
-                                              display_timezone=self.display_timezone, jev=self._jev_client(),
-                                              persona_refresh_hours=self.memory_options["persona_refresh_hours"],
-                                              persona_days=self.memory_options["persona_days"])
-            self.memory_worker.enabled_rooms = memory_rooms
-            self.memory_worker.start()
+            options = {key: self.memory_options[key] for key in (
+                "batch_size", "flush_seconds", "persona_refresh_hours", "persona_days")}
+            if managed:
+                self.memory_worker = self._activate("memory.learning", memory_rooms, model_file=path,
+                                                    jev=self._jev_client(), options=options)
+            else:
+                from ..memory.worker import MemoryWorker
+                self.memory_worker = MemoryWorker(self.knowledge, LLMClient.learning_from_file(path),
+                                                  display_timezone=self.display_timezone, jev=self._jev_client(), **options)
+                self.memory_worker.enabled_rooms = memory_rooms
+                self.memory_worker.start()
         if self.hourly_options["enabled"] and not self.hourly_scheduler and hourly_rooms:
-            from ..memory.hourly import HourlyScheduler
             options = {key: value for key, value in self.hourly_options.items() if key != "enabled"}
-            self.hourly_scheduler = HourlyScheduler(
-                self.knowledge, self.service, LLMClient.from_file(path), jev=self._jev_client(), **options,
-                allowlist=hourly_rooms,
-                stale_minutes=lambda: self.hourly_options["stale_candidate_minutes"],
-                ready=lambda: self._connection_ready)
-            self.hourly_scheduler.start()
+            dependencies = dict(jev=self._jev_client(), ready=lambda: self._connection_ready,
+                                stale_minutes=lambda: self.hourly_options["stale_candidate_minutes"])
+            if managed:
+                self.hourly_scheduler = self._activate("timers.hourly", hourly_rooms, service=self.service,
+                                                       options=options, **dependencies)
+            else:
+                from ..memory.hourly import HourlyScheduler
+                self.hourly_scheduler = HourlyScheduler(self.knowledge, self.service, LLMClient.from_file(path),
+                                                         allowlist=hourly_rooms, **dependencies, **options)
+                self.hourly_scheduler.start()
 
     def _jev_client(self):
         """人格补充的安全筛查客户端；配置缺失时关闭归纳，只记错误类型，不回显密钥。"""

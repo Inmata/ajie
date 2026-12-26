@@ -59,12 +59,15 @@ class MemoryWorker:
         self.persona_next_check = {}
         self.persona_thread = None
 
-    def start(self):
-        self.thread = threading.Thread(target=self._run, name="MemoryLearner", daemon=True)
+    def start(self, *, run_task=None):
+        if run_task is None:
+            run_task = lambda task: task()
+        self.thread = threading.Thread(target=self._run, args=(run_task,), name="MemoryLearner", daemon=True)
         self.thread.start()
         if self.persona is not None:
             # 人格归纳单独一个线程：一次模型调用可能很慢，不能拖住记忆学习；同一时间只有这一个归纳在跑。
-            self.persona_thread = threading.Thread(target=self._run_persona, name="PersonaDeriver", daemon=True)
+            self.persona_thread = threading.Thread(target=self._run_persona, args=(run_task,),
+                                                   name="PersonaDeriver", daemon=True)
             self.persona_thread.start()
 
     def notify(self):
@@ -85,20 +88,26 @@ class MemoryWorker:
             logger.warning("人格补充提交未在时限内结束，已置停止标记继续关闭")
         self.wake.set()
         for thread in (self.thread, self.persona_thread):
-            if thread:
+            if thread and thread.is_alive():
                 thread.join(timeout=65)
                 if thread.is_alive():
                     raise RuntimeError("记忆线程尚未退出，暂不关闭其数据库")
 
-    def _run(self):
+    def _run(self, run_task):
         while not self.stop_event.is_set():
             self.wake.clear()
-            self.tick()
+            try:
+                run_task(self.tick)
+            except Exception as error:
+                logger.warning("后台学习检查暂缓：%s", type(error).__name__)
             self.wake.wait(1)
 
-    def _run_persona(self):
+    def _run_persona(self, run_task):
         while not self.stop_event.is_set():
-            self.persona_tick()
+            try:
+                run_task(self.persona_tick)
+            except Exception as error:
+                logger.warning("人格补充检查暂缓：%s", type(error).__name__)
             self.stop_event.wait(5)
 
     def persona_tick(self):

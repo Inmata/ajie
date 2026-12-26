@@ -118,21 +118,24 @@ class HourlyScheduler:
         self.next_candidate[room] = due
         return due
 
-    def start(self):
-        self.thread = threading.Thread(target=self._run, name="HourlyChat", daemon=True)
+    def start(self, *, run_task=None):
+        self.thread = threading.Thread(target=self._run, args=(run_task,), name="HourlyChat", daemon=True)
         self.thread.start()
 
     def close(self):
         self.stop_event.set()
-        if self.thread:
+        if self.thread and self.thread.is_alive():
             self.thread.join(timeout=65)
             if self.thread.is_alive():
                 raise RuntimeError("主动群聊线程尚未退出，暂不关闭数据库")
 
-    def _run(self):
+    def _run(self, run_task):
         while not self.stop_event.wait(1):
             try:
-                self.tick()
+                if run_task:
+                    run_task(self.tick)
+                else:
+                    self.tick()
             except Exception as error:
                 logger.warning("主动群聊检查暂缓：%s", type(error).__name__)
 

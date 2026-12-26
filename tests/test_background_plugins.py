@@ -1,0 +1,212 @@
+"""隔离实例中验证后台插件的真实线程、授权群、模型与卸载边界。"""
+from datetime import datetime, timezone
+import json
+import logging
+import threading
+import unittest
+from unittest.mock import patch
+
+from ajie.runtime import Runtime
+from ajie.settings import Settings
+from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from test_framework import MemoryBackend, wait_for
+from wxbot_framework.integrations.llm import LLMClient
+from wxbot_framework.memory.hourly import HourlyScheduler
+from wxbot_framework.memory.worker import MemoryWorker
+from wxbot_framework.sdk import Message
+
+
+ROOM, OTHER = "113@chatroom", "227@chatroom"
+
+
+class BackgroundPluginTests(unittest.TestCase):
+    def setUp(self):
+        self.store = Settings(self.enterContext(RecyclableTemporaryDirectory()))
+        data = self.store.load()
+        data.update(wechat_account="wxid_offline", groups={ROOM: [], OTHER: []},
+                    chat_allowlist=[ROOM, OTHER], history_enabled=True, daily_clear=False)
+        data["llm"].update(model="offline/main", base_url="http://127.0.0.1:1/v1", api_key="offline",
+                           learning=dict(model="offline/learning", reasoning_effort="low"))
+        data["memory"].update(batch_size=1, persona_refresh_hours=0)
+        data["logs"]["trace"] = False
+        for options in data["plugins"].values():
+            options["enabled"] = False
+        self.store.save(data)
+        requests = self.enterContext(patch.object(LLMClient, "_request", side_effect=AssertionError("禁止外发")))
+        self.addCleanup(requests.assert_not_called)
+        self.addCleanup(logging.getLogger().setLevel, logging.getLogger().level)
+        self.runtime = Runtime(self.store, backend_factory=MemoryBackend)
+        self.addCleanup(self.runtime.stop)
+        self.runtime.start()
+        self.app = self.runtime.app
+        self.plugins = self.app.plugins
+        self.release = threading.Event()
+        self.addCleanup(self.release.set)
+
+    def activate(self, name, room=ROOM):
+        row = self.plugins.configure(name, {"enabled": True, "include_rooms": [room]})
+        self.assertTrue(row["ok"], row)
+        return self.plugins.records[name].instance.worker
+
+    def test_learning_protects_running_batch_and_changes_rooms_without_old_thread(self):
+        for n, room in enumerate((ROOM, OTHER), 1):
+            self.app.members.record(Message(f"合成事件{n}", room, sender_id="wxid_user",
+                                            is_group=True, session_id="offline", sequence=n))
+        calls = []
+        started = threading.Event()
+
+        def learn(model, system, payload, **kwargs):
+            calls.append((model.model, json.loads(payload)["messages"][0]["text"]))
+            started.set()
+            self.release.wait(3)
+            return {"entities": [], "memories": []}
+
+        with patch.object(LLMClient, "complete_json", learn):
+            first = self.activate("memory_learning")
+            previous = self.plugins.records["memory_learning"].instance
+            self.assertIs(self.app.memory_worker, first)
+            self.assertTrue(started.wait(2))
+            self.assertEqual(self.plugins.disable("memory_learning")["state"], "busy")
+            self.assertEqual(self.plugins.reload("memory_learning")[0]["state"], "busy")
+            self.assertEqual(self.plugins.configure("memory_learning", {"include_rooms": [OTHER]})["state"], "busy")
+            self.assertEqual(self.store.load()["plugins"]["memory_learning"]["include_rooms"], [ROOM])
+            self.assertTrue(first.thread.is_alive())
+            self.release.set()
+            wait_for(lambda: self.app.knowledge.cursor(ROOM) and not self.plugins.records["memory_learning"].busy())
+            self.assertEqual(self.app.knowledge.cursor(OTHER), 0)
+            second = self.activate("memory_learning", OTHER)
+            self.assertFalse(first.thread.is_alive())
+            self.assertEqual(second.enabled_rooms, {OTHER})
+            previous.run_task(lambda: self.fail("旧实例继续执行了任务"))
+            wait_for(lambda: self.app.knowledge.cursor(OTHER) and not self.plugins.records["memory_learning"].busy())
+            self.assertEqual(calls, [("offline/learning", "合成事件1"), ("offline/learning", "合成事件2")])
+            self.assertTrue(self.plugins.configure("memory_learning", {"exclude_rooms": [OTHER]})["ok"])
+            self.assertIsNone(self.app.memory_worker)
+            self.assertFalse(second.thread.is_alive())
+
+    def test_hourly_protects_only_active_scheduler_and_does_not_run_on_failed_switch(self):
+        first = self.activate("scheduled_chat")
+        self.assertIs(self.app.hourly_scheduler, first)
+        self.assertEqual(first.rooms, {ROOM})
+        self.assertEqual(first.model.client.model, "offline/main")
+        with self.assertLogs("Plugins", "ERROR"), \
+                patch.object(self.store, "set_plugin_options", side_effect=ValueError("未提交")), \
+                patch.object(HourlyScheduler, "_start_run") as prepare:
+            failed = self.plugins.configure("scheduled_chat", {"include_rooms": [OTHER]})
+            self.assertFalse(failed["ok"])
+            prepare.assert_not_called()
+        self.assertIs(self.app.hourly_scheduler, first)
+        self.assertTrue(first.thread.is_alive())
+        now = datetime(2026, 12, 24, 4, tzinfo=timezone.utc)
+        called = []
+        started = threading.Event()
+
+        def candidate(room, **kwargs):
+            called.append(room)
+            started.set()
+            self.release.wait(3)
+
+        first.now = lambda: now
+        first.ready = lambda: True
+        first.run_candidate = candidate
+        first.next_candidate[ROOM] = now
+        self.assertTrue(started.wait(2))
+        self.assertEqual(self.plugins.disable("scheduled_chat")["state"], "busy")
+        learner = self.activate("memory_learning")
+        self.assertTrue(learner.thread.is_alive())
+        wait_for(lambda: not self.plugins.records["memory_learning"].busy())
+        before = self.store.load()
+        with self.assertRaisesRegex(ValueError, "scheduled_chat"):
+            self.runtime.save(before["revision"], {"llm.model": "offline/new"})
+        self.assertEqual(self.store.load()["revision"], before["revision"])
+        self.assertIs(self.app.memory_worker, learner)
+        self.assertIs(self.app.hourly_scheduler, first)
+        self.release.set()
+        wait_for(lambda: not self.plugins.records["scheduled_chat"].busy())
+        second = self.activate("scheduled_chat", OTHER)
+        self.assertEqual(called, [ROOM])
+        self.assertEqual(second.rooms, {OTHER})
+        self.assertFalse(first.thread.is_alive())
+        self.assertTrue(self.plugins.disable("scheduled_chat")["ok"])
+        self.assertIsNone(self.app.hourly_scheduler)
+        self.assertFalse(second.thread.is_alive())
+
+    def test_model_and_settings_changes_restart_only_subscribed_workers_once(self):
+        original = self.activate("memory_learning")
+        timer = self.activate("scheduled_chat")
+        wait_for(lambda: not self.plugins.records["memory_learning"].busy())
+        with patch.object(MemoryWorker, "start", autospec=True, side_effect=MemoryWorker.start) as starts, \
+                patch.object(HourlyScheduler, "start", autospec=True, side_effect=HourlyScheduler.start) as timers:
+            saved = self.runtime.save(self.store.load()["revision"], {
+                "llm.model": "offline/new", "llm.learning.model": "offline/new-learning",
+                "memory.batch_size": 2, "hourly_chat.cooldown_minutes": 46,
+            })
+            self.assertEqual((starts.call_count, timers.call_count), (1, 1))
+            self.assertFalse(original.thread.is_alive())
+            self.assertFalse(timer.thread.is_alive())
+            learner, scheduler = self.app.memory_worker, self.app.hourly_scheduler
+            self.assertEqual((learner.batch_size, scheduler.cooldown_minutes), (2, 46))
+            self.assertEqual(learner.extractor.model, "offline/new-learning")
+            self.assertEqual(scheduler.model.client.model, "offline/new")
+            wait_for(lambda: not self.plugins.records["memory_learning"].busy())
+            saved = self.runtime.save(saved["revision"], {"memory.batch_size": 5})
+            self.assertEqual((starts.call_count, timers.call_count), (2, 1))
+            self.assertIs(self.app.hourly_scheduler, scheduler)
+            self.assertEqual(self.app.memory_worker.batch_size, 5)
+            self.runtime.save(saved["revision"], {"hourly_chat.cooldown_minutes": 52})
+            self.assertEqual((starts.call_count, timers.call_count), (2, 2))
+            self.assertFalse(scheduler.thread.is_alive())
+            self.assertEqual(self.app.hourly_scheduler.cooldown_minutes, 52)
+        learner, scheduler = self.app.memory_worker, self.app.hourly_scheduler
+        self.runtime.stop()
+        self.assertFalse(learner.thread.is_alive())
+        self.assertFalse(scheduler.thread.is_alive())
+
+    def test_persona_start_failure_cleans_started_learner_and_allows_retry(self):
+        data = self.store.load()
+        data["memory"]["persona_refresh_hours"] = 1
+        self.store.save(data)
+        original = threading.Thread.start
+        learners = []
+
+        def fail_persona(thread):
+            if thread.name == "PersonaDeriver":
+                raise RuntimeError("合成线程启动失败")
+            if thread.name == "MemoryLearner":
+                learners.append(thread)
+            return original(thread)
+
+        with self.assertLogs("Plugins", "ERROR"), patch.object(threading.Thread, "start", fail_persona):
+            failed = self.plugins.enable("memory_learning")
+        self.assertFalse(failed["ok"])
+        self.assertIn("合成线程启动失败", failed["error"])
+        self.assertIsNone(self.app.memory_worker)
+        learner, = learners
+        self.assertFalse(learner.is_alive())
+        worker = self.activate("memory_learning")
+        self.assertTrue(worker.persona_thread.is_alive())
+        self.assertTrue(worker.thread.is_alive())
+        wait_for(lambda: not self.plugins.records["memory_learning"].busy())
+        self.assertTrue(self.plugins.disable("memory_learning")["ok"])
+        self.assertFalse(worker.thread.is_alive())
+        self.assertFalse(worker.persona_thread.is_alive())
+
+    def test_transient_task_failure_releases_lease_and_worker_recovers(self):
+        retried = threading.Event()
+        ticks = []
+        original = MemoryWorker.tick
+
+        def fail_once(worker):
+            ticks.append(worker)
+            if len(ticks) == 1:
+                raise RuntimeError("暂时不可读")
+            original(worker)
+            retried.set()
+
+        with self.assertLogs("Memory", "WARNING"), patch.object(MemoryWorker, "tick", fail_once):
+            worker = self.activate("memory_learning")
+            self.assertTrue(retried.wait(2))
+            wait_for(lambda: not self.plugins.records["memory_learning"].busy())
+            self.assertEqual(ticks[:2], [worker, worker])
+            self.assertTrue(self.plugins.disable("memory_learning")["ok"])
+            self.assertFalse(worker.thread.is_alive())
