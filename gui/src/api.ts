@@ -212,7 +212,7 @@ type Inputs = {
   cancel: {id: string}
   avatar: {data: string}
   restore: {id: string}
-  migrate: {path: string; preview: boolean}
+  migrate: {path: string; preview: boolean; song_folder?: string}
   persona_import: {persona: Values; preview: true}
   change_preset: {revision: string; label: string} & ({op: 'save'; persona: Persona} | {op: 'delete'})
 }
@@ -230,7 +230,7 @@ type Outputs = {
   people: {items: Person[]}
   task: TaskDetail
   media: {items: FileItem[]}
-  migrate: {details: string[]; rollback?: string}
+  migrate: {details: string[]; rollback?: string; song_folder?: string}
   export_diagnostics: {path: string}
   persona_export: {persona: Persona}
   persona_import: {persona: Persona}

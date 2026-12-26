@@ -687,6 +687,29 @@ it('旧配置按目录预览，修改路径立即使旧预览失效，确认后�
   expect(page()).not.toContain('应用导入')
 })
 
+it('选中预览列出的旧曲库后才把它交给本机迁移，再次预览需重新选择', async () => {
+  const song_folder = 'D:\\示例\\Downloads\\星瞳点歌库'
+  respond = data => data.preview ? {details: [], song_folder} : {details: ['复用曲库路径']}
+  await mount()
+  await click('系统设置')
+  await click('备份与迁移')
+  await click('导入旧配置')
+  await enter('#legacy-path', 'D:\\旧实例')
+  await click('预览')
+  const option = () => element<HTMLInputElement>('dialog input[type=checkbox]')
+  expect(option().checked).toBe(false)
+  option().click()
+  await settle()
+  expect(option().checked).toBe(true)
+  await click('重新预览')
+  expect(option().checked).toBe(false)
+  option().click()
+  await settle()
+  await click('应用导入')
+  await click('确认导入')
+  expect(calls('migrate').at(-1)).toEqual({action: 'migrate', preview: false, path: 'D:\\旧实例', song_folder})
+})
+
 it('初次设置导入失败可重试，读完迁移结果后进入概览', async () => {
   state.configured = false
   respond = data => {

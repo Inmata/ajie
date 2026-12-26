@@ -126,7 +126,8 @@ class MediaTests(unittest.TestCase):
             invocations.append((args[0], options["cwd"]))
             return recorder([sys.executable, "-u", "-c", WORKER, "0", "echo"], **options)
 
-        voice = VoiceReply()
+        cache = self.root / "当前实例" / "voice-cache"
+        voice = VoiceReply(cache_directory=cache)
         self.addCleanup(voice.close)
         ctx = SimpleNamespace(logger=logging.getLogger("test.voice"), reply_voice=Mock(return_value=True))
         message, text = Message("朗读", ROOM), "小雨在看 AI 文档。"
@@ -134,7 +135,8 @@ class MediaTests(unittest.TestCase):
             voice.start(ctx.logger, directory=directory)
             self.assertEqual(invocations, [])
             self.assertTrue(voice.send(message, ctx, text, voice="星瞳", guard=nullcontext))
-        self.assertEqual(invocations, [(str(directory / "venv/Scripts/python.exe"), directory)])
+        self.assertEqual(invocations, [(str(directory / "venv/Scripts/python.exe"), cache)])
+        self.assertTrue(cache.is_dir())
         ctx.reply_voice.assert_called_once_with(message, text.encode(), transcript=text, delivery_guard=nullcontext)
         local = voice._local
         voice.close()

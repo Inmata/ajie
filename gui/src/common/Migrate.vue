@@ -9,10 +9,12 @@ const emit = defineEmits<{done: []}>()
 const {state, pending, ask, run} = useConsole()
 const open = ref(false)
 const path = ref('')
+const useSongs = ref(false)
 const preview = ref<Output<'migrate'>>()
 const imported = ref<Output<'migrate'>>()
 watch(path, () => preview.value = undefined)
 async function inspect() {
+  useSongs.value = false
   preview.value = await run('migrate', {path: path.value, preview: true}, '', false)
 }
 async function apply() {
@@ -21,11 +23,13 @@ async function apply() {
     body: '将按预览更新当前本机配置。请核对来源目录，导入后再启动服务。\n' + path.value,
     ok: '确认导入', danger: true,
   })) return
-  imported.value = await run('migrate', {path: path.value, preview: false})
+  imported.value = await run('migrate', {path: path.value, preview: false,
+    song_folder: useSongs.value ? preview.value.song_folder : undefined})
 }
 function close() {
   if (pending.has('migrate')) return
   open.value = false
+  useSongs.value = false
   if (!imported.value) return
   imported.value = undefined
   path.value = ''
@@ -49,6 +53,12 @@ function close() {
     <ul v-if="imported || preview" class="stack compact">
       <li v-for="(line, i) in (imported || preview)?.details" :key="i">{{ line }}</li>
     </ul>
+    <label v-if="preview?.song_folder && !imported" class="check">
+      <input v-model="useSongs" type="checkbox" :disabled="pending.has('migrate')">
+      <span>使用这台电脑下载目录里的原曲库
+        <small class="block">{{ preview.song_folder }}</small>
+      </span>
+    </label>
     <small v-if="imported?.rollback">迁移前的备份编号　<code>{{ imported.rollback }}</code></small>
     <p v-if="!imported && state.running" class="negative">请在运行概览停止服务后再应用导入。</p>
     <template #actions>

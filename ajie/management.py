@@ -274,7 +274,8 @@ class Management:
                 if action == "restore":
                     result = transfer.restore(self.store, body.get("id"))
                 else:
-                    result = transfer.migrate(self.store, body.get("path"), body.get("preview"))
+                    result = transfer.migrate(self.store, body.get("path"), body.get("preview"),
+                                              song_folder=body.get("song_folder"))
                 if action == "restore" or body.get("preview") is not True:
                     self.log.configure(self.store.load())
                 return result

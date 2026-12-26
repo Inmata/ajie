@@ -52,6 +52,25 @@ class LegacyTransferTests(unittest.TestCase):
         for report in (preview, result):
             self.assertTrue(any("曲库" in line and "未找到" in line for line in report["details"]))
 
+    def test_previous_downloads_library_requires_selection_and_is_rechecked(self):
+        self.bot()
+        folder = self.root / "Downloads" / "星瞳点歌库"
+        self.catalog(folder)
+        with patch.object(Path, "home", return_value=self.root):
+            preview = migrate(self.store, str(self.source), True)
+            self.assertEqual(preview["song_folder"], str(folder))
+            self.assertFalse(self.store.load()["media"]["songs"])
+            with self.assertRaisesRegex(ValueError, "重新预览"):
+                migrate(self.store, str(self.source), False, song_folder=str(self.root))
+            migrate(self.store, str(self.source), False, song_folder=preview["song_folder"])
+            data = self.store.load()
+            self.assertEqual(data["media"]["songs"], str(folder))
+            self.assertTrue(data["plugins"]["song_request"]["enabled"])
+            self.catalog(self.source / ".runtime" / "星瞳点歌库")
+            self.assertEqual(migrate(self.store, str(self.source), True)["song_folder"], "")
+            with self.assertRaisesRegex(ValueError, "重新预览"):
+                migrate(self.store, str(self.source), False, song_folder=preview["song_folder"])
+
     def test_explicit_catalog_takes_precedence_over_directory_default(self):
         selected = self.root / "explicit-songs"
         self.catalog(selected)

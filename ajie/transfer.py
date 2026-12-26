@@ -204,7 +204,12 @@ def find_media(source, configured=None):
     return paths
 
 
-def convert_legacy(root):
+def previous_song_folder():
+    folder = Path.home() / "Downloads" / "星瞳点歌库"
+    return str(folder) if (folder / "曲库.json").is_file() else ""
+
+
+def convert_legacy(root, song_folder):
     old = ConfigStore(root / "bot_config.json").load()
     members_path = source_path(root, old.get("members_config_file") or "members_config.json")
     members = read_json(members_path)
@@ -244,6 +249,10 @@ def convert_legacy(root):
         if section.get("api_key"):
             section["api_key"] = protect(section["api_key"])
     media = find_media(root, old.get("media"))
+    if song_folder is not None:
+        if "songs" in media or not song_folder or song_folder != previous_song_folder():
+            raise ValueError("旧曲库的目录发生了变化，请重新预览后选择")
+        media["songs"] = song_folder
     data["media"].update(media)
     removed = {"personality", "member_identity", "chat_records", "echo", "id_responder"}
     ignored = []
@@ -307,7 +316,7 @@ def convert_legacy(root):
     return data, database, details
 
 
-def migrate(store, source, preview):
+def migrate(store, source, preview, *, song_folder=None):
     if not isinstance(source, str) or not source.strip() or not Path(source).is_absolute():
         raise ValueError("请填写旧 helper 根目录的完整路径")
     if type(preview) is not bool:
@@ -315,7 +324,7 @@ def migrate(store, source, preview):
     root, target = Path(source).resolve(), store.path.parent
     if target.is_relative_to(root) or root.is_relative_to(target):
         raise ValueError("新旧目录必须相互独立")
-    data, db_path, details = convert_legacy(root)
+    data, db_path, details = convert_legacy(root, song_folder)
     store.validate(data)
     verify_transfer_account(store, data)
     with store._write_lock, tempfile.TemporaryDirectory(dir=target, prefix=".migrate-") as temp:
@@ -332,7 +341,8 @@ def migrate(store, source, preview):
         else:
             details.append("未找到原聊天库，将只迁移配置")
         if preview:
-            return {"message": "预览完成，原目录只读", "details": details}
+            return {"message": "预览完成，原目录只读", "details": details,
+                    "song_folder": "" if data["media"]["songs"] else previous_song_folder()}
         staged = Settings(stage)
         staged.save(data)
         totals = preflight_copy(stage)
