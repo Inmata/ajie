@@ -108,7 +108,7 @@ class NativeFileHelperBackend:
 class NativeTextBackend(NativeFileHelperBackend):
     def stop(self):
         result = self.raw.stop()
-        if self.raw.transcriber is not None:
+        if self._owns_transcriber and self.raw.transcriber is not None:
             self.raw.transcriber.close()
         return result
 
@@ -117,7 +117,7 @@ class NativeTextBackend(NativeFileHelperBackend):
         # 连接日志会展示该范围；必须与后端实际声明的图片能力一致。
         return text_scope()
 
-    def __init__(self, root, config, *, voice_rooms=(), trace_rooms=()):
+    def __init__(self, root, config, *, voice_rooms=(), trace_rooms=(), transcriber=None):
         native = Path(root) / "native"
         if not native.is_dir():
             raise RuntimeError("未找到原生适配目录")
@@ -127,8 +127,8 @@ class NativeTextBackend(NativeFileHelperBackend):
         # 图片目录可按配置覆盖；未配置图片名单时沿用群收发名单，避免下载名单外的图片。
         image_allowlist = config.get("image_allowlist", config.get("chat_allowlist", ()))
         model = Path(config.get("media", {}).get("asr") or Path(root) / ".runtime/voice-asr")
-        transcriber = None
-        if voice_rooms and (model / "model.int8.onnx").is_file() and (model / "tokens.txt").is_file():
+        self._owns_transcriber = transcriber is None and "ajie_version" not in config
+        if self._owns_transcriber and voice_rooms and (model / "model.int8.onnx").is_file() and (model / "tokens.txt").is_file():
             try:
                 transcriber = VoiceTranscriber(model)
             except (ImportError, OSError, RuntimeError) as error:

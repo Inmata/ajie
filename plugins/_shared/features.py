@@ -47,14 +47,6 @@ class Persistent(WithHistory):
             self.worker.close()
 
 
-class AudioInput(WithHistory):
-    def on_load(self, ctx):
-        super().on_load(ctx)
-        path = ctx.media_paths["asr"]
-        if not path or not all((path / name).is_file() for name in ("model.int8.onnx", "tokens.txt")):
-            raise ValueError("未找到语音识别模型，请检查媒体资源目录")
-
-
 class Songs(WithHistory):
     def on_load(self, ctx):
         super().on_load(ctx)

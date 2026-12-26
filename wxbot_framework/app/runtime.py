@@ -77,13 +77,20 @@ class BotApplication:
         authorized = set(rooms).intersection(allowed)
         trace_rooms = authorized if self.members is not None and not self.members.daily_clear else ()
         config = self.config
+        transcriber = None
         if "ajie_version" in config:
-            authorized = {room for room in authorized if self.plugins.has_feature("media.asr", room=room)}
-            directory = self.store.path.parent
-            media = dict(config["media"])
-            media["asr"] = media["asr"] or str(directory / "media" / "voice-asr")
-            config = {**config, "media": media, "image_directory": str(directory / "data" / "images")}
-        return NativeTextBackend(self.root, config, voice_rooms=authorized, trace_rooms=trace_rooms)
+            config = {**config, "image_directory": str(self.store.path.parent / "data" / "images")}
+            voice_rooms = frozenset()
+            for room in sorted(authorized):
+                with self.plugins.borrow_service("media.asr", room) as provider:
+                    if provider is not None:
+                        voice_rooms = provider.connect(authorized)
+                        if voice_rooms:
+                            transcriber = provider
+                        break
+            authorized = voice_rooms
+        return NativeTextBackend(self.root, config, voice_rooms=authorized, trace_rooms=trace_rooms,
+                                 transcriber=transcriber)
 
     def _log_connection_error(self, error):
         text = f"{type(error).__name__}: {error}"
