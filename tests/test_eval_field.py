@@ -136,10 +136,31 @@ class GroupReplayTests(unittest.TestCase):
                 self.assertNotIn("expect", r)
                 self.assertNotIn("avoid", r)
             self.assertEqual(len(set(roles.values())), len(roles))
-            self.assertFalse(any(r["snapshot"] for r in selected[1:]))
+            inserted = [(i, m["sender"], m["text"]) for i, r in enumerate(selected[1:], 2) for m in r["snapshot"]]
+            self.assertEqual(len(inserted), len(case["between"]))
+            for (i, actor, line), (turn, sender, text) in zip(case["between"], inserted):
+                self.assertEqual((turn, roles.setdefault(actor, sender), text), (i, sender, line))
+                self.assertIn(f"{actor}（插话）：{line}", review_context(case)["turns"][i-1])
             self.assertTrue(review_context(case)["turns"][0].startswith(case["chat"][0][0] + "："))
         one, two = [g for _, _, g, _ in schedule(outbound, 1)]
         self.assertFalse({r["room"] for r in one} & {r["room"] for r in two})
+
+    def test_field_replay_inserts_only_visible_messages_between_the_right_turns(self):
+        from datetime import datetime
+        from eval.group_chat import cases, requests, sequence
+        rows = list(requests())
+        self.assertTrue(any(c["between"] for c in cases()))
+        for case in cases():
+            group = [r for r in rows if r["case_id"].startswith(case["id"] + "-")]
+            gaps, (_, side) = sequence(group)
+            self.assertEqual(gaps, case["gaps"])
+            self.assertEqual(len(side), len(case["between"]))
+            for a, b in zip(group, group[1:]):
+                for row in b["snapshot"]:
+                    self.assertLess(datetime.fromisoformat(a["arrived_at"]), datetime.fromisoformat(row["received_at"]))
+                    self.assertLess(datetime.fromisoformat(row["received_at"]), datetime.fromisoformat(b["arrived_at"]))
+                    self.assertFalse(row["is_self"])
+                    self.assertNotIn("expect", row)
 
     def test_roles_cannot_be_swapped_without_invalidating_replay(self):
         from eval.from_replay import convert
