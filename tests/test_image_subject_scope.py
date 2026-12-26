@@ -154,6 +154,28 @@ class ImageSubjectScope(unittest.TestCase):
         self.assertEqual(len(self.f.backend.images), len(examples))
         self.assertFalse(self.f.ctx._llm.plans)
 
+    def test_mention_waits_for_the_clarifying_question_without_claiming_an_image(self):
+        from time import sleep
+        from wxbot_framework.conversation.reply_wait import ReplyWait
+
+        self.f.plugin._wait = ReplyWait(self.f.plugin._status)
+        self.addCleanup(self.f.plugin._wait.close)
+        self.route = "ask_spec"
+
+        def clarify(system, text, **options):
+            self.assertIn("需要澄清", json.loads(text)["程序已确认的事实"])
+            # 现场组织一句澄清用了 10.44 秒。这里要覆盖实际的线程等待和回执。
+            sleep(10.44)
+            return "你想画几格来着？"
+
+        with patch.object(self.f.ctx._llm, "complete_text", side_effect=clarify):
+            msg = self.send("生成个小熊短漫")
+        self.assertEqual(self.f.backend.texts, [(images.ROOM, "你想画几格来着？")])
+        self.assertFalse(self.draws)
+        self.assertEqual([tuple(r) for r in self.f.members.connection().execute(
+            "SELECT source_id,kind,status FROM reply_receipts")],
+            [(self.f.members.message_id(msg), "text", "submitted")])
+
     def test_contextual_edit_reuses_the_delivered_file_after_a_bystander_speaks(self):
         from eval.group_chat import cases
         scene = next(c for c in cases("holdout") if c.get("media") == "image" and c["between"])

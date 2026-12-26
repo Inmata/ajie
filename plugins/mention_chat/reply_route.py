@@ -7,6 +7,7 @@ from wxbot_framework.commands import IMAGE_COMMAND, command_text, is_control
 from wxbot_framework.conversation import foreground_trace as trace
 from wxbot_framework.conversation.mention_tools import ALL_IMAGES, IMAGE_WINDOW_SECONDS
 from wxbot_framework.conversation.reply_voice import reply_in_voice
+from wxbot_framework.conversation.status_replies import STATUS_SECONDS
 from wxbot_framework.conversation.turns import exchange_intent, recent_exchange, turn_key
 from wxbot_framework.integrations.reply_budget import CURRENT
 from wxbot_framework.integrations.reply_measure import emit
@@ -403,7 +404,7 @@ class ReplyRoute:
                                "replace_blocked": "原任务已取消；新图的具体要求或素材还没确认，尚未开始",
                                "incompatible": "没有收到这个任务需要的内容"}.get(result, "无法确认原生图任务")}
         reply_in_voice(ctx, message, intent="说明没有开始画图的原因，并在需要时问一句最必要的问题",
-                       facts=facts, delivery_guard=lambda: self.plugin._delivery_guard(
+                       facts=facts, timeout=STATUS_SECONDS, delivery_guard=lambda: self.plugin._delivery_guard(
                            message, ctx.response_guard, snapshot, ctx.personality(message)))
 
     def _draw_or_clarify(self, message, snapshot, frame_plan, scene, image_input, source):
@@ -411,7 +412,7 @@ class ReplyRoute:
         def reply_question(needed):
             reply_in_voice(ctx, message, intent="只问一个澄清问题，不执行或许诺操作",
                            facts={"需要澄清": needed},
-                           timeout=None if scene.quoted_image is not None else 6,
+                           timeout=None if scene.quoted_image is not None else STATUS_SECONDS,
                            required=tuple(re.findall(r"《[^《》]{1,40}》", needed)),
                            delivery_guard=lambda: self.plugin._delivery_guard(
                                message, ctx.response_guard, snapshot, ctx.personality(message)))
