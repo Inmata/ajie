@@ -13,7 +13,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 QUICK = ("test_ajie_", "test_architecture", "test_plugin_engine", "test_acceptance_gateway",
          "test_dialogue_outcomes", "test_learning_receipts", "test_mention_features", "test_notice_eval",
-         "test_acceptance_scenes", "test_offline_ci")
+         "test_acceptance_scenes", "test_offline_ci", "test_plugin_services", "test_background_plugins",
+         "test_eval_development", "test_settings_contracts", "test_room_plugin_options")
 
 
 def test_ids(suite):
@@ -64,7 +65,8 @@ def work_groups(modules):
     # 诊断读锁在整台机器只有一份。相关验收串行执行，其他测试仍可并行。
     locked = tuple(name for name in modules if name.startswith(("test_trace_", "test_ajie_management",
                                                                "test_ajie_live", "test_ajie_capabilities",
-                                                               "test_ajie_persona", "test_ajie_task_evidence")))
+                                                               "test_ajie_persona", "test_ajie_task_evidence",
+                                                               "test_settings_contracts", "test_room_plugin_options")))
     groups = [locked] if locked else []
     groups.extend((name,) for name in modules if name not in locked)
     return sorted(groups, key=lambda group: sum(modules[name] for name in group), reverse=True)

@@ -283,9 +283,8 @@ class Plugin:
                 return
             opening = judge.opening()
             new_game = self._new_game(room, Chain(opening, (opening,)))
-            fallback = "实在接不上就换个开头继续" if new_game.rescues_left else "接不上我就认输"
             reply = (f"全群一起上！接对 {new_game.goal} 次就通关，答错可以重试。\n{self._status(new_game)}\n"
-                     f"同字衔接，本局不重复；我出题会尽量留足接法，{fallback}。\n"
+                     "同字衔接，本局不重复。续接机会用完后，我接不上就认输。\n"
                      "直接发成语，或用“/接龙 成语”明确作答；发送“接龙认输”或“退出接龙”结束。")
             if ctx.reply(message, reply, delivery_guard=guard):
                 self._commit(ctx, room, new_game)

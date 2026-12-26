@@ -152,7 +152,7 @@
     "count": 2
   },
   {
-    "fingerprint": "67d70e32c04e8cd5b7575102c7c719a646c097032cb1904961e36a1cfdf97a7d",
+    "fingerprint": "f8b0887850b86123e04eb15bda9fe338be42e4fb4a710bd97c5345a382b4e3c0",
     "path": "plugins/idiom_chain/__init__.py",
     "scope": "Plugin._handle",
     "text": "全群一起上！接对 {…} 次就通关，答错可以重试。",
