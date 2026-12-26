@@ -13,6 +13,7 @@ from plugins.mention_chat import Plugin as ChatPlugin
 from wxbot_framework.conversation.slow_replies import SlowReplies
 from plugins.voice_reply.voice import READ_PAUSE_FEATURE, READ_REVIEW_THRESHOLD, REPLY_FEATURE, VoiceReply
 from support.media import bind_media
+from plugins.cold_reply.policy import ColdReply
 from support.commands import command
 from wxbot_framework.conversation.members import MemberError, PersonaSuperseded
 from wxbot_framework.conversation.mention_tools import ToolOutcome, ToolResult
@@ -56,7 +57,7 @@ class FixedPersonalityTests(unittest.TestCase):
         plugin = ChatPlugin()
         plugin.on_load(self.ctx)
         self.voice = VoiceReply()
-        bind_media(self.ctx, voice=self.voice)
+        bind_media(self.ctx, voice=self.voice, cold=ColdReply(self.ctx.members, self.ctx.room_state))
         self.addCleanup(self.voice.close)
         plugin._slow.close()
         plugin._slow = None
