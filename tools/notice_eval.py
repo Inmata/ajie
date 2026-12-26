@@ -257,7 +257,9 @@ class Replay:
         self.drawing = ImageReply()
         voice = VoiceReply()
         from plugins.vision import Vision
+        from plugins.memory_recall import Recall
         providers = {"tools.image": self.drawing, "media.voice": voice,
+                     "memory.recall": Recall(self.members, knowledge),
                      "tools.vision": Vision(self.model), "tools.search": self.model}
         ctx = PluginContext("mention_chat", {"contextual_routing": True, "contextual_rooms": [ROOM]}, service,
                             {"group.text.mention", "group.image.send", "group.image.receive", "voice.send"},

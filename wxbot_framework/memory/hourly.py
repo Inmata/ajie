@@ -11,7 +11,7 @@ import random
 import re
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 
 from .. import diagnostics as diag
@@ -48,9 +48,10 @@ class HourlyScheduler:
                  daily_limit=6, cooldown_minutes=45, stale_candidate_minutes=15,
                  min_messages=2, min_speakers=2, quiet_minutes=0,
                  context_limit=200, allowlist=(), now=None, ready=None, random_source=None,
-                 run_id=None, stale_minutes=None, jev=None):
+                 run_id=None, stale_minutes=None, jev=None, recall=None):
         self.knowledge, self.members, self.service = knowledge, knowledge.members, service
         self.jev = jev
+        self.recall = recall
         self.model = PersonalityLLM(client, PersonalityState(""), current=lambda: True)
         self.start_hour, self.end_hour, self.evening_start_hour = start_hour, end_hour, evening_start_hour
         self.active_min_minutes, self.active_max_minutes = active_min_minutes, active_max_minutes
@@ -263,15 +264,17 @@ class HourlyScheduler:
                                    current=lambda: self.members.personality_is_current(persona))
             topics = self.candidates.recent_topics(room)
             recent_rows = snapshot.messages[-60:]
-            query = "\n".join(row["text"] for row in recent_rows)
-            memories = [{"name": item["name"], "kind": item["kind"], "content": item["content"]}
-                        for item in self.knowledge.search(room, query, limit=6, char_limit=2400)]
             recent = [{"time": iso_utc(row["received_at"]), "name": row["speaker_name"],
                        "speaker": row["speaker"], "text": row["text"]} for row in recent_rows]
-            payload = {"recent": recent, "knowledge": memories, "recent_topics": topics}
-            from ..conversation.person_context import person_context
-            payload["相关成员原话"] = person_context(self.members, self.knowledge, self.jev, room,
-                                                      query[-2000:], history=list(snapshot.messages), before_id=anchor)
+            payload = {"recent": recent, "knowledge": [], "recent_topics": topics, "相关成员原话": []}
+            with self.recall(room) if self.recall else nullcontext(self.knowledge) as knowledge:
+                if knowledge is not None:
+                    from ..conversation.person_context import person_context
+                    query = "\n".join(row["text"] for row in recent_rows)
+                    payload["knowledge"] = [{"name": item["name"], "kind": item["kind"], "content": item["content"]}
+                                            for item in knowledge.search(room, query, limit=6, char_limit=2400)]
+                    payload["相关成员原话"] = person_context(self.members, knowledge, self.jev, room,
+                                                            query[-2000:], history=list(snapshot.messages), before_id=anchor)
             if len(json.dumps(payload, ensure_ascii=False)) > 16000:
                 payload.pop("recent")
                 payload["recent_summary"] = ChatSummarizer(model).summarize(
@@ -279,7 +282,7 @@ class HourlyScheduler:
             if not self.members.snapshot_is_current(snapshot):
                 raise SnapshotExpired("主动群聊上下文已清空或跨天")
             self.candidates.update(candidate_id, "model_called")
-            stage("material", "consumed", count=len(recent_rows), total=len(memories),
+            stage("material", "consumed", count=len(recent_rows), total=len(payload["knowledge"]),
                   truncated="recent_summary" in payload)
             reply_model = PersonalityLLM(model.client, persona, current=model.current, for_reply=True)
             result = reply_model.complete_json(SYSTEM, json.dumps(payload, ensure_ascii=False), max_tokens=1024)

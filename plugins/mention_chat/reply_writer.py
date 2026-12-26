@@ -11,8 +11,7 @@ from wxbot_framework.conversation.evidence_answer import (CITATION_PROMPT, PROFI
 from wxbot_framework.integrations.reply_budget import ReplyCallLimit, ReplyExpired
 from wxbot_framework.integrations.reply_segment import SegmentWrite
 from wxbot_framework.conversation.dialogue import SYSTEM, Dialogue
-from wxbot_framework.conversation.context_tools import (MentionContext, build_default_tools,
-                                                        prefetch_mention_context)
+from wxbot_framework.conversation.context_tools import MentionContext, prefetch_mention_context
 from wxbot_framework.conversation.answer_material import review_current_answer
 from wxbot_framework.conversation.correction_lookup import candidates as correction_candidates
 from wxbot_framework.conversation.mention_tools import ToolOutcome, ToolResult, strip_links
@@ -68,7 +67,7 @@ class ReplyWriter:
         self.form = sources.investigation.coverage.get("答复方式") if sources.cited_local else None
         self.detailed_local = bool(sources.cited_local and budget and budget.deep_research)
         self.detail = self.form == "人物详析" or (self.form != "简答" and (self.detailed_local or wants_detail(clean_query)))
-        tools = build_default_tools(ctx.knowledge, plugin.members) if sources.recall else None
+        tools = sources.recall.tools if sources.recall else None
         self.recent_only = sources.route == "近期点评" and sources.investigation is None
         if self.recent_only and not (sources.personal or sources.investigation):
             turn.snapshot = replace(turn.snapshot, messages=(), group_messages=turn.snapshot.history[-8:])

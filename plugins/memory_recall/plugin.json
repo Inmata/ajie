@@ -3,7 +3,7 @@
   "api": "v1",
   "version": "1.0.0-rc.1",
   "author": "Inmata",
-  "description": "对话中按需取用历史、长期记忆、人物和纠错记录。",
+  "description": "艾特、主动接话和定时聊天按群取用历史、长期记忆与人物资料。关闭后保留当前会话上下文。",
   "default_enabled": false,
   "provides": [
     "memory.recall"

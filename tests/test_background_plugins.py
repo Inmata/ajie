@@ -1,5 +1,5 @@
 """隔离实例中验证后台插件的真实线程、授权群、模型与卸载边界。"""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import threading
@@ -83,6 +83,42 @@ class BackgroundPluginTests(unittest.TestCase):
             self.assertTrue(self.plugins.configure("memory_learning", {"exclude_rooms": [OTHER]})["ok"])
             self.assertIsNone(self.app.memory_worker)
             self.assertFalse(second.thread.is_alive())
+
+    def test_scheduled_chat_obeys_live_recall_permissions_without_restarting(self):
+        scheduler = self.activate("scheduled_chat")
+        kb = scheduler.knowledge
+        entity = kb.entity(ROOM, "弹吉他", pinned=True)
+        with kb.lock, kb.connection():
+            kb.put(ROOM, entity["id"], "练习", "群内玩笑", "琴谱总在明天练", tags=["吉他"])
+        now = datetime(2026, 12, 24, 4, tzinfo=timezone.utc)
+        with patch.object(self.app.members, "_clock", return_value=now):
+            for index, text in enumerate(("吉他又落灰了", "今天试试新曲子"), 1):
+                self.app.members.record(Message(text, ROOM, sender_id=f"wxid_user{index}",
+                                                is_group=True, session_id="offline", sequence=index))
+        scheduler.now = lambda: now
+        scheduler.quiet_minutes = 0
+        with patch.object(scheduler.model.client, "complete_json",
+                          return_value={"speak": False, "topic": "", "text": ""}) as model:
+            for minute, rooms, expected in ((1, None, False), (2, [OTHER], False), (3, [ROOM], True),
+                                            (4, None, False)):
+                with self.subTest(rooms=rooms, minute=minute):
+                    if rooms is not None:
+                        change = self.plugins.configure("memory_recall", {"enabled": True, "include_rooms": rooms})
+                        self.assertTrue(change["ok"], change)
+                    elif minute > 1:
+                        self.assertTrue(self.plugins.disable("memory_recall")["ok"])
+                    self.assertIs(self.app.hourly_scheduler, scheduler)
+                    with patch.object(kb, "search", wraps=kb.search) as lookup:
+                        scheduler.run_candidate(ROOM, now=now + timedelta(minutes=minute))
+                    self.assertEqual(model.call_count, minute)
+                    self.assertEqual(lookup.called, expected)
+                    data, _ = json.JSONDecoder().raw_decode(model.call_args.args[1])
+                    self.assertEqual(bool(data["knowledge"]), expected)
+                    self.assertTrue(data["recent"])
+                    if expected:
+                        self.assertIn("琴谱总在明天练", data["knowledge"][0]["content"])
+                    else:
+                        self.assertEqual(data["相关成员原话"], [])
 
     def test_hourly_protects_only_active_scheduler_and_does_not_run_on_failed_switch(self):
         first = self.activate("scheduled_chat")

@@ -113,8 +113,9 @@ def present_plugins(manager):
         effective = rooms.copy()
         entrances = ""
         if name == "memory_recall":
-            entrances = "艾特对话或主动接话"
-            effective &= scopes.get("mention_chat", set()) | scopes.get("proactive_chat", set())
+            entrances = "艾特对话、主动接话或定时聊天"
+            effective &= (scopes.get("mention_chat", set()) | scopes.get("proactive_chat", set())
+                          | scopes.get("scheduled_chat", set()))
         elif not local and row["dependencies"]:
             entrances = "、".join(item["dependencies"])
             for dependency in row["dependencies"]:

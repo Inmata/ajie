@@ -19,7 +19,7 @@ from wxbot_framework.integrations.magpie_tools import MagpieToolsError
 from wxbot_framework.integrations.reply_budget import remaining
 from wxbot_framework.recent_images import READY, RECENT_IMAGES
 from wxbot_framework.timeutil import parse_utc
-from plugins._shared.availability import enabled, room_enabled
+from plugins._shared.availability import room_enabled
 from plugins._shared.images import MAX_REFERENCES, SELF_AVATAR_HINT, recent_image_commands
 from .portraits import RoomPortraits, wants_room_cast
 from .picture_selection import resolve_materials
@@ -156,12 +156,13 @@ class ImageProfiles:
         self.profiles = {}
         candidates = []
         room_aliases = ()
-        if room_enabled(ctx, self.room, "memory.recall"):
-            try:
-                candidates = ctx.knowledge.profile_candidates(self.room)
-                room_aliases = ctx.knowledge.group_aliases(self.room)
-            except MemberError:
-                candidates = []
+        with ctx.service("memory.recall", self.room) as recall:
+            if recall:
+                try:
+                    candidates = recall.knowledge.profile_candidates(self.room)
+                    room_aliases = recall.knowledge.group_aliases(self.room)
+                except MemberError:
+                    candidates = []
         self.portraits = RoomPortraits(self.room, candidates, ctx.magpie.max_image_bytes, room_aliases,
                                        directory=getattr(ctx, "media_paths", {}).get("images"))
         self.bot = next((person for person in candidates if person["is_bot"]), None)
@@ -178,21 +179,22 @@ class ImageProfiles:
                 break
 
     def read(self, name):
-        if not room_enabled(self.ctx, self.room, "memory.recall"):
-            raise ContextToolError("本群未开启人物取材")
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
             raise ContextToolError()
-        knowledge = self.ctx.knowledge
-        try:
-            entity = knowledge.find_entity(self.room, name.strip())
-            if entity["entity_key"].startswith("group:"):
-                return {"状态": "请提供一位群友的名字"}
-            entity_id = entity["id"]
-            if entity_id in self.profiles:
-                return {"状态": "找到", "档案": self.profiles[entity_id]}
-            material = knowledge.profile_material(self.room, entity_id)
-        except MemberError:
-            return {"状态": "没有找到唯一群友，请核对名字"}
+        with self.ctx.service("memory.recall", self.room) as recall:
+            if not recall:
+                raise ContextToolError("本群未开启人物取材")
+            knowledge = recall.knowledge
+            try:
+                entity = knowledge.find_entity(self.room, name.strip())
+                if entity["entity_key"].startswith("group:"):
+                    return {"状态": "请提供一位群友的名字"}
+                entity_id = entity["id"]
+                if entity_id in self.profiles:
+                    return {"状态": "找到", "档案": self.profiles[entity_id]}
+                material = knowledge.profile_material(self.room, entity_id)
+            except MemberError:
+                return {"状态": "没有找到唯一群友，请核对名字"}
         summary, seen, selected = {topic: [] for topic in ("基本情况", "经历", "近况", "兴趣", "群梗")}, set(), []
         for row in material["memories"]:
             slot = row["slot"].split("#", 1)[0]
@@ -322,38 +324,39 @@ def prepare_image(ctx, message, snapshot, sources, references, guard, profiles, 
         if all_requested or wants_room_cast(request, profiles.portraits.room_aliases, judge=judge):
             return fallback_image(sources, (), profiles, {"档案照片": "全部", "群聊参考图数": 0},
                                   missing_reference=False, required_references=0, edit=False)
-    recall = enabled(ctx, message, "memory.recall")
-    evidence = ConversationEvidence(ctx.members, ctx.knowledge if recall else None, snapshot, message)
-    raw_quote = message.data.get("quote") or {}
-    quote, missing_quote = resolve_reply_quote(raw_quote, lambda mid: ctx.members.context_text(snapshot.room, mid))
-    quoted = evidence.record("本轮引用", quote["text"][:1000], 发言人=quote["name"]) if quote and quote["text"] else missing_quote
-    recent = evidence.messages(snapshot.history[-14:])
-    recent_ids = {row["消息编号"] for row in recent}
-    older_own = [row for row in snapshot.messages[-6:] if row["id"] not in recent_ids]
+    with ctx.service("memory.recall", message.chat_id) as recall:
+        evidence = (recall.evidence(snapshot, message) if recall else
+                    ConversationEvidence(ctx.members, None, snapshot, message))
+        raw_quote = message.data.get("quote") or {}
+        quote, missing_quote = resolve_reply_quote(raw_quote, lambda mid: ctx.members.context_text(snapshot.room, mid))
+        quoted = evidence.record("本轮引用", quote["text"][:1000], 发言人=quote["name"]) if quote and quote["text"] else missing_quote
+        recent = evidence.messages(snapshot.history[-14:])
+        recent_ids = {row["消息编号"] for row in recent}
+        older_own = [row for row in snapshot.messages[-6:] if row["id"] not in recent_ids]
 
-    if recall:
-        evidence.tools.register(tool("read_profile", "按一位群友的名字或别名查本群档案，一次返回多个主题的短素材。",
-                                     {"name": {"type": "string"}}, profiles.read, required=("name",)))
-    else:
-        evidence.tools = ContextTools()
-    media = ImageEvidence(ctx, evidence, references, missing_reference)
-    payload = {
-        **sources, "请求人": snapshot.speaker_name,
-        "引用消息": quoted, "近期收发对话": recent,
-        "请求人近期生图命令": evidence.messages(ctx.members.label_speakers(
-            recent_image_commands(ctx.members, message, snapshot), snapshot.room)) if recall else [],
-        "请求人较早的发言": evidence.messages(ctx.members.label_speakers(older_own, snapshot.room)) if recall else [],
-        "本次参考图": list(media.initial) if sources["指定群聊图片"] or required_references == 2 else [],
-        "近期候选参考图": [] if sources["指定群聊图片"] or required_references == 2 else list(media.initial),
-        "群友档案素材": list(profiles.profiles.values()),
-    }
-    diag.emit("image.plan_source", mode="tool", count=len(media.initial), required=required_references,
-              matched=bool(payload["本次参考图"]))
-    rules = PROFILE_GUIDE + "\n" + SOURCE_RULES if recall else CURRENT_SOURCES
-    result = run_tools(ctx.llm, SYSTEM + "\n" + rules, payload, evidence.tools,
-                       guard=guard, logger=ctx.logger, repair=False)
-    return _parse_plan(result, references, media.images, profiles.portraits, sources,
-                       missing_reference=missing_reference, required_references=required_references, edit=edit)
+        if recall:
+            evidence.tools.register(tool("read_profile", "按一位群友的名字或别名查本群档案，一次返回多个主题的短素材。",
+                                         {"name": {"type": "string"}}, profiles.read, required=("name",)))
+        else:
+            evidence.tools = ContextTools()
+        media = ImageEvidence(ctx, evidence, references, missing_reference)
+        payload = {
+            **sources, "请求人": snapshot.speaker_name,
+            "引用消息": quoted, "近期收发对话": recent,
+            "请求人近期生图命令": evidence.messages(ctx.members.label_speakers(
+                recent_image_commands(ctx.members, message, snapshot), snapshot.room)) if recall else [],
+            "请求人较早的发言": evidence.messages(ctx.members.label_speakers(older_own, snapshot.room)) if recall else [],
+            "本次参考图": list(media.initial) if sources["指定群聊图片"] or required_references == 2 else [],
+            "近期候选参考图": [] if sources["指定群聊图片"] or required_references == 2 else list(media.initial),
+            "群友档案素材": list(profiles.profiles.values()),
+        }
+        diag.emit("image.plan_source", mode="tool", count=len(media.initial), required=required_references,
+                  matched=bool(payload["本次参考图"]))
+        rules = PROFILE_GUIDE + "\n" + SOURCE_RULES if recall else CURRENT_SOURCES
+        result = run_tools(ctx.llm, SYSTEM + "\n" + rules, payload, evidence.tools,
+                           guard=guard, logger=ctx.logger, repair=False)
+        return _parse_plan(result, references, media.images, profiles.portraits, sources,
+                           missing_reference=missing_reference, required_references=required_references, edit=edit)
 
 
 def select_image_sources(model, sources, *, recall=True):

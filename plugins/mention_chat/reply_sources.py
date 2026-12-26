@@ -8,7 +8,6 @@ from wxbot_framework.conversation import foreground_trace as trace
 from wxbot_framework.conversation.slow_replies import PUBLIC_WAIT, RESEARCH_WAIT
 from wxbot_framework.conversation.public_search import (PublicTurn, can_anchor_public, is_open_lookup,
                                                         is_refinement, is_topic_change, mixed_request)
-from wxbot_framework.conversation.evidence_tools import ConversationEvidence
 from wxbot_framework.conversation.person_search import requested_history, resolve_request
 from wxbot_framework.conversation.preview import history_preview
 from wxbot_framework.conversation.dialogue import Dialogue, resolve_reply_quote
@@ -42,8 +41,9 @@ RESEARCH_ACK_DELAY = 0.1  # 很快就结束的查询不用再调用一次模型�
 class ReplySources:
     """先确定问题依据，再取证。数据不够时在取材阶段作答或询问缺少的条件。"""
 
-    def __init__(self, turn):
+    def __init__(self, turn, recall):
         self.turn = turn
+        self.recall = recall
         self.routing = self.personal = self.investigation = self.evidence = None
         self.route = "按需"
         self.fresh = self.learned = False
@@ -73,7 +73,6 @@ class ReplySources:
         turn = self.turn
         plugin, message, ctx = turn.plugin, turn.message, turn.ctx
         clean_query, budget = turn.question, turn.budget
-        self.recall = enabled(ctx, message, "memory.recall")
         self.images = enabled(ctx, message, "tools.image")
         self.search = enabled(ctx, message, "tools.search")
         self.catch_up = self.recall and CATCH_UP.search(clean_query)
@@ -175,7 +174,7 @@ class ReplySources:
                     yield
 
             self.route = self.routing.route
-            self.evidence = ConversationEvidence(plugin.members, ctx.knowledge, turn.snapshot, message, profiles=True,
+            self.evidence = self.recall.evidence(turn.snapshot, message, profiles=True,
                                            guard=research_guard, display_timezone=getattr(ctx, "display_timezone", None),
                                            history_request=self.routing.history)
             request = None
@@ -300,7 +299,7 @@ class ReplySources:
             if turn.previous and turn.previous.voice_action and (not self.raw_quote or any(r["形式"] == "微信语音" for r in own_lines)):
                 self.self_facts["同一发言者上一轮的语音结果"] = turn.previous.voice_action
 
-        self.corrections = getattr(ctx.knowledge, "corrections", None) if self.recall else None
+        self.corrections = getattr(self.recall.knowledge, "corrections", None) if self.recall else None
         self.matches = CorrectionMatches()
 
     def _find_corrections(self, found, more=()):
@@ -437,7 +436,7 @@ class ReplySources:
             with progress, turn.work("联网查资料" if self.fresh else "查群聊资料", turn.prepare_until,
                       reserve_llm=0 if self.fresh else 2, research=not self.fresh):
                 self.investigation = gather_answer_material(
-                    planning_model, plugin.members, ctx.knowledge if self.recall else None, message, turn.snapshot,
+                    planning_model, plugin.members, self.recall.knowledge if self.recall else None, message, turn.snapshot,
                     "\n".join((self.prior_question, clean_query)) if self.refined else clean_query, target_quote,
                     current=self.fresh, search=lookup, guard=lambda: ctx.response_guard(turn.snapshot, turn.personality),
                     logger=ctx.logger, evidence=self.evidence if not self.fresh else None, previous=turn.previous, route=self.route,

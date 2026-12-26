@@ -1341,13 +1341,14 @@ class Plugin:
             if active_budget is not None and self._wait is not None:
                 with active_budget.lock:
                     active_budget.reply_state.cancellable = True
-            sources = ReplySources(turn)
-            delivery = yield from sources.prepare()
-            if delivery is None:
-                exit_reason = "answered_early" if result.sent else "no_material"
-                return
-            yield from ReplyWriter(turn, sources, delivery).run()
-            exit_reason = "complete" if result.sent else "not_submitted"
+            with ctx.service("memory.recall", message.chat_id) as recall:
+                sources = ReplySources(turn, recall)
+                delivery = yield from sources.prepare()
+                if delivery is None:
+                    exit_reason = "answered_early" if result.sent else "no_material"
+                    return
+                yield from ReplyWriter(turn, sources, delivery).run()
+                exit_reason = "complete" if result.sent else "not_submitted"
         except SnapshotExpired as error:
             exit_reason = "snapshot"
             if self._wait is not None and active_budget is not None:
