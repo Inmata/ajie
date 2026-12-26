@@ -2,13 +2,15 @@
 from time import time
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import test_image_generation as images
 import test_web_search_contract as web
 import test_maintenance as maintenance
 import test_plugin_engine as engine
 from plugins.mention_chat import COLD_COMMAND, IMAGE_COMMAND, Plugin, VOICE_COMMAND, VOICE_READ_COMMAND
+from plugins.voice_reply.voice import VoiceReply
+from support.media import bind_media
 from wxbot_framework.app.ingress import MessageIngress
 from wxbot_framework.conversation import cold_state
 from wxbot_framework.conversation.room_state import RoomStateStore
@@ -115,8 +117,8 @@ class FeatureTests(TestCase):
     def test_disabled_media_commands_and_cold_state_do_not_reach_handlers(self):
         h = self.h
         plugin, ctx = h.f.plugin, h.f.ctx
-        plugin.songs = Mock()
-        plugin.voice_reply = Mock()
+        songs, voice = Mock(), Mock()
+        bind_media(ctx, songs=songs, voice=voice)
         plugin.cold = Mock()
         plugin.cold.active.return_value = False
         for command in (IMAGE_COMMAND+" 画小熊", "/点歌", "/想听清单", VOICE_READ_COMMAND+" 你好",
@@ -125,14 +127,14 @@ class FeatureTests(TestCase):
         h.flush()
         self.assertFalse(h.f.server.calls)
         self.assertFalse(h.f.backend.images)
-        self.assertFalse(plugin.songs.mock_calls)
-        self.assertFalse(plugin.voice_reply.mock_calls)
+        self.assertFalse(songs.mock_calls)
+        self.assertFalse(voice.mock_calls)
         self.assertFalse(plugin.cold.mock_calls)
         self.assertFalse(h.model.plan_inputs)
         self.allowed.add("media.song")
         plugin.on_message(h.f.message("/想听清单"), ctx)
-        plugin.songs.show_wishes.assert_called_once()
-        self.assertFalse(plugin.voice_reply.mock_calls)
+        songs.show_wishes.assert_called_once()
+        self.assertFalse(voice.mock_calls)
 
     def test_disabled_action_not_offered_to_context_judge(self):
         h = self.h
@@ -158,16 +160,21 @@ class FeatureTests(TestCase):
         f = self.h.f
         f.ctx.capabilities = frozenset({"voice.send"})
         plugin = Plugin()
-        plugin.voice_reply = Mock()
+        voice = VoiceReply(media_paths=f.ctx.media_paths)
+        bind_media(f.ctx, voice=voice)
+        self.addCleanup(voice.close)
         plugin.on_load(f.ctx)
         self.addCleanup(plugin.on_unload, f.ctx)
-        plugin.on_message(f.message(VOICE_COMMAND), f.ctx)
-        plugin.voice_reply.start.assert_not_called()
-        self.allowed.add("media.voice")
-        for _ in range(2):
+        with (patch("plugins.voice_reply.voice.LocalVoice.available_voices", return_value=()),
+              patch.object(voice, "start", wraps=voice.start) as start,
+              patch.object(voice, "command", wraps=voice.command) as command):
             plugin.on_message(f.message(VOICE_COMMAND), f.ctx)
-        plugin.voice_reply.start.assert_called_once_with(f.ctx.logger, directory=f.ctx.media_paths.get("voice"))
-        self.assertEqual(plugin.voice_reply.command.call_count, 2)
+            start.assert_not_called()
+            self.allowed.add("media.voice")
+            for _ in range(2):
+                plugin.on_message(f.message(VOICE_COMMAND), f.ctx)
+            start.assert_called_once_with(f.ctx.logger, directory=f.ctx.media_paths.get("voice"))
+            self.assertEqual(command.call_count, 2)
 
 
 class ImageControlsTests(TestCase):
@@ -177,10 +184,9 @@ class ImageControlsTests(TestCase):
         self.addCleanup(f.doCleanups)
         self.addCleanup(f.tearDown)
         allowed = set()
-        ctx = PluginContext("mention_chat", {}, f.service, f.ctx.capabilities, member_store=f.members,
-                            feature_options=lambda name, *, room: {} if name in allowed else None,
-                            managed_features=True)
-        ctx._magpie, ctx._jev, ctx._llm = f.magpie, f.ctx._jev, f.ctx._llm
+        ctx = f.ctx
+        ctx._managed_features = True
+        ctx._feature_options = lambda name, *, room: {} if name in allowed else None
         plans = []
         complete = ctx._llm.complete_json
 

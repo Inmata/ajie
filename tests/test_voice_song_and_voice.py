@@ -5,7 +5,8 @@ import unittest
 from unittest.mock import patch
 
 import test_song_request as existing_song
-from plugins.mention_chat.song_request import Songbook, label
+from plugins._shared.songs import label
+from plugins.song_request.songs import Songbook
 
 
 class VoiceSongTests(unittest.TestCase):
@@ -42,7 +43,7 @@ class VoiceSongTests(unittest.TestCase):
             self.assertEqual(scene.reply_facts()["歌曲"], label(title, "孙燕姿", ""))
             self.assertNotIn(command, scene.writer.call_args.args[1])
         self.assertEqual(scene.backend.voices, [])
-        with patch("plugins.mention_chat.song_request.song_voice_clip", return_value=b"fake-audio"):
+        with patch("plugins.song_request.songs.song_voice_clip", return_value=b"fake-audio"):
             scene.post(command)
         self.assertEqual(scene.backend.voices, [(existing_song.ROOM, b"fake-audio")])
         rows = scene.members.connection().execute(

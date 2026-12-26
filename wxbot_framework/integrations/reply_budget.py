@@ -96,6 +96,7 @@ class ReplyDraft:
     needs_review: Callable[[], bool] | None
     on_sent: Callable[[str], None] | None = None
     send_seconds: float = 0.0
+    plain: bool = False
 
 
 class ReplyBudget:

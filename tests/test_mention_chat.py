@@ -15,6 +15,8 @@ from xml.sax.saxutils import escape
 
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 from plugins.mention_chat import Plugin
+from plugins.voice_reply.voice import VoiceReply
+from support.media import bind_media
 from wxbot_framework.app.ingress import MessageIngress
 from wxbot_framework.conversation.tool_router import ActionDecision
 from wxbot_framework.commands import help_text
@@ -102,6 +104,7 @@ class RoomGameTests(unittest.TestCase):
     def test_answer_does_not_get_a_chat_reply_after_game_progresses(self):
         plugin = Plugin()
         ctx = Mock()
+        bind_media(ctx)
         plugin.members = Mock(account="wxid_robot", groups={ROOM})
         before = active_game()
         plugin.room_state = FakeRoomState(active_game(current="发扬光大", used=["一心一意", "意气风发", "发扬光大"]))
@@ -443,6 +446,7 @@ class FakeCtx:
 
     def __init__(self, members, reply):
         self.logger = logging.getLogger("MentionTests")
+        bind_media(self, voice=VoiceReply())
         self.members, self.reply_text = members, reply
         self.sent = []  # (方法名, 正文)
         self.before_guard = None  # 守卫之前的钩子，模拟发送层打字节奏等待期间进来的新消息
@@ -588,7 +592,7 @@ class MentionDeliveryTests(unittest.TestCase):
         follow = replace(first, text="为什么会这样？", data={}, dispatch_sequence=2)
         retry = replace(mention("重试"), dispatch_sequence=3)
         with (patch("wxbot_framework.integrations.llm.urlopen", side_effect=http),
-              patch.object(plugin.voice_reply, "deliver") as voice):
+              patch.object(ctx.media["media.voice"], "deliver") as voice):
             for message in (first, follow, retry):
                 message = replace(message, received_at=time.monotonic())
                 turns.observe(message)
@@ -752,7 +756,7 @@ class MentionDeliveryTests(unittest.TestCase):
         ctx.jev = Mock()
         ctx.jev.noul.side_effect = lambda state, qs, **kw: [float("前一句或锚点" in state)] * len(qs)
         first = replace(mention("给我唱一首月光"), dispatch_sequence=1)
-        with patch.object(plugin.voice_reply, "reserve", return_value=False), patch.object(plugin.voice_reply, "send") as voice:
+        with patch.object(ctx.media["media.voice"], "reserve", return_value=False), patch.object(ctx.media["media.voice"], "send") as voice:
             turns.observe(first)
             plugin.on_message(first, ctx)
             reply = replace(first, text="行", data={}, received_at=time.monotonic(), dispatch_sequence=2)
@@ -1065,6 +1069,7 @@ class ColdReplyTests(unittest.TestCase):
         plugin.on_load(ctx)
         plugin._slow.close()
         plugin._slow = None
+        plugin.actions.stopped = None
         self.addCleanup(plugin.on_unload, ctx)
         return plugin, ctx
 

@@ -36,7 +36,7 @@ class ImageSubjectScope(unittest.TestCase):
         def submit(instruction, **opts):
             self.draws.append((instruction, opts["references"]))
             return SimpleNamespace(path=self.output, task_id="")
-        self.enterContext(patch.object(f.plugin.image_reply._client, "submit", side_effect=submit))
+        self.enterContext(patch.object(f.drawing._client, "submit", side_effect=submit))
         def choices(state, questions, **opts):
             if "与群友称呼重名的词" in state:
                 return {name: {role: float(role == self.portrait_roles.get(name, "unknown")) for role in options}
@@ -220,7 +220,7 @@ class ImageSubjectScope(unittest.TestCase):
             self.send("来张青柠照片")
         self.assertTrue(any("未取得合格问句" in r for r in records.output), records.output)
         self.assertTrue(any("结果=uncertain" in r for r in records.output), records.output)
-        job, = self.f.plugin.image_reply._jobs.values()
+        job, = self.f.drawing._jobs.values()
         self.assertFalse(job.question_text)
         self.assertFalse(self.draws)
 
@@ -251,7 +251,7 @@ class ImageSubjectScope(unittest.TestCase):
             self.subject = "unknown"
             self.send("生成一张鲶鱼照片")
         self.assertIn(self.spoken, self.f.backend.texts[-1][1])
-        self.assertFalse(next(iter(self.f.plugin.image_reply._jobs.values())).question_text)
+        self.assertFalse(next(iter(self.f.drawing._jobs.values())).question_text)
         return ticket
 
     def test_late_confirmation_resumes_the_current_subject_question(self):
@@ -273,7 +273,7 @@ class ImageSubjectScope(unittest.TestCase):
         self.assertIn("蓝色正方形", self.draws[0][0])
 
     def test_format_choice_waits_for_its_own_delayed_receipt(self):
-        f, reply = self.f, self.f.plugin.image_reply
+        f, reply = self.f, self.f.drawing
         self.spoken = "这个故事想看图片，还是想读文字？"
         original = f.message("@机器人 生成这个故事")
         ticket = PendingText(images.ROOM, self.spoken, (), monotonic())
@@ -332,7 +332,7 @@ class ImageSubjectScope(unittest.TestCase):
         self.send("/生图 蓝色正方形", at=False)
         self.assertEqual(len(self.draws), 1)
         self.assertNotIn("鲶鱼", self.draws[0][0])
-        self.assertEqual(self.f.plugin.image_reply._jobs[(self.f.backend.session_id, images.ROOM, self.author)].prompt,
+        self.assertEqual(self.f.drawing._jobs[(self.f.backend.session_id, images.ROOM, self.author)].prompt,
                          "蓝色正方形")
 
     def test_subject_writer_rejects_a_demand_for_a_picture_and_asks_about_the_word(self):

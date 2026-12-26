@@ -14,9 +14,9 @@ from unittest.mock import Mock, patch
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 from test_voice_reply import WORKER
 
-from plugins.mention_chat.portraits import RoomPortraits
-from plugins.mention_chat.song_request import Songbook
-from plugins.mention_chat.voice_reply import VoiceReply, voice_parts
+from plugins.image_generation.portraits import RoomPortraits
+from plugins.song_request.songs import Songbook
+from plugins.voice_reply.voice import VoiceReply, voice_parts
 from wxbot_framework.integrations.media_resources import media_paths, media_status, portraits
 from wxbot_framework.integrations.voice_asr import VoiceTranscriber
 from wxbot_framework.integrations.voice_local import LocalVoice, _spoken_text, _xingtong_samples, speech_units
@@ -99,7 +99,7 @@ class MediaTests(unittest.TestCase):
         ctx.reply_voice = Mock(return_value=True)
         message = Message("测试", ROOM, is_group=True)
         book = Songbook(self.paths["songs"])
-        self.assertEqual(book.respond(message, ctx, None, None, None, None), "")
+        self.assertEqual(book.respond(message, ctx, None, None, None), "")
         voice = VoiceReply()
         self.addCleanup(voice.close)
         self.assertIsNone(voice.send(message, ctx, "测试", voice="星瞳", guard=nullcontext))
@@ -112,7 +112,7 @@ class MediaTests(unittest.TestCase):
 
         voice._local = SimpleNamespace(synthesize=synthesize, close=lambda: None)
         self.assertIsNone(voice.send(message, ctx, "AI 开会", voice="星瞳", guard=nullcontext))
-        self.assertEqual(book.respond(message, ctx, None, None, None, None), "")
+        self.assertEqual(book.respond(message, ctx, None, None, None), "")
         ctx.reply_voice.assert_not_called()
 
     @unittest.skipUnless(os.name == "nt", "语音工作进程使用 Windows 进程选项")

@@ -4,13 +4,11 @@ from contextlib import contextmanager
 
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.conversation import foreground_trace as trace
-from wxbot_framework.integrations.reply_budget import ReplyDraft
 from wxbot_framework.conversation.turns import turn_key
 from wxbot_framework.conversation.members import SnapshotExpired
 from wxbot_framework.conversation.utterance import (CHAT, Interjected, InterjectionGate, interjection_probe,
                                                     speak)
 
-from .features import enabled
 from .reply_turn import TurnNeedsReview, _remember_tool_followup
 
 
@@ -23,7 +21,14 @@ class ReplyDelivery:
         msg, plugin = turn.message, turn.plugin
         self.display = plugin.members.at_display_name(msg.sender_id, msg.chat_id) or turn.snapshot.speaker_name
         self.byte_budget = 1023 - len(("@" + self.display + "\u2005\n").encode("utf-8"))
-        self.fixed_voice = sources.voice_supported and plugin.voice_reply.fixed(msg, plugin.room_state)
+        self.fixed_voice = self.text_only = False
+        if sources.voice_supported:
+            with turn.ctx.service("media.voice", msg.chat_id) as voice:
+                if voice:
+                    self.fixed_voice = voice.fixed(msg, plugin.room_state)
+                    self.text_only = voice.text_only(msg, plugin.room_state)
+                else:
+                    sources.voice_supported = False
         self.turn_voice = False
         self.voice_action = ""
         self.pending_choices = ()
@@ -100,15 +105,6 @@ class ReplyDelivery:
             self.remember_fact_use()
         return delivered
 
-    def remember_draft(self, reply):
-        turn = self.turn
-        ctx, budget = turn.ctx, turn.budget
-        if budget is not None:
-            with budget.lock:
-                if not budget.closed and budget.revision == turn.revision:
-                    seconds = ctx.reply_send_seconds(reply, self.display)
-                    budget.ready = ReplyDraft(turn.revision, reply, turn.needs_review, self.draft_sent, seconds)
-
     def respond(self, reply, tier, *, preference=False):
         turn = self.turn
         sources = self.sources
@@ -119,40 +115,45 @@ class ReplyDelivery:
             diag.emit("writer.selected", subject=self.selected_ref, parent=self.draft_ref if self.written_reply is reply else None,
                       revision=turn.revision, chars=len(reply),
                       reason="same_draft" if self.written_reply is reply else "other_or_modified")
-        if sources.voice_supported and plugin.voice_reply.text_only(message, plugin.room_state) and not self.turn_voice:
-            preference = False
-        use_voice = sources.voice_supported and enabled(ctx, message, "media.voice") and (
-            self.fixed_voice or plugin.voice_reply.reserve(message, reply, preference, automatic=tier == CHAT))
-        if use_voice:
-            plugin._ensure_voice(ctx)
-            if budget is not None:
-                with budget.lock:
-                    budget.stage = "合成语音"
-            def record_voice(part):
-                turn.result.sent.append(part)
-                self.remember_fact_use()
-                if budget is not None:
-                    budget.submitted()
-                if turn.sent is not None:
-                    turn.sent(part, voice_action="已提交朗读语音")
-            def record_outcome(outcome):
-                if outcome == "unknown":
-                    turn.result.failed = True
-                    if turn.sent is not None:
-                        turn.sent("", voice_action="朗读语音提交结果未确认，已停止补发")
-                else:
-                    self.voice_action = ("语音合成失败，已改发文字" if outcome == "failed"
-                                    else "固定语音间隔内，已改发文字")
-                    if turn.result.sent:
-                        self.voice_action = "部分朗读已提交，剩余内容因合成失败改发文字"
-            remaining = yield from plugin.voice_reply.deliver(
-                message, ctx, reply, voice=turn.personality.voice, guard=self.guard, split=self.fixed_voice,
-                dispatch=self.dispatch, on_sent=record_voice, on_outcome=record_outcome, fixed=self.fixed_voice,
-                automatic=not (self.fixed_voice or self.turn_voice or preference))
-            if remaining is None:
-                return
-            reply = remaining
+        use_voice = False
+        if sources.voice_supported:
+            with ctx.service("media.voice", message.chat_id) as voice:
+                if voice and voice.text_only(message, plugin.room_state) and not self.turn_voice:
+                    preference = False
+                use_voice = voice is not None and (
+                    self.fixed_voice or voice.reserve(message, reply, preference, automatic=tier == CHAT))
+                if use_voice:
+                    if budget is not None:
+                        with budget.lock:
+                            budget.stage = "合成语音"
+                    def record_voice(part):
+                        turn.result.sent.append(part)
+                        self.remember_fact_use()
+                        if budget is not None:
+                            budget.submitted()
+                        if turn.sent is not None:
+                            turn.sent(part, voice_action="已提交朗读语音")
+                    def record_outcome(outcome):
+                        if outcome == "unknown":
+                            turn.result.failed = True
+                            if turn.sent is not None:
+                                turn.sent("", voice_action="朗读语音提交结果未确认，已停止补发")
+                        else:
+                            self.voice_action = ("语音合成失败，已改发文字" if outcome == "failed"
+                                            else "固定语音间隔内，已改发文字")
+                            if turn.result.sent:
+                                self.voice_action = "部分朗读已提交，剩余内容因合成失败改发文字"
+                    remaining = yield from voice.deliver(
+                        message, ctx, reply, voice=turn.personality.voice, guard=self.guard, split=self.fixed_voice,
+                        dispatch=self.dispatch, on_sent=record_voice, on_outcome=record_outcome, fixed=self.fixed_voice,
+                        automatic=not (self.fixed_voice or self.turn_voice or preference))
+                    if remaining is None:
+                        return
+                    reply = remaining
         if budget is not None:
+            if plugin._wait is not None:
+                plugin._wait.remember_draft(budget, turn.revision, message, turn.snapshot, reply, self.display,
+                                            needs_review=turn.needs_review, on_sent=self.draft_sent, plain=turn.plain)
             with budget.lock:
                 budget.stage = "准备发送文字"
         gate = InterjectionGate(interjection_probe(plugin.members, message.chat_id)) if tier == CHAT else None

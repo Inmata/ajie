@@ -11,7 +11,8 @@ from unittest.mock import Mock, patch
 import test_chat_summary as daily
 from plugins.mention_chat import Plugin as ChatPlugin
 from wxbot_framework.conversation.slow_replies import SlowReplies
-from plugins.mention_chat.voice_reply import READ_PAUSE_FEATURE, READ_REVIEW_THRESHOLD, REPLY_FEATURE
+from plugins.voice_reply.voice import READ_PAUSE_FEATURE, READ_REVIEW_THRESHOLD, REPLY_FEATURE, VoiceReply
+from support.media import bind_media
 from support.commands import command
 from wxbot_framework.conversation.members import MemberError, PersonaSuperseded
 from wxbot_framework.conversation.mention_tools import ToolOutcome, ToolResult
@@ -54,11 +55,12 @@ class FixedPersonalityTests(unittest.TestCase):
         self.ctx._llm = Mock(complete_text=provider or Mock(return_value="这是自然具体的回答。"))
         plugin = ChatPlugin()
         plugin.on_load(self.ctx)
-        # 本套用例随后逐项注入离线音色与合成器，初始化不得读宿主机资源。
-        with patch("plugins.mention_chat.voice_reply.LocalVoice.available_voices", return_value=()):
-            plugin._ensure_voice(self.ctx)
+        self.voice = VoiceReply()
+        bind_media(self.ctx, voice=self.voice)
+        self.addCleanup(self.voice.close)
         plugin._slow.close()
         plugin._slow = None
+        plugin.actions.stopped = None
         self.addCleanup(plugin.on_unload, self.ctx)
         return plugin
 
@@ -151,7 +153,7 @@ class FixedPersonalityTests(unittest.TestCase):
         self.assertTrue(provider.call_args.args[0].startswith(SELF_PROMPT))
         self.assertIn("当前发言人是 测试成员 本人", provider.call_args.args[1])
         self.assertTrue(provider.call_args.args[1].endswith(REPLY_TAIL))
-        plugin.voice_reply._local.synthesize.assert_called_once_with("星瞳", "今天脑子转得快。")
+        self.voice._local.synthesize.assert_called_once_with("星瞳", "今天脑子转得快。")
 
     def test_creator_change_during_generation_discards_old_reply(self):
         author = self.knowledge.link(ROOM, CAT, "测试成员", CAT, create_if_missing=True)
@@ -186,7 +188,7 @@ class FixedPersonalityTests(unittest.TestCase):
         plugin = self.setup_chat(provider)
         self.ctx._room_state = self.store.room_state
         self.store.owner_wxid = CAT
-        plugin.voice_reply._voices = ("星瞳", "炫神")
+        self.voice._voices = ("星瞳", "炫神")
         plugin.on_message(self.message("/音色 炫神", sender=OTHER), self.ctx)
         self.assertIn("只有管理员", self.backend.sent[-1][1])
         plugin.on_message(self.message("/音色", sender=OTHER), self.ctx)
@@ -219,9 +221,9 @@ class FixedPersonalityTests(unittest.TestCase):
         plugin = self.setup_chat(provider)
         self.ctx.capabilities = frozenset({"voice.send"})
         self.backend.send_voice = Mock()
-        plugin.voice_reply._voices = ("星瞳",)
-        plugin.voice_reply._local = Mock()
-        plugin.voice_reply._local.synthesize.return_value = b"test-audio"
+        self.voice._voices = ("星瞳",)
+        self.voice._local = Mock()
+        self.voice._local.synthesize.return_value = b"test-audio"
         observed_reply(self.store, ROOM, "骂人的话一句都不带念的哈")
         for sequence, original in enumerate(("你这个扎啤，真是笑死我了。", "卧槽，这波操作真牛逼。"), 100):
             with self.subTest(original=original):
@@ -238,7 +240,7 @@ class FixedPersonalityTests(unittest.TestCase):
                 self.assertIn("轻度互损、粗口、谐音梗和略低俗的玩笑可以照念", system)
                 self.assertIn("历史里拒读过别的句子也不延续成一律禁念的规则", system)
                 self.assertIn("对方明确表示不舒服或要求停止时收住", system)
-                plugin.voice_reply._local.synthesize.assert_called_with("星瞳", original)
+                self.voice._local.synthesize.assert_called_with("星瞳", original)
                 self.backend.send_voice.assert_called_with(ROOM, b"test-audio")
                 self.witness_spoken()
                 saved = self.store.recent_rows(ROOM, sender_id=ROBOT, limit=1, include_bot=True)[0]
@@ -261,24 +263,24 @@ class FixedPersonalityTests(unittest.TestCase):
         self.ctx.capabilities = frozenset({"voice.send"})
         self.backend.send_voice = Mock(side_effect=lambda *args: VoiceSubmission(
             f"12345678-abcd-4123-8abc-{self.backend.send_voice.call_count:012d}"))
-        plugin.voice_reply._voices = ("星瞳",)
-        plugin.voice_reply._local = Mock(warming_up=False)
-        plugin.voice_reply._local.synthesize.return_value = b"audio"
+        self.voice._voices = ("星瞳",)
+        self.voice._local = Mock(warming_up=False)
+        self.voice._local.synthesize.return_value = b"audio"
         return plugin, provider
 
     def test_automatic_voice_accepts_eighty_characters_and_resumes_after_thirty_seconds(self):
         text = "今天真热闹，" * 13 + "哈。"
         self.assertEqual(len(text), 80)
         plugin, provider = self.setup_fixed_voice(text)
-        with patch("plugins.mention_chat.voice_reply.random", return_value=0):
+        with patch("plugins.voice_reply.voice.random", return_value=0):
             for sequence, now, length, voice_count in ((100, 1000, 80, 1), (101, 1029, 80, 1),
                                                       (102, 1030, 80, 2), (103, 1060, 81, 2)):
                 with self.subTest(now=now, length=length):
                     provider.return_value = text + ("哈" if length == 81 else "")
-                    with patch("plugins.mention_chat.voice_reply.monotonic", return_value=now):
+                    with patch("plugins.voice_reply.voice.monotonic", return_value=now):
                         plugin.on_message(self.chat("今晚真热闹", sequence=sequence), self.ctx)
                     self.assertEqual(self.backend.send_voice.call_count, voice_count)
-        plugin.voice_reply._local.synthesize.assert_called_with("星瞳", text)
+        self.voice._local.synthesize.assert_called_with("星瞳", text)
         self.assertEqual([item[1] for item in self.backend.sent],
                          ["@测试成员\u2005\n" + text, "@测试成员\u2005\n" + text + "哈"])
 
@@ -288,14 +290,14 @@ class FixedPersonalityTests(unittest.TestCase):
         self.ctx._jev = Mock()
         self.ctx._jev.noul.return_value = [0.01]
         self.ctx._magpie = Mock()
-        plugin.voice_reply._voices = ("星瞳", "炫神")
+        self.voice._voices = ("星瞳", "炫神")
         plugin.on_message(self.message("/音色 炫神"), self.ctx)
         self.backend.sent.clear()
-        plugin.voice_reply._next[ROOM] = float("inf")
+        self.voice._next[ROOM] = float("inf")
         original = "【文字】卧槽，这波操作真牛逼。/音色 @小明，照原话念！"
         for sequence, prefix in enumerate(("/语音 ", "@机器人\u2005/语音 "), 100):
             plugin.on_message(self.message(prefix + original, sender=OTHER, sequence=sequence), self.ctx)
-            plugin.voice_reply._local.synthesize.assert_called_with("炫神", original)
+            self.voice._local.synthesize.assert_called_with("炫神", original)
         self.assertEqual(self.backend.send_voice.call_count, 2)
         self.assertEqual(self.backend.sent, [])
         self.assertIsNone(self.store.room_state.get(ROOM, REPLY_FEATURE))
@@ -320,7 +322,7 @@ class FixedPersonalityTests(unittest.TestCase):
             return [READ_REVIEW_THRESHOLD]
 
         self.ctx._jev.noul.side_effect = judge
-        with patch("plugins.mention_chat.voice_reply.time", return_value=1000):
+        with patch("plugins.voice_reply.voice.time", return_value=1000):
             plugin.on_message(self.message("/语音 " + text, sender=OTHER), self.ctx)
             self.assertEqual(self.store.room_state.get(ROOM, READ_PAUSE_FEATURE), {"until": 4600})
             provider.assert_called_once()
@@ -347,7 +349,7 @@ class FixedPersonalityTests(unittest.TestCase):
         self.store.room_state.put(ROOM, READ_PAUSE_FEATURE, {"until": 4600})
         reopened = self.new_store()
         self.ctx._room_state = reopened.room_state
-        with patch("plugins.mention_chat.voice_reply.time", return_value=4599):
+        with patch("plugins.voice_reply.voice.time", return_value=4599):
             plugin.on_message(self.message("/语音 被暂停", sender=OTHER), self.ctx)
             self.backend.send_voice.assert_not_called()
             self.assertEqual(self.backend.sent[-1][1], wording)
@@ -355,7 +357,7 @@ class FixedPersonalityTests(unittest.TestCase):
             self.assertIn(1, pause.values())
             plugin.on_message(self.message("/语音 其他群照常", sender=OTHER, room=daily.OTHER_ROOM), self.ctx)
             self.backend.send_voice.assert_called_once_with(daily.OTHER_ROOM, b"audio")
-        with patch("plugins.mention_chat.voice_reply.time", return_value=4600):
+        with patch("plugins.voice_reply.voice.time", return_value=4600):
             plugin.on_message(self.message("/语音 到期恢复", sender=OTHER), self.ctx)
             self.assertEqual(self.backend.send_voice.call_count, 2)
         self.assertIsNone(self.new_store(account="wxid_second").room_state.get(ROOM, READ_PAUSE_FEATURE))
@@ -372,11 +374,11 @@ class FixedPersonalityTests(unittest.TestCase):
     def test_read_voice_failed_or_unknown_first_send_is_not_reviewed(self):
         plugin, _ = self.setup_fixed_voice()
         self.ctx._jev = Mock()
-        plugin.voice_reply._local.synthesize.return_value = None
+        self.voice._local.synthesize.return_value = None
         plugin.on_message(self.message("/语音 合成失败", sender=OTHER), self.ctx)
         self.backend.send_voice.assert_not_called()
         self.ctx._jev.noul.assert_not_called()
-        plugin.voice_reply._local.synthesize.return_value = b"audio"
+        self.voice._local.synthesize.return_value = b"audio"
         self.backend.send_voice.side_effect = None
         self.backend.send_voice.return_value = False
         plugin.on_message(self.message("/语音 回执不明", sender=OTHER), self.ctx)
@@ -409,8 +411,8 @@ class FixedPersonalityTests(unittest.TestCase):
             self.store.room_state.put(ROOM, READ_PAUSE_FEATURE, {"until": 4600})
             return b"audio"
 
-        plugin.voice_reply._local.synthesize.side_effect = synthesize
-        with patch("plugins.mention_chat.voice_reply.time", return_value=1000):
+        self.voice._local.synthesize.side_effect = synthesize
+        with patch("plugins.voice_reply.voice.time", return_value=1000):
             plugin.on_message(self.message("/语音 排队期间被暂停", sender=OTHER), self.ctx)
         self.backend.send_voice.assert_not_called()
         self.ctx._jev.noul.assert_not_called()
@@ -420,7 +422,7 @@ class FixedPersonalityTests(unittest.TestCase):
         self.ctx._jev = Mock()
         self.ctx._jev.noul.return_value = [0.01, 0.01, 0.01]
         self.store.room_state.put(ROOM, READ_PAUSE_FEATURE, {"until": 4600})
-        with patch("plugins.mention_chat.voice_reply.time", return_value=1000):
+        with patch("plugins.voice_reply.voice.time", return_value=1000):
             plugin.on_message(self.chat("用语音念句晚安", sender=OTHER), self.ctx)
         self.backend.send_voice.assert_called_once()
         self.assertEqual(self.store.room_state.get(ROOM, READ_PAUSE_FEATURE), {"until": 4600})
@@ -432,7 +434,7 @@ class FixedPersonalityTests(unittest.TestCase):
         plugin, provider = self.setup_fixed_voice()
         text = "甲" * 80 + "\n" + "乙" * 80 + "丙" * 5
         plugin.on_message(self.message("/语音\n" + text, sender=OTHER), self.ctx)
-        spoken = [call.args[1] for call in plugin.voice_reply._local.synthesize.call_args_list]
+        spoken = [call.args[1] for call in self.voice._local.synthesize.call_args_list]
         self.assertEqual(spoken, ["甲" * 80, "乙" * 80, "丙" * 5])
         self.assertEqual(self.backend.send_voice.call_count, 3)
         provider.assert_not_called()
@@ -463,12 +465,12 @@ class FixedPersonalityTests(unittest.TestCase):
         args = json.loads(provider.call_args.args[1])
         self.assertIn("语音", args["这条回复需完成"])
         self.assertIn("不支持发送语音", args["程序已确认的事实"]["能力"])
-        plugin.voice_reply._local.synthesize.assert_not_called()
+        self.voice._local.synthesize.assert_not_called()
         provider.assert_called_once()
 
     def test_read_voice_command_failure_returns_only_unsent_text_with_byte_splitting(self):
         plugin, provider = self.setup_fixed_voice()
-        plugin.voice_reply._local.synthesize.side_effect = [b"audio", OSError("合成失败")]
+        self.voice._local.synthesize.side_effect = [b"audio", OSError("合成失败")]
         plugin.on_message(self.message("/语音 " + "甲" * 80 + "乙" * 400, sender=OTHER), self.ctx)
         self.backend.send_voice.assert_called_once_with(ROOM, b"audio")
         texts = [sent[1] for sent in self.backend.sent]
@@ -492,7 +494,7 @@ class FixedPersonalityTests(unittest.TestCase):
             self.store.room_state.put(ROOM, VOICE_FEATURE, {"voice": "炫神"})
             return b"audio"
 
-        plugin.voice_reply._local.synthesize.side_effect = synthesize
+        self.voice._local.synthesize.side_effect = synthesize
         plugin.on_message(self.message("/语音 原文", sender=OTHER), self.ctx)
         self.backend.send_voice.assert_not_called()
         self.assertEqual(self.backend.sent, [])
@@ -523,7 +525,7 @@ class FixedPersonalityTests(unittest.TestCase):
             fast.set()
             return result
 
-        plugin.voice_reply._local.synthesize.side_effect = synthesize
+        self.voice._local.synthesize.side_effect = synthesize
         self.backend.send_voice.side_effect = send_voice
         self.backend.send_at_text = send_at
         try:
@@ -547,10 +549,10 @@ class FixedPersonalityTests(unittest.TestCase):
         self.assertIn("只有管理员", self.backend.sent[-1][1])
         self.assertIsNone(self.store.room_state.get(ROOM, REPLY_FEATURE))
         plugin.on_message(self.message("/语音回复 测试成员"), self.ctx)
-        self.assertTrue(plugin.voice_reply.fixed(self.message(""), self.new_store().room_state))
-        self.assertFalse(plugin.voice_reply.fixed(self.message("", room=daily.OTHER_ROOM), self.store.room_state))
-        self.assertFalse(plugin.voice_reply.fixed(self.message("", sender=OTHER), self.store.room_state))
-        self.assertFalse(plugin.voice_reply.fixed(self.message(""), self.new_store("wxid_second").room_state))
+        self.assertTrue(self.voice.fixed(self.message(""), self.new_store().room_state))
+        self.assertFalse(self.voice.fixed(self.message("", room=daily.OTHER_ROOM), self.store.room_state))
+        self.assertFalse(self.voice.fixed(self.message("", sender=OTHER), self.store.room_state))
+        self.assertFalse(self.voice.fixed(self.message(""), self.new_store("wxid_second").room_state))
         self.store.remember_wechat_name(CAT, "新的微信昵称")
         plugin.on_message(self.message("/语音回复", sender=OTHER), self.ctx)
         self.assertIn("测试成员", self.backend.sent[-1][1])
@@ -572,7 +574,7 @@ class FixedPersonalityTests(unittest.TestCase):
         self.assertIn("一次只能", self.backend.sent[-1][1])
         self.assertIsNone(self.store.room_state.get(ROOM, REPLY_FEATURE))
         plugin.on_message(self.message("/语音回复 @同名\u2005", data={"at_members": (OTHER,)}), self.ctx)
-        self.assertTrue(plugin.voice_reply.fixed(self.message("", sender=OTHER), self.store.room_state))
+        self.assertTrue(self.voice.fixed(self.message("", sender=OTHER), self.store.room_state))
         code = next(item["code"] for item in self.store.room_member_directory(ROOM) if item["wxid"] == OTHER)
         plugin.on_message(self.message(f"/语音回复 {code} 关闭"), self.ctx)
         self.assertIsNone(self.store.room_state.get(ROOM, REPLY_FEATURE))
@@ -580,14 +582,14 @@ class FixedPersonalityTests(unittest.TestCase):
     def test_fixed_voice_bypasses_text_marker_and_automatic_voice_cooldown(self):
         plugin, provider = self.setup_fixed_voice("【文字】我在呢。")
         plugin.on_message(self.message("/语音回复 测试成员"), self.ctx)
-        plugin.voice_reply._next[ROOM] = float("inf")
+        self.voice._next[ROOM] = float("inf")
         for sequence in (100, 101):
-            with patch("plugins.mention_chat.voice_reply.random", return_value=0.99), \
-                    patch("plugins.mention_chat.voice_reply.monotonic", return_value=sequence * 10):
+            with patch("plugins.voice_reply.voice.random", return_value=0.99), \
+                    patch("plugins.voice_reply.voice.monotonic", return_value=sequence * 10):
                 plugin.on_message(self.chat("打字说你在吗", sequence=sequence), self.ctx)
         self.assertEqual(self.backend.send_voice.call_count, 2)
         self.assertIn("当前发言者已开启固定语音回复", provider.call_args.args[0])
-        plugin.voice_reply._local.synthesize.assert_called_with("星瞳", "我在呢。")
+        self.voice._local.synthesize.assert_called_with("星瞳", "我在呢。")
 
     def test_fixed_voice_replies_in_text_within_ten_seconds_for_mentions_and_quotes(self):
         plugin, provider = self.setup_fixed_voice()
@@ -604,15 +606,15 @@ class FixedPersonalityTests(unittest.TestCase):
                 self.store.record(message)
             else:
                 message = self.chat("帮我想想项目", sequence=sequence)
-            with patch("plugins.mention_chat.voice_reply.monotonic", return_value=now):
+            with patch("plugins.voice_reply.voice.monotonic", return_value=now):
                 plugin.on_message(message, self.ctx)
         self.assertEqual(provider.call_count, 4)
         self.assertEqual(self.backend.send_voice.call_count, 2)
-        self.assertEqual([call.args[1] for call in plugin.voice_reply._local.synthesize.call_args_list],
+        self.assertEqual([call.args[1] for call in self.voice._local.synthesize.call_args_list],
                          ["先整理文件。", "做个素材搜索吧。"])
         self.assertEqual([sent[1].split("\n", 1)[-1] for sent in self.backend.sent[1:]],
                          ["桌面可以保持原样。", "那就换个项目。"])
-        with patch("plugins.mention_chat.voice_reply.monotonic", return_value=1011):
+        with patch("plugins.voice_reply.voice.monotonic", return_value=1011):
             plugin.on_message(self.message("/语音 按原文念", sequence=104), self.ctx)
         self.assertEqual(self.backend.send_voice.call_count, 3)
 
@@ -620,7 +622,7 @@ class FixedPersonalityTests(unittest.TestCase):
         plugin, provider = self.setup_fixed_voice()
         self.store.room_state.put(ROOM, REPLY_FEATURE, {CAT: True, OTHER: True})
         self.store.room_state.put(daily.OTHER_ROOM, REPLY_FEATURE, {CAT: True})
-        with patch("plugins.mention_chat.voice_reply.monotonic", return_value=1000):
+        with patch("plugins.voice_reply.voice.monotonic", return_value=1000):
             provider.return_value = "先吃饭吧。"
             plugin.on_message(self.chat("在吗", sequence=100), self.ctx)
             provider.return_value = "晚点聊游戏。"
@@ -631,12 +633,12 @@ class FixedPersonalityTests(unittest.TestCase):
             self.store.record(message)
             plugin.on_message(message, self.ctx)
         self.assertEqual(self.backend.send_voice.call_count, 3)
-        with patch("plugins.mention_chat.voice_reply.monotonic", return_value=1010):
-            plugin.voice_reply._local.synthesize.side_effect = OSError("合成失败")
+        with patch("plugins.voice_reply.voice.monotonic", return_value=1010):
+            self.voice._local.synthesize.side_effect = OSError("合成失败")
             provider.return_value = "失败也先把文字发出。"
             plugin.on_message(self.chat("继续", sequence=103), self.ctx)
             self.assertIn("失败也先把文字发出。", self.backend.sent[-1][1])
-            with patch("plugins.mention_chat.voice_reply.LocalVoice") as local:
+            with patch("plugins.voice_reply.voice.LocalVoice") as local:
                 local.return_value.synthesize.return_value = b"audio"
                 provider.return_value = "这次没有可补发的原件。"
                 plugin.on_message(self.chat("再试一次", sequence=104), self.ctx)
@@ -652,7 +654,7 @@ class FixedPersonalityTests(unittest.TestCase):
         plugin, _ = self.setup_fixed_voice(text)
         plugin.on_message(self.message("/语音回复 测试成员"), self.ctx)
         plugin.on_message(self.chat("详细解释一下"), self.ctx)
-        spoken = [call.args[1] for call in plugin.voice_reply._local.synthesize.call_args_list]
+        spoken = [call.args[1] for call in self.voice._local.synthesize.call_args_list]
         self.assertGreater(len(spoken), 1)
         self.assertTrue(all(0 < len(part) <= 80 and "\n" not in part for part in spoken))
         self.assertEqual("".join(spoken).replace(" ", ""), text.replace("\n", ""))
@@ -674,15 +676,15 @@ class FixedPersonalityTests(unittest.TestCase):
                 yield from ()
                 return outcome
             with patch.object(plugin, "_run_tools", side_effect=steps), \
-                    patch("plugins.mention_chat.voice_reply.monotonic", return_value=sequence * 10):
+                    patch("plugins.voice_reply.voice.monotonic", return_value=sequence * 10):
                 plugin.on_message(self.chat("这个有什么含义", sequence=sequence), self.ctx)
-        with patch("plugins.mention_chat.voice_reply.monotonic", return_value=1030):
+        with patch("plugins.voice_reply.voice.monotonic", return_value=1030):
             plugin.on_message(self.chat("这句什么意思", sequence=103,
                                         quote={"ref_type": "34", "svrid": "missing", "fromusr": OTHER}), self.ctx)
-        with patch("plugins.mention_chat.voice_reply.monotonic", return_value=1040):
+        with patch("plugins.voice_reply.voice.monotonic", return_value=1040):
             plugin.on_message(self.chat("刚才最后定了啥", sequence=104), self.ctx)
         self.assertEqual(self.backend.send_voice.call_count, 5)
-        spoken = [call.args[1] for call in plugin.voice_reply._local.synthesize.call_args_list]
+        spoken = [call.args[1] for call in self.voice._local.synthesize.call_args_list]
         self.assertIn("请引用那张图片。", spoken)
         self.assertTrue(any("转写" in part for part in spoken))
 
@@ -690,7 +692,7 @@ class FixedPersonalityTests(unittest.TestCase):
         text = "甲" * 80 + "乙" * 80 + "丙" * 10
         plugin, _ = self.setup_fixed_voice(text)
         plugin.on_message(self.message("/语音回复 测试成员"), self.ctx)
-        plugin.voice_reply._local.synthesize.side_effect = [b"audio", OSError("合成失败")]
+        self.voice._local.synthesize.side_effect = [b"audio", OSError("合成失败")]
         plugin.on_message(self.chat("详细解释", sequence=100), self.ctx)
         self.backend.send_voice.assert_called_once()
         self.assertEqual(self.backend.sent[-1][1].split("\n", 1)[-1], "乙" * 80 + " " + "丙" * 10)
@@ -711,7 +713,7 @@ class FixedPersonalityTests(unittest.TestCase):
             if text.startswith("乙"):
                 self.store.reset_context(ROOM)
             return b"audio"
-        plugin.voice_reply._local.synthesize.side_effect = invalidate
+        self.voice._local.synthesize.side_effect = invalidate
         plugin.on_message(self.chat("详细解释"), self.ctx)
         self.backend.send_voice.assert_called_once()
 
@@ -722,7 +724,7 @@ class FixedPersonalityTests(unittest.TestCase):
         plugin.on_message(self.chat("在吗"), self.ctx)
         plugin.on_message(self.chat("还在吗", sequence=101), self.ctx)
         self.backend.send_voice.assert_not_called()
-        plugin.voice_reply._local.synthesize.assert_not_called()
+        self.voice._local.synthesize.assert_not_called()
         self.assertEqual([row[1] for row in self.backend.sent[2:]], ["@测试成员\u2005\n哟，今天改查岗了？"])
 
     def test_group_and_own_context_are_separate_and_keep_real_at(self):

@@ -102,7 +102,7 @@ class RecoveryTests(unittest.TestCase):
         self.addCleanup(case.tearDown)
         path = case.root / "result.png"
         path.write_bytes(images.PNG)
-        client = case.plugin.image_reply._client
+        client = case.drawing._client
         with patch.object(client, "submit", return_value=ImageResult(task_id="job-317")) as submit, \
              patch.object(client, "result", side_effect=[MagpieToolsUnavailableError("短暂断线"), ImageResult(path=path)]) as query:
             case.plugin.on_message(case.message("/生图 水彩橘猫"), case.ctx)

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from plugins.mention_chat.cold_reply import SYSTEM as COLD_SYSTEM
-from plugins.mention_chat.voice_reply import VOICE_PROMPT, voice_reply_format
+from plugins._shared.voice import VOICE_PROMPT, voice_reply_format
 from wxbot_framework.conversation.dialogue import Dialogue, SYSTEM
 from wxbot_framework.conversation.members import ConversationSnapshot
 from wxbot_framework.conversation.personality import PersonalityLLM, PersonalityState

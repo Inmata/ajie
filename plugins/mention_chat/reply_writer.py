@@ -25,8 +25,9 @@ from wxbot_framework.integrations.llm import (LLMConnectionError, LLMContentBloc
 from wxbot_framework.conversation.utterance import DETAIL, QA, classify_tier
 from wxbot_framework.conversation.authorship import ACCOUNT
 
-from .features import enabled, feature_note
-from .voice_reply import FIXED_VOICE_PROMPT, VOICE_PROMPT, voice_reply_format
+from plugins._shared.availability import enabled
+from .features import feature_note
+from plugins._shared.voice import FIXED_VOICE_PROMPT, VOICE_PROMPT, voice_reply_format
 from .reply_turn import wants_detail, person_status
 
 MEANING_QUESTION = re.compile(r"(?:什么|啥)意思[啊呀呢嘛吧]?[？?！!。]*$")
@@ -90,7 +91,7 @@ class ReplyWriter:
         self.options = {"detail": True} if self.detail else {"examples": self.context.examples}
         if linked and linked.generation==turn.snapshot.generation and linked.note:
             self.options["turn_context"]=linked.note
-        if sources.voice_supported and plugin.voice_reply.text_only(message, plugin.room_state):
+        if delivery.text_only:
             self.options["turn_context"] = ("本人持续文字偏好已保存。" +
                 ("管理员固定语音仍生效，须说明该冲突，不能承诺本轮只发文字。" if delivery.fixed_voice else "后续默认文字回复。"))
         if self.recent_only:
@@ -143,7 +144,10 @@ class ReplyWriter:
                         for r in sources.investigation.local if "消息编号" in r]
         if sources.voice_supported and turn.can_prepare():
             with turn.work("判断语音偏好", turn.prepare_until):
-                delivery.turn_voice = plugin.voice_reply.update_preference(message, ctx, clean_query, self.reviewer)
+                with ctx.service("media.voice", message.chat_id) as voice:
+                    if voice:
+                        delivery.turn_voice = voice.update_preference(message, ctx, clean_query, self.reviewer)
+                        delivery.text_only = voice.text_only(message, plugin.room_state)
         self.context = replace(self.context, person_messages=self.material)
         plugin._ensure_running()
         if turn.before_send is not None:
@@ -217,7 +221,7 @@ class ReplyWriter:
         self.dialogue_scope = (
             turn.snapshot.generation, turn.personality, tuple(sorted(getattr(ctx, "capabilities", ()))), feature_note(ctx, message),
             plugin.members.is_admin(message.sender_id), sources.route, self.detail, delivery.turn_voice,
-            sources.voice_supported and plugin.voice_reply.text_only(message, plugin.room_state),
+            delivery.text_only,
             self.context.knowledge, self.context.speaker_profile, self.context.people,
             (sources.raw_quote.get("svrid"), sources.raw_quote.get("fromusr"), sources.raw_quote.get("chatusr")) if sources.raw_quote else None,
         ) if turn.save_dialogue and not (sources.missing_quote or self.outcome.ask or sources.personal or sources.investigation or sources.cited_local or
@@ -492,7 +496,6 @@ class ReplyWriter:
             tier = DETAIL if self.detail else QA
         else:
             tier = classify_tier(clean_query, detail=self.detail)
-        delivery.remember_draft(reply)
         yield from delivery.respond(reply, tier, preference=voice_preference if self.can_voice else False)
         if self.dialogue_scope is not None and delivery.text_original and self.write.segment is not None and reply == delivery.written_reply:
             turn.save_dialogue((self.dialogue_scope, self.write.segment))

@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from plugins.mention_chat import Plugin, wants_detail
+from support.media import bind_media
 from wxbot_framework.conversation.members import ConversationSnapshot
 from wxbot_framework.integrations.llm import LLMError
 from wxbot_framework.sdk import Message
@@ -49,6 +50,7 @@ def use_dialogue(dialogue):
 
 def make_ctx(plugin, client):
     ctx = MagicMock()
+    bind_media(ctx)
     ctx.logger = logging.getLogger("MentionDedupeTests")
     ctx.members = plugin.members
     ctx.personality.return_value = MagicMock(name="人格")

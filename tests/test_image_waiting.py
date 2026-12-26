@@ -127,7 +127,7 @@ class ImageWaitingTests(unittest.TestCase):
         msg = self.msg(CONTINUATION, quoted=True)
         waiter = next(item[3] for item in self.tickets if self.harness.spoken in item[2])
         entered = Event()
-        question, = [j.question for j in self.f.plugin.image_reply._jobs.values() if j.question]
+        question, = [j.question for j in self.f.drawing._jobs.values() if j.question]
         real_wait = question._number_ready.wait
 
         def on_wait(timeout):
@@ -215,7 +215,7 @@ class ImageWaitingTests(unittest.TestCase):
     def test_required_original_cannot_be_delegated(self):
         self.harness.spoken = "没找到你指定的原图，能引用那张照片吗？"
         self.ask(command="@a姐\u2005/生图 参考我上面发的原图改成水彩", image_quote=True)
-        waiting, = self.f.plugin.image_reply._jobs.values()
+        waiting, = self.f.drawing._jobs.values()
         self.assertTrue(waiting.missing_reference)
         self.assertEqual(waiting.stage, "needs_input")
 
@@ -229,7 +229,7 @@ class ImageWaitingTests(unittest.TestCase):
         self.submit(self.msg("内容你随便定", quoted=True))
         self.assertFalse(self.harness.draws)
         self.assertFalse(self.f.backend.images)
-        self.assertIs(next(iter(self.f.plugin.image_reply._jobs.values())), waiting)
+        self.assertIs(next(iter(self.f.drawing._jobs.values())), waiting)
 
         original, number = photo("actual-original")
         self.harness.route = "image_revise_sources"
@@ -264,7 +264,7 @@ class ImageWaitingTests(unittest.TestCase):
         self.harness.spoken = "小狐狸第一次出门冒险，要图还是文字？"
         original = self.msg("@a姐\u2005生成小狐狸第一次出门冒险")
         self.f.members.record(original)
-        self.f.plugin.image_reply.request(original, self.f.ctx, "小狐狸第一次出门冒险", mode="clarify")
+        self.f.drawing.request(original, self.f.ctx, "小狐狸第一次出门冒险", mode="clarify")
         self.assertTrue(any(self.harness.spoken in item[2] for item in self.tickets))
         self.ack(number)
         self.preparations = 1

@@ -6,7 +6,7 @@ from wxbot_framework import diagnostics as diag
 from wxbot_framework.integrations.media_evidence import locator
 from wxbot_framework.integrations.reply_budget import remaining
 from wxbot_framework.recent_images import READY, RECENT_IMAGES
-from .features import enabled
+from plugins._shared.availability import enabled
 
 
 SOURCES = {

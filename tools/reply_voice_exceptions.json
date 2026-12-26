@@ -368,136 +368,136 @@
     "count": 1
   },
   {
-    "fingerprint": "3ab9d42be7b56870df8b5849853a1eada3310f6fed7a0d806cf740e00284404e",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "418cb1e1561708b9599519b27a8bbc31a4b269da411054e0bd930b4bf4328c63",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.reply_command",
     "text": "本群固定语音：{…}。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "712bd3b4268ae6e3fdf08288712dc2f4303e751477c7b5d7100391a779c3089a",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "5e78d903b36e4a0b99d7c2c08c03e78567b7cdcf31ac0351178190d80b7bca70",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.reply_command",
     "text": "本群固定语音：、。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "cd4dad604bb3a3f096a469123263eadbb3b4745181dfc5a1d1311609bb13c805",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "7dcda38231936bd9ad7c4888e21755cab8827243852c30d7f87f9a4778ca727f",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.reply_command",
     "text": "本群固定语音：暂无。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "09711468cca5c984ba0bbf4d3af628e4ed7a5b0510febc0c711affa202582d4f",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "6e55341ef98e849897cc9b520fe56ebf98c1a4d79171d1281defd7fdc500db58",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.reply_command",
     "text": "只有管理员能设置固定语音，发 /语音回复 可以查看。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "42e0dbb14bb51554d5c74e96aba84cc05af52990c3462c15537da65c4325fedb",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "c8dbc00670cfe235df1c91a6333d867bb93a3915b30821f9fb2f04329561c272",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.reply_command",
     "text": "用法：/语音回复 <@群友|M序号|昵称|微信ID> [开启|关闭]；省略目标查看本群设置。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "d49bd3946a34b27dccded47657744b483e0966b6644e65c6e8302b4515911e67",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "06c1db61f31bcba23c26aba3ffb4602157988204508b6ba1ee9abc70a3deaaa6",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.reply_command",
     "text": "请指定一位群友。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "bb1657d6bcd2dc1b0e524d765b47ad5e8427638340040a5555d47c3ecf6419c7",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "7af7ce03b33e8053894c62c5da591259b410fe066a59ffb799e53a7ba49aedf0",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.reply_command",
     "text": "本群对{…}的固定语音已关闭。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "ef9a1995fcd5f2b415cd2aeee1890008296776b11f6e9c1615c588c10112bb05",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "c0bab60429cfdf42d8de7637c794562c607791861124f821a83b9ff3859478d7",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.reply_command",
     "text": "本群对{…}的固定语音已开启。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "733ce5dc1014e5b7a339ea53272ca806cf525d1a550b1bd1d22aca65fd0543cd",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "10d756ff607a4106cb692da3ddc4306e21d4c1e5fc43df6ad99271c3e2436e2b",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.command",
     "text": "当前音色：{…}，自称{…}。可选：{…}。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "994ae079689a93faf5e0d9c4c3d74cd9c05605ae3d4a3d2da5b4d320d055263a",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "96832dc205959df58e576ff15144420f02a11db957a4b7c30f69c9271e9c7212",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.command",
     "text": "当前音色：{…}，自称{…}。可选：、。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "e7ea516016fa56efe3101140d7f90ddfa8f751b8e0718ea179ca523fd8a2c577",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "a280d5cbaadc4aa23cba4e127a6ee22f141931a9824dbffafa7ff337bf0cb24e",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.command",
     "text": "当前音色：{…}，自称{…}。可选：未安装角色音色。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "d849edcc444606b9b3d7d71403fc6550b91be062f69e708b62d77437b221ce16",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "29c7df4ead4ea31ed92611efb0adb1e463f841c125de85a82a2196dd0190d7e7",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.command",
     "text": "只有管理员能改音色，发 /音色 可以查看。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "28b4523445c1e2540fb76407bc52b86b5ffdf764a04352779a8001c9546f149d",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "e067a2d0e6e037caff5c44ec19370e5b8d932b421f70320ba607dbd0572ba23a",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.command",
     "text": "当前可用音色：无。用法：/音色 名称。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "51aabe593e7478991d9047c15fdf6f6a86a84b2ac533ffaf7b1867aa498268ef",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "e31cad264fea5989f4723a78bccd9bb1de4223c6229b68524e3b923a7b58eba9",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.command",
     "text": "当前可用音色：、。用法：/音色 名称。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "b44ca339d027dae353d341287cbf1292090641da39154894bc579eaaa2baba3a",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "ebf0b71594198c9559f1c5a223825c2c406a5d49ee393ce5532f1479250bbc1d",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.command",
     "text": "当前可用音色：{…}。用法：/音色 名称。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "dbd4d8110182eab60c5360752343ed5be6633f408c81a7697d40e91500703bc0",
-    "path": "plugins/mention_chat/voice_reply.py",
+    "fingerprint": "9963fbbb952cbed291fbe90be68f06d3a9f0ca6251492e6fbfb30906196bec02",
+    "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.command",
     "text": "本群音色已切换为{…}，现在自称{…}。",
     "reason": "固定语音与音色设置；含权限控制",
     "count": 1
   },
   {
-    "fingerprint": "6919f19d5fce423db9b211cc1e8379a3ea527c2c9f2907cbcc41857e14ffc49f",
-    "path": "plugins/mention_chat/song_request.py",
+    "fingerprint": "6b60cdf69c050d88c409af3bcaaf66e2b7e60cf2e9aaa71141c0f0400c8f9ec2",
+    "path": "plugins/song_request/songs.py",
     "scope": "Songbook.show_wishes",
     "text": "想听清单由管理员查看。想听哪首可以直接叫我唱。",
     "reason": "管理命令：限制想听清单查看对象",

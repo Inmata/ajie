@@ -13,7 +13,6 @@ import test_image_generation as images
 import test_proactive_chat as proactive
 from test_ajie_management import BOT, FRIEND, OFF, OWNER, ROOM
 from wxbot_framework.messaging.message import Message
-from wxbot_framework.plugin_engine.context import PluginContext
 
 
 MENTION_FEATURES = {
@@ -245,8 +244,8 @@ class OfficialPlugins(TestCase):
     def test_generated_image_lives_in_instance_and_survives_backup_restore(self):
         self.start()
         self.plugin("image_generation", "enable")
-        record = self.manager.records["mention_chat"]
-        client = record.instance.image_reply._client
+        record = self.manager.records["image_generation"]
+        client = record.instance.images._client
         content = {"type": "image", "mimeType": "image/png", "data": base64.b64encode(images.PNG).decode()}
         with patch.object(client.endpoint, "call_raw", return_value={"content": [content]}):
             saved = client.submit("模拟测试", filename="sample").path
@@ -279,10 +278,9 @@ class ConversationFeatures(TestCase):
         self.addCleanup(f.doCleanups)
         self.addCleanup(f.tearDown)
         allowed = {"tools.image", "memory.recall"}
-        ctx = PluginContext("mention_chat", {}, f.service, f.ctx.capabilities, member_store=f.members,
-                            knowledge_store=f.knowledge, managed_features=True, data_directory=f.root,
-                            feature_options=lambda name, *, room: {} if name in allowed else None)
-        ctx._magpie, ctx._jev, ctx._llm = f.magpie, f.ctx._jev, f.ctx._llm
+        ctx = f.ctx
+        ctx._managed_features = True
+        ctx._feature_options = lambda name, *, room: {} if name in allowed else None
         f.portrait(f.knowledge.entity(images.ROOM, "小岚", pinned=True))
         f.reference_fixture("first")
         f.reference_fixture("second")

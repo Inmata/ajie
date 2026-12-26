@@ -19,7 +19,7 @@ from wxbot_framework.conversation.mention_tools import _within
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget, ReplyDraft, ReplyExpired, remaining
 from wxbot_framework.memory.knowledge import KnowledgeStore
 from wxbot_framework.recent_images import RecentImages
-from plugins.mention_chat.voice_reply import VoiceReply
+from plugins.voice_reply.voice import VoiceReply
 from plugins.mention_chat import Plugin as MentionPlugin
 
 

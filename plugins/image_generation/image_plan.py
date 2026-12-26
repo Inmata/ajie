@@ -18,9 +18,10 @@ from wxbot_framework.integrations.jev import JevError
 from wxbot_framework.integrations.magpie_tools import MagpieToolsError
 from wxbot_framework.integrations.reply_budget import remaining
 from wxbot_framework.recent_images import READY, RECENT_IMAGES
-from .features import enabled, room_enabled
 from wxbot_framework.timeutil import parse_utc
-from .portraits import MAX_REFERENCES, SELF_AVATAR_HINT, RoomPortraits, wants_room_cast
+from plugins._shared.availability import enabled, room_enabled
+from plugins._shared.images import MAX_REFERENCES, SELF_AVATAR_HINT, recent_image_commands
+from .portraits import RoomPortraits, wants_room_cast
 from .picture_selection import resolve_materials
 
 
@@ -212,13 +213,6 @@ class ImageProfiles:
         self.profiles[entity_id] = brief
         self.ctx.logger.info("生图档案取材：消息=%s 人物=%s 条目=%s", self.anchor, entity_id, selected)
         return {"状态": "找到", "档案": brief}
-
-
-def recent_image_commands(members, message, snapshot):
-    rows = members.recent_rows(snapshot.room, sender_id=message.sender_id, before_id=snapshot.anchor_id,
-                               since=members.now() - timedelta(minutes=30), context=True, include_commands=True,
-                               keywords=(IMAGE_COMMAND,), limit=3)
-    return [row for row in rows if command_text(row["text"]).split(maxsplit=1)[0] == IMAGE_COMMAND]
 
 
 def image_sources(job, profiles, references):

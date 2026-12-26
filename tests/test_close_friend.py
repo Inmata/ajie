@@ -172,7 +172,7 @@ class CloseFriendTests(unittest.TestCase):
         provider.return_value = "我认真听着呢。"
         plugin.on_message(self.chat("语音跟我说你觉得哪儿不对", sequence=104), self.ctx)
         self.assertIn("当前对话关系", provider.call_args.args[0])
-        plugin.voice_reply._local.synthesize.assert_called_once_with("星瞳", "我认真听着呢。")
+        self.voice._local.synthesize.assert_called_once_with("星瞳", "我认真听着呢。")
 
     def test_midwrite_revoke_and_regrant_does_not_deliver_stale_reply(self):
         friend = self.set_friend()

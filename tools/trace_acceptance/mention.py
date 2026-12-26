@@ -55,11 +55,11 @@ def measure_mentions(folder, mode, build):
 
     def record_init(record, *args, **kwargs):
         init(record, *args, **kwargs)
-        if record.spec.name == "mention_chat":
-            # This is a text experiment. Preserve the actual voice policy; fix only its random draw.
-            # Otherwise some runs choose automatic voice and hit the intentionally absent local codec.
-            module = sys.modules[type(record.instance.voice_reply).__module__]
+        if record.spec.name == "voice_reply":
+            # 动态插件在 on_load 前已经加载同一包下的 voice 模块。
+            module = sys.modules[type(record.instance).__module__ + ".voice"]
             stack.enter_context(patch.object(module, "random", lambda: 0.999999))
+        if record.spec.name == "mention_chat":
             records.append(record)
             observe_queue(record, lambda: rows)
             service = record.context._service

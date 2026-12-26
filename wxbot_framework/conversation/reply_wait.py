@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
 
-from ..integrations.reply_budget import CURRENT, ReplyBudget, ReplyCallLimit, ReplyCancelled, ReplyExpired
+from ..integrations.reply_budget import CURRENT, ReplyBudget, ReplyCallLimit, ReplyCancelled, ReplyDraft, ReplyExpired
 from ..integrations.reply_measure import emit
 from ..messaging.text_receipts import PendingText, TEXT_RECEIPT_SECONDS, TextNotSubmitted
 from ..messaging.reply_piece import CURRENT_PIECE, Piece, PreviousPiecePending, piece_scope
@@ -80,8 +80,9 @@ def _release_trace(budget, reason, *, draft=False):
 
 
 class ReplyWait:
-    def __init__(self, status):
+    def __init__(self, status, *, delivery_guard=None):
         self.status = status
+        self.delivery_guard = delivery_guard
         self.stopped = threading.Event()
         self.lock = threading.RLock()
         self.recovery = ThreadPoolExecutor(2, thread_name_prefix="MentionChat.remainder")
@@ -93,13 +94,13 @@ class ReplyWait:
         self.thread = threading.Thread(target=self._run, name="MentionChat.wait", daemon=True)
         self.thread.start()
 
-    def accept(self, message, ctx, seconds):
+    def accept(self, message, ctx, seconds, *, expected=False):
         budget = ReplyBudget(message.received_at, seconds)
         started = budget.clock()
         personality = ctx.personality(message)
         snapshot = ctx.members.conversation_snapshot(message)
         budget.source_id = snapshot.anchor_id
-        budget.reply_state = ReplyState()
+        budget.reply_state = ReplyState(expected=expected)
         budget.origin = (ctx,snapshot,personality)
         turns = getattr(ctx.members, "turns", None)
         epoch = getattr(turns, "recovery_epoch", None)
@@ -124,6 +125,20 @@ class ReplyWait:
         with self.lock:
             self.jobs[id(budget)] = (budget, message, ctx, snapshot, personality)
         return budget
+
+    def remember_draft(self, budget, revision, message, snapshot, text, display, *, needs_review=None,
+                       on_sent=None, plain=False):
+        """只保留本轮最终选定的文字。合并新条件时也要核对原会话和发言人。"""
+        with self.lock:
+            job = self.jobs.get(id(budget))
+        if not job or turn_key(message) != turn_key(job[1]):
+            return
+        with budget.lock:
+            if (budget.closed or budget.attempted or budget.sent or budget.revision != revision
+                    or snapshot.anchor_id not in (budget.source_id, budget.reply_state.successor)):
+                return
+            seconds = job[2].reply_send_seconds(text, display)
+            budget.ready = ReplyDraft(revision, text, needs_review, on_sent, seconds, plain)
 
     def keep_text(self, message, budget, revision, guard, parts, submission):
         key = turn_key(message)
@@ -465,13 +480,17 @@ class ReplyWait:
                 if public_queue_expired:
                     reason = "等待公开搜索的时间已超时，本轮没轮到启动这次搜索，没有查证结果"
                     state.reason = "queue_expired"
+                elif expired and state.expected and budget.stage == "排队":
+                    reason = "刚才排队超时了，你这条我还没来得及处理。"
+                    state.reason = "queue_expired"
                 draft = budget.ready
-                if blocked or (draft is not None and not budget.draft_is_current(draft)):
+                # 发送入口可能正在等待后端回执，截止时不能再交付一次同稿。
+                if (blocked or budget.attempted or budget.sending or budget.sent
+                        or (draft is not None and not budget.draft_is_current(draft))):
                     draft = None
                 if budget.sent or budget.sending or draft is not None:
                     self.outcomes.pop(key, None)
                 if budget.attempted and not budget.sending:
-                    draft = None
                     saved = self.saved_texts.get(key)
                     if saved and saved.budget is budget:
                         rejected = isinstance(saved.submission, TextNotSubmitted)
@@ -484,6 +503,8 @@ class ReplyWait:
                         reason = "回复发送结果未确认"
                 if budget.sending:
                     state.reason = "sending"
+                elif budget.sent and not budget.attempted:
+                    state.reason = "submitted"
                 # 同一人另起话题会作废旧稿补发。已接下的查询仍需交代结果，除非已撤回、取消或合并。
                 owes_update = (state.notice in ("submitted", "pending") and not state.successor
                                and not budget.cancel_research)
@@ -520,9 +541,13 @@ class ReplyWait:
                         raise SnapshotExpired("原问题已被替换或撤回")
                     yield
             with trace.message_scope(message):
+                fallback = reason if state.notice == "submitted" or state.expected else ""
+                if fallback and state.reason in ("timeout", "expired"):
+                    fallback = ("刚才写回复超时了，这条我没答上。" if budget.stage in ("写回复", "点名后的文字答复")
+                                else "刚才超时了，没拿到能发给你的结果。")
                 self.status.submit(message, ctx, facts, personality=personality, guard=current_request,
                                    question="" if blocked else message.text, final=True, source_id=budget.source_id,
-                                   failure_notice=reason if state.notice == "submitted" else "")
+                                   failure_notice=fallback)
         self._closed(budget, interrupted=True, blocked=blocked)
 
     def followup(self, message, ctx, question, *, addressed):
@@ -571,10 +596,12 @@ class ReplyWait:
         return True
 
     def _guard(self, job):
-        _, _, ctx, snapshot, personality = job
+        _, message, ctx, snapshot, personality = job
         @contextmanager
         def guard():
-            with ctx.response_guard(snapshot, personality):
+            current = (self.delivery_guard(message, ctx.response_guard, snapshot, personality)
+                       if self.delivery_guard else ctx.response_guard(snapshot, personality))
+            with current:
                 if self.stopped.is_set():
                     raise SnapshotExpired("插件已停止")
                 yield
@@ -588,15 +615,18 @@ class ReplyWait:
             with self._guard(job)():
                 if not budget.recovery_valid or not budget.authorization_current() or not budget.draft_is_current(draft):
                     raise SnapshotExpired("已有新条件，原草稿已失效")
+                with budget.lock:
+                    budget.attempted = True
                 yield
 
         try:
             from .utterance import QA, speak
             display = ctx.members.at_display_name(message.sender_id, message.chat_id) or "群友"
-            def send_at(part):
+            def send_part(part):
                 token = CURRENT.set(budget)
                 try:
-                    submitted = ctx.reply_at(message, part, display_name=display, delivery_guard=guard)
+                    submitted = (ctx.reply(message, part, delivery_guard=guard) if draft.plain else
+                                 ctx.reply_at(message, part, display_name=display, delivery_guard=guard))
                 finally:
                     CURRENT.reset(token)
                 if submitted:
@@ -607,9 +637,10 @@ class ReplyWait:
                             draft.on_sent(part)
                 return submitted
             speak(draft.text, tier=QA, byte_budget=1023 - len(("@" + display + "\u2005\n").encode("utf-8")),
-                  send_at=send_at, on_unconfirmed=lambda submission, parts: self.keep_text(
-                      message, budget, draft.revision, self._guard(job), parts, submission))
-        except (SnapshotExpired, RuntimeError):
+                  send_at=send_part, on_unconfirmed=lambda submission, parts: self.keep_text(
+                      message, budget, draft.revision, self._guard(job),
+                      tuple((body, at and not draft.plain) for body, at in parts), submission))
+        except (SnapshotExpired, RuntimeError, OSError):
             ctx.logger.info("回复状态未提交")
 
     def _run(self):

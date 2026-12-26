@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 import json
 import logging
@@ -16,6 +16,8 @@ from unittest.mock import patch
 
 from eval.answers import delivery_facts, events
 from plugins.mention_chat import Plugin
+from plugins.image_generation.image_reply import ImageReply
+from plugins.voice_reply.voice import VoiceReply
 from wxbot_framework.app.ingress import MessageIngress
 from wxbot_framework.conversation.members import MemberStore
 from wxbot_framework.conversation.room_state import RoomStateStore
@@ -232,13 +234,13 @@ class Replay:
         log.addHandler(handler)
         resources.callback(log.removeHandler, handler)
         self.images = RecentImages()
-        for name in ("wxbot_framework.recent_images", "plugins.mention_chat", "plugins.mention_chat.image_reply",
-                     "plugins.mention_chat.image_plan", "plugins.mention_chat.reply_writer"):
+        for name in ("wxbot_framework.recent_images", "plugins.mention_chat", "plugins.image_generation.image_reply",
+                     "plugins.image_generation.image_plan", "plugins.mention_chat.reply_writer"):
             resources.enter_context(patch(name + ".RECENT_IMAGES", self.images))
-        resources.enter_context(patch("plugins.mention_chat.image_reply.MagpieImages", return_value=self.model))
-        resources.enter_context(patch("plugins.mention_chat.voice_reply.synthesize_voice", self.voice))
-        resources.enter_context(patch("plugins.mention_chat.voice_reply.random", return_value=.999))
-        resources.enter_context(patch("plugins.mention_chat.voice_reply.LocalVoice.available_voices", return_value=()))
+        resources.enter_context(patch("plugins.image_generation.image_reply.MagpieImages", return_value=self.model))
+        resources.enter_context(patch("plugins.voice_reply.voice.synthesize_voice", self.voice))
+        resources.enter_context(patch("plugins.voice_reply.voice.random", return_value=.999))
+        resources.enter_context(patch("plugins.voice_reply.voice.LocalVoice.available_voices", return_value=()))
         config = root / "members.json"
         config.write_text(json.dumps({"database_file": "messages.db", "history_enabled": True,
                                       "daily_clear": False, "groups": {ROOM: []}}), encoding="utf-8")
@@ -251,13 +253,20 @@ class Replay:
         service.bind(self)
         resources.callback(service.close)
         self.plugin = Plugin()
+        self.drawing = ImageReply()
+        voice = VoiceReply()
+        providers = {"tools.image": self.drawing, "media.voice": voice}
         ctx = PluginContext("mention_chat", {"contextual_routing": True, "contextual_rooms": [ROOM]}, service,
                             {"group.text.mention", "group.image.send", "group.image.receive", "voice.send"},
                             member_store=self.members, knowledge_store=knowledge, room_state_store=RoomStateStore(self.members),
-                            media_paths={name: root / name for name in ("songs", "voice", "images")})
+                            media_paths={name: root / name for name in ("songs", "voice", "images")},
+                            borrow_service=lambda feature, room: nullcontext(providers.get(feature)))
         ctx._llm = ctx._jev = ctx._magpie = self.model
         self.plugin.on_load(ctx)
         resources.callback(self.plugin.on_unload, ctx)
+        self.drawing.start(ctx, self.plugin._status)
+        resources.callback(self.drawing.close)
+        resources.callback(voice.close)
         plugins = SimpleNamespace(capture=MessageWatermarks().capture, dispatch=lambda msg: self.plugin.on_message(msg, ctx))
         self.ingress = MessageIngress(SimpleNamespace(config={}, plugins=plugins, members=self.members, room_state=ctx.room_state))
         self.input("集合地点最终定在紫藤棚。", "wxid_fixture_friend", dispatch_to_plugins=False)
@@ -319,7 +328,7 @@ class Replay:
             data["is_at_self"] = True
         self.started = monotonic()
         self.input(("@A姐\u2005" if direct else "") + turn.question, USER, **data)
-        while self.plugin.has_pending_callbacks():
+        while self.plugin.has_pending_callbacks() or self.drawing.busy():
             if monotonic() - self.started > 10:
                 raise TimeoutError("离线消息未在时限内收尾")
             sleep(.005)

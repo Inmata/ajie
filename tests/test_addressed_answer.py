@@ -199,7 +199,7 @@ class AddressedAnswer(TestCase):
                                 next((i for i in ("other","none") if i in o),next(iter(o)))))
                        for c in o} for k,(_,o) in qs.items()}
         self.f.ctx._jev.choices=intend
-        with patch.object(self.f.plugin.image_reply,"request") as draw:
+        with patch.object(self.f.drawing,"request") as draw:
             self.say("@a姐 不用回复，直接画一张橙色的猫。",[BOT])
             self.say("@a姐 先不用回复，帮我画一个杯子。",[BOT])
             self.assertEqual(draw.call_count,2)

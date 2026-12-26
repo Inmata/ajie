@@ -173,7 +173,7 @@ class QuotedImageContracts(TestCase):
     def test_a_material_resolver_cannot_substitute_a_missing_native_quote(self):
         other = self.picture(OTHER)
         # Even an otherwise complete plan must not backfill the missing native original.
-        with patch("plugins.mention_chat.image_plan.resolve_materials",
+        with patch("plugins.image_generation.image_plan.resolve_materials",
                    return_value=((str(other),), (), "误选附近的图", "")):
             self.native_quote("把这张图的背景改成绿色")
         self.assertFalse(self.assets())
@@ -286,7 +286,7 @@ class QuotedImageContracts(TestCase):
 
         self.enterContext(patch.object(self.f.backend, "send_image", side_effect=accepted))
         try:
-            with patch.object(self.f.plugin.image_reply._client, "submit", side_effect=hold) as submit:
+            with patch.object(self.f.drawing._client, "submit", side_effect=hold) as submit:
                 self.ask("/生图 四格漫画", with_quote=False, wait=False)
                 self.assertTrue(started.wait(3))
                 self.ask("发不出来说一声啊", with_quote=False, wait=False)
@@ -295,7 +295,7 @@ class QuotedImageContracts(TestCase):
         finally:
             resume.set()
             self.f.wait_done()
-        job = next(iter(self.f.plugin.image_reply._jobs.values()))
+        job = next(iter(self.f.drawing._jobs.values()))
         self.assertEqual(job.stage, "submitted")
         self.assertFalse(job.submitted_number)
         self.ask("发不出来？", with_quote=False)
@@ -337,13 +337,13 @@ class QuotedImageContracts(TestCase):
         self.enterContext(patch.object(self.f.backend, "send_image",
                                        return_value=IdentifiedSubmission("image", BASE)))
         self.ask("/生图 四格漫画", with_quote=False)
-        job = next(iter(self.f.plugin.image_reply._jobs.values()))
+        job = next(iter(self.f.drawing._jobs.values()))
         self.assertEqual((job.stage, job.submitted_number), ("submitted", BASE))
         self.f.members.outbound.image_seen(ROOM, BOT, OTHER, job.delivered_path, DIGEST)
-        self.f.plugin.image_reply._sync_observed(job)
+        self.f.drawing._sync_observed(job)
         self.assertEqual(job.stage, "submitted")
         self.f.members.outbound.image_seen(ROOM, BOT, BASE, job.delivered_path, DIGEST)
-        self.f.plugin.image_reply._sync_observed(job)
+        self.f.drawing._sync_observed(job)
         self.assertEqual(job.stage, "complete")
         self.assertTrue(self.f.members.outbound.confirmed_image(ROOM, BASE, job.source_id))
 

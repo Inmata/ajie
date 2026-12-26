@@ -18,7 +18,11 @@ from unittest.mock import patch
 from xml.sax.saxutils import escape
 
 import wxbot_framework
+from plugins.image_generation.image_reply import ImageReply
 from plugins.mention_chat import Plugin
+from plugins.song_request.songs import Songbook
+from plugins.voice_reply.voice import VoiceReply
+from support.media import bind_media
 from plugins.mention_chat.reply_actions import ReplyActions
 from wxbot_framework.app.ingress import MessageIngress
 from wxbot_framework.conversation.members import MemberStore
@@ -107,8 +111,8 @@ class VoiceRuntime(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(socket.socket, "connect", side_effect=AssertionError("network disabled")))
-        self.enterContext(patch("plugins.mention_chat.image_reply.OUTPUT_DIR", self.tmp / "out"))
-        self.enterContext(patch("plugins.mention_chat.portraits.PORTRAIT_ROOT", self.tmp / "portraits"))
+        self.enterContext(patch("plugins.image_generation.image_reply.OUTPUT_DIR", self.tmp / "out"))
+        self.enterContext(patch("plugins.image_generation.portraits.PORTRAIT_ROOT", self.tmp / "portraits"))
         self.config = self.tmp / "synthetic.json"
         self.config.write_text(json.dumps(dict(database_file="test.sqlite", history_enabled=True, daily_clear=False,
                                                owner_wxid=OWNER, groups={ROOM: [], ROOM2: []})), encoding="utf8")
@@ -147,14 +151,19 @@ class VoiceRuntime(unittest.TestCase):
         self.plugin.contextual_routing = True
         self.plugin.contextual_rooms = frozenset((ROOM, ROOM2))
         self.plugin._status = StatusReplies(self.ctx.logger)
-        self.plugin.image_reply.start(self.ctx, self.plugin._status)
-        self.plugin.image_reply._client.endpoint.call_raw = self.tool
+        (self.tmp / "曲库.json").write_text('{"songs": []}', encoding="utf-8")
+        self.drawing, self.voice, self.songs = ImageReply(), VoiceReply(), Songbook(self.tmp)
+        bind_media(self.ctx, images=self.drawing, voice=self.voice, songs=self.songs)
+        self.drawing.start(self.ctx, self.plugin._status)
+        self.drawing._client.endpoint.call_raw = self.tool
         self.capture = MessageWatermarks()
         self.mux = NS(capture=self.capture.capture, dispatch=self.dispatch, is_active=lambda name: False)
         self.ingress = MessageIngress(NS(config={}, members=self.store, plugins=self.mux))
 
     def shutdown(self):
-        self.plugin.image_reply.close()
+        self.drawing.close()
+        self.voice.close()
+        self.songs.stopped.set()
         self.plugin._status.close()
         self.service.close()
         self.store.close()
@@ -212,9 +221,9 @@ class VoiceRuntime(unittest.TestCase):
 
     def drain(self):
         deadline = time.monotonic() + 5
-        while self.plugin.has_pending_callbacks() and time.monotonic() < deadline:
+        while (self.plugin.has_pending_callbacks() or self.drawing.busy()) and time.monotonic() < deadline:
             time.sleep(.008)
-        self.assertFalse(self.plugin.has_pending_callbacks(), "offline fixture did not settle")
+        self.assertFalse(self.plugin.has_pending_callbacks() or self.drawing.busy(), "offline fixture did not settle")
 
     def ask(self, prompt="测试"):
         self.models.needs_input.add(prompt)

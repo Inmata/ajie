@@ -102,7 +102,7 @@ class ColdReply:
         return "\n".join(lines)
 
     def active(self, message):
-        from .features import enabled
+        from plugins._shared.availability import enabled
         return enabled(self.ctx, message, "chat.cold") and active(self.room_state, message, now=time())
 
     def reply(self, message, ctx, query, ensure_running):

@@ -3,8 +3,8 @@ import re
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.conversation import foreground_trace as trace
 from .conversation_frame import Plan
-from . import image_choice
-from .song_request import direct_song_mode
+from plugins._shared import image_choice
+from plugins._shared.songs import direct_song_mode
 NEXT={
  'silent':'在和其他群友说话，或不能证明该由机器人接，保持安静。被真人点名、回答真人或取消后没有新委托时，不替人做事。',
  'text':'回复文字。包括回答谁/哪个/什么、复述先前机器人已经给的答案、给建议、改写素材、参与人代为补全普通文字任务。不直接生成媒体。',

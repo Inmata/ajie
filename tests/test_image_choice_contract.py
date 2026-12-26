@@ -114,7 +114,7 @@ class ImageChoiceContractTests(unittest.TestCase):
                 request = REQUEST + "，画四格漫画，第" + str(length) + "版"
                 question = self.ask(request)
                 self.assertIsNotNone(question)
-                job = next(iter(self.f.plugin.image_reply._jobs.values()))
+                job = next(iter(self.f.drawing._jobs.values()))
                 job.question.sent_at -= 480
                 job.clarification_until -= 480
                 job.message = replace(job.message, received_at=job.message.received_at - 480)
@@ -125,7 +125,7 @@ class ImageChoiceContractTests(unittest.TestCase):
 
     def _age_choice(self, seconds):
         self.assertIsNotNone(self.ask())
-        job, = self.f.plugin.image_reply._jobs.values()
+        job, = self.f.drawing._jobs.values()
         job.question.sent_at -= seconds
         job.clarification_until -= seconds
         job.message = replace(job.message, received_at=job.message.received_at - seconds)

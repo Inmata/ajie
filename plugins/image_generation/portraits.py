@@ -7,25 +7,13 @@ import re
 from wxbot_framework.conversation.members import MemberError, name_key
 from wxbot_framework.integrations.jev import JevError
 from wxbot_framework.integrations.media_resources import portraits
+from plugins._shared.images import MAX_REFERENCES
 
 
 PORTRAIT_ROOT = Path(__file__).resolve().parents[2] / ".runtime" / "群友照片"
-MAX_REFERENCES = 16
-SELF_AVATAR_HINT = re.compile(r"你[^。！？\n]{0,8}头像")
-_PHOTO = r"(?:照片|相片|相册|档案照|图库|照片库|照片档案库)"
-_WHICH = r"(?:哪[些几位个]|那些|谁|多少|几[位个张])"
-_INVENTORY = re.compile(
-    rf"(?:你|[照相]片库|档案库|相册|图库).{{0,22}}{_WHICH}.{{0,12}}{_PHOTO}"
-    rf"|(?:档案库|照片库|相册|图库).{{0,18}}{_WHICH}"
-    rf"|{_WHICH}.{{0,8}}(?:有|存了|收录了).{{0,3}}档案照")
 _ROOM_CAST = re.compile(r"(?:本群|全群|群里|群友)(?:的|面|里)?(?:众人|全员|所有人|所有成员|大家|每个人|全体|们)"
                         r"|(?:众|全体)群友|(?:档案库|照片库|库里).{0,14}(?:所有|全部|全员|众人|每个|的人.{0,8}合[照影]|的人物.{0,8}合[照影])")
 _CAST_RESTRICTION = re.compile(r"除[了外去]|不(?:用|要|画|含|包括)|别(?:画|用)|只(?:用|画|选|要)|挑|任选|随机|其中|几[位个人]|路人|不入镜")
-
-
-def asks_portrait_list(text):
-    return bool(re.search(r"库|相册|你.{0,8}(?:存|收|保存|手里有)", text)
-                and _INVENTORY.search(text) and not re.search(r"画|生成|制作|发给|发来|发一|转发", text))
 
 
 def wants_room_cast(text, room_aliases=(), *, judge=None):

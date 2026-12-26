@@ -183,12 +183,6 @@ class BotApplication:
     def _features_changed(self, features):
         if "media.asr" in features and self._connection_ready:
             self.commands.put("reconnect")
-        if "media.voice" in features and self.ready_event.is_set():
-            for name, record in list(self.plugins.records.items()):
-                if "chat.mention" in record.spec.provides:
-                    row = self.plugins.reload(name)[0]
-                    if not row["ok"]:
-                        raise ValueError(row["error"])
         if not features.intersection({"memory.learning", "timers.hourly"}):
             return
         with self._background_lock:

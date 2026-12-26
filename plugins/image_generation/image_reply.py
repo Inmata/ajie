@@ -25,11 +25,12 @@ from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget
 from wxbot_framework.messaging.mentions import addressed_elsewhere, strip_at_labels
 from wxbot_framework.messaging.message import IdentifiedSubmission
 from wxbot_framework.messaging.text_receipts import PendingText
-from .features import enabled
 from wxbot_framework.recent_images import ImageRecord, QuotedImage, RECENT_IMAGES, READY
-from . import image_choice
-from .image_choice import ImageChoice
-from .portraits import MAX_REFERENCES, MissingPortrait
+from plugins._shared import image_choice
+from plugins._shared.availability import enabled
+from plugins._shared.image_choice import ImageChoice
+from plugins._shared.images import EDIT_HINT, MAX_REFERENCES, PROGRESS_WORDS
+from .portraits import MissingPortrait
 from .image_plan import (CHAT_PHOTO_SOURCE, ImageProfiles, SubjectQuestion, fallback_image, image_sources, prepare_image,
                          select_image_sources, uses_previous_picture)
 
@@ -48,14 +49,6 @@ RECENT_REFERENCE = re.compile(r"(?:我|刚(?:刚|才)?|我刚(?:刚|才)?)发(?:
 ADDITIONAL_REFERENCE = re.compile(
     r"(?:和|跟|与|加上|配上|结合|合并|同时用).{0,14}(?:我|刚(?:刚|才)?)发"
     r"|(?:我|刚(?:刚|才)?|我刚(?:刚|才)?)发(?:过)?的?(?:另|那)(?:一)?[张幅]")
-
-EDIT_HINT = re.compile(r"这[张幅个].{0,8}(?:图|照)?.{0,8}(?:改|换|调整|重绘|去掉|保留)|"
-                       r"(?:改|换|调整|重绘|纠正|修复).{0,12}(?:这[张幅]|原图)|"
-                       r"^(?:请|帮我|给我)?(?:把|给|只)?(?:改图|(?:改|换|调整)(?:一下|个)?(?:背景|画风)|"
-                       r"(?:背景|画风).{0,4}(?:改|换|调整))")
-
-
-PROGRESS_WORDS = ("图呢", "图好了吗", "画好了吗", "好了没", "画不出来", "重试", "再试一次")
 
 
 @dataclass
@@ -404,13 +397,17 @@ class ImageReply:
         return True
 
     def start(self, ctx, status):
+        self._ctx = ctx
         self._status = status
         if "group.image.send" not in getattr(ctx, "capabilities", ()):
             return
         directory = ctx.data_dir / "generated_images" if getattr(ctx, "managed_features", False) else OUTPUT_DIR
         self._client = MagpieImages(ctx.magpie, directory)
-        self._thread = threading.Thread(target=self._run, name="MentionChat.images", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="ImageGeneration.images", daemon=True)
         self._thread.start()
+
+    def profiles(self, snapshot, request="", *, quote=""):
+        return ImageProfiles(self._ctx, snapshot, request, quote=quote)
 
     def busy(self):
         with self._lock:
@@ -1090,7 +1087,7 @@ class ImageReply:
                     name, record = portrait_answer
                     portrait_answers[name] = record
                     portrait_question = prior.portrait_question.with_revisions(updates)
-                job = ImageJob(message, ctx, prompt.strip(), references, snapshot, guard, key, uuid4().hex,
+                job = ImageJob(message, self._ctx, prompt.strip(), references, snapshot, guard, key, uuid4().hex,
                                time.monotonic() + TASK_SECONDS, personality,
                                trace_ref=trace_ref, trace_root=trace_root, trace_scope=trace_scope,
                                revisions=revisions, source_id=prior.source_id if prior else snapshot.anchor_id,
@@ -1227,7 +1224,7 @@ class ImageReply:
             references = tuple(record.path for record in ready_references)
             job.stage = "planning"
             quote = job.message.data.get("quote") or {}
-            profiles = ImageProfiles(job.ctx, job.snapshot, "\n".join((job.prompt, *job.revisions)),
+            profiles = self.profiles(job.snapshot, "\n".join((job.prompt, *job.revisions)),
                                      quote=(quote.get("text") or "")[:1000])
             options = {"missing_reference": job.missing_reference, "required_references": job.required_references,
                        "edit": job.edit}

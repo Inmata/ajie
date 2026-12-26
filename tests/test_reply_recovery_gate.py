@@ -231,7 +231,7 @@ class GateTests(unittest.TestCase):
         self.assertIn("我的医保卡不见了",plan_delivery(self.message,self.ctx,q,directed=True)[1])
 
     def test_image_queries_db_without_owning_job_lock_in_send_and_status_paths(self):
-        image=self.case.plugin.image_reply
+        image=self.case.drawing
         original=self.ctx.members.outbound.confirmed_image
         lock_free=[]
         def observed(*args):

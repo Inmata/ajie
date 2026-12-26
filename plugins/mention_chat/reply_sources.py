@@ -27,10 +27,9 @@ from wxbot_framework.conversation.utterance import QA
 from wxbot_framework.conversation.authorship import ACCOUNT, BOT, MEMBER, quote_role
 
 from .research_notice import ResearchNotice
-from .features import enabled
-from .song_request import SONG_CAPABILITY
-from .image_plan import ImageProfiles
-from .portraits import MAX_REFERENCES, SELF_AVATAR_HINT, asks_portrait_list
+from plugins._shared.availability import enabled
+from plugins._shared.songs import SONG_CAPABILITY
+from plugins._shared.images import MAX_REFERENCES, SELF_AVATAR_HINT, asks_portrait_list
 from .reply_turn import _tool_followup, _remember_tool_followup, deep_lookup, person_status
 from .reply_delivery import ReplyDelivery
 
@@ -257,17 +256,20 @@ class ReplySources:
         if "photo_inventory" in self.intents and not self.recall:
             self.self_facts["本群档案照"] = "本群已关闭人物取材，本轮没有查询名单或数量。"
         elif "photo_inventory" in self.intents:
-            portraits = ImageProfiles(ctx, turn.snapshot, "").portraits
-            self.self_facts["本群可用人物档案照"] = [p["name"] for p in portraits.people.values()]
-            self.self_facts["档案照人数"] = len(portraits.people)
-            if self.inventory:
-                self.self_facts["本次动作"] = "按实际名单逐个说出名字，用自己的话简短回答；历史对话里猜的数量与名单无关。"
-            if "group.image.send" in ctx.capabilities:
-                self.self_facts["本群生图能力"] = f"本群可按名单选人画合照，每人一张；参考图最多{MAX_REFERENCES}张，优先点名人物，余位随机抽取。"
-            else:
-                self.self_facts["本群生图能力"] = "当前微信连接无法发图。"
+            with ctx.service("tools.image", message.chat_id) as images:
+                if images:
+                    portraits = images.profiles(turn.snapshot).portraits
+                    self.self_facts["本群可用人物档案照"] = [p["name"] for p in portraits.people.values()]
+                    self.self_facts["档案照人数"] = len(portraits.people)
+                    if self.inventory:
+                        self.self_facts["本次动作"] = "按实际名单逐个说出名字，用自己的话简短回答；历史对话里猜的数量与名单无关。"
+                    if "group.image.send" in ctx.capabilities:
+                        self.self_facts["本群生图能力"] = f"本群可按名单选人画合照，每人一张；参考图最多{MAX_REFERENCES}张，优先点名人物，余位随机抽取。"
+                    else:
+                        self.self_facts["本群生图能力"] = "当前微信连接无法发图。"
         elif self.images and SELF_AVATAR_HINT.search(clean_query):
-            portrait = ImageProfiles(ctx, turn.snapshot, "").bot_portrait
+            with ctx.service("tools.image", message.chat_id) as images:
+                portrait = images.profiles(turn.snapshot).bot_portrait if images else None
             if portrait:
                 self.self_facts["本群头像"] = (
                     f"你自己的头像是本群照片档案里「{portrait['name']}」的档案照。"
@@ -399,14 +401,12 @@ class ReplySources:
             elif self.investigation and any(row.get("类别") == "公开搜索结果" for row in self.investigation.sources):
                 reply = turn.public_limit()
                 if reply:
-                    delivery.remember_draft(reply)
                     yield from delivery.respond(reply, QA)
             elif self.addressed_for_web:
                 state = self.research_notes or ("本次没有启动公开搜索，无法据此核实",)
                 ctx.logger.info("公开查询无正文资料：消息=%s 已调用=%d", turn.snapshot.anchor_id, len(self.web.attempts))
                 reply = turn.status({"公开查询状态": "；".join(state)})
                 if reply:
-                    delivery.remember_draft(reply)
                     yield from delivery.respond(reply, QA)
             return False
         return True
@@ -541,7 +541,6 @@ class ReplySources:
                 reply = Dialogue(ctx.llm_for(message, personality=turn.personality, for_reply=True, speaker=message.sender_id),
                                  display_timezone=ctx.display_timezone).catch_up(rows, clean_query, quote=self.quote)
             plugin._ensure_running()
-            delivery.remember_draft(reply)
             yield from delivery.respond(reply, QA)
             ctx.logger.info("群聊补课完成：记录=%d", len(rows))
             return

@@ -160,7 +160,7 @@ class ReplyVoiceContracts(unittest.TestCase):
             if case == "quoted_command":
                 f.echo_bot(PARENT)
             if case == "song":
-                f.plugin.songs.catalog = lambda: []
+                f.songs.catalog = lambda: []
             n, start = decisions.calls, len(f.texts)
             writer.staging = False
             if case == "format_prompt":
@@ -226,11 +226,11 @@ class ReplyVoiceContracts(unittest.TestCase):
                 self.assertEqual(f.models.tasks[-1]["本次请求"], source)
                 if attached:
                     self.assertEqual(f.models.tasks[-1]["本次参考图"], ["I1"])
-                old_job = next(iter(f.plugin.image_reply._jobs.values()))
+                old_job = next(iter(f.drawing._jobs.values()))
                 before = len(f.texts)
                 f.send(fixture.quote(IMAGE_EXTRA if attached else LONG_EXTRA, MISS,
                                      fixture.OTHER, "另一人的无关问题"), kind=49)
-                current_job = next(iter(f.plugin.image_reply._jobs.values()))
+                current_job = next(iter(f.drawing._jobs.values()))
                 self.assertIs(old_job, current_job)
                 self.assertEqual(current_job.prompt, source)
                 if attached:

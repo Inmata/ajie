@@ -212,6 +212,8 @@ def restricted_answer(plugin, message, ctx, raw, snapshot, turns, why):
         raise
     from wxbot_framework.conversation.utterance import speak, QA
     display = plugin.members.at_display_name(message.sender_id, message.chat_id) or snapshot.speaker_name
+    if budget and plugin._wait:
+        plugin._wait.remember_draft(budget, rev, message, snapshot, out, display)
     def unconfirmed(result, remaining):
         if budget and plugin._wait:
             plugin._wait.keep_text(message,budget,rev,guard,remaining,result)

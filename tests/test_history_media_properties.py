@@ -115,7 +115,7 @@ class VoiceProperties(unittest.TestCase):
                 ctx.capabilities |= {"voice.send"}
                 ctx.reply_voice = Mock(return_value=True)
                 source = fixtures.mention("念给我听：" + text)
-                with patch("plugins.mention_chat.voice_reply.synthesize_voice", return_value=b"voice") as speak:
+                with patch("plugins.voice_reply.voice.synthesize_voice", return_value=b"voice") as speak:
                     plugin.on_message(source, ctx)
                 speak.assert_called_once_with(text)
                 self.assertEqual(ctx.reply_voice.call_args.args[1], b"voice")
@@ -123,7 +123,7 @@ class VoiceProperties(unittest.TestCase):
 
     def test_voice_with_no_valid_audio_falls_back_to_the_original_text(self):
         import test_mention_tools as fixtures
-        from plugins.mention_chat.voice_reply import DEFAULT_VOICE
+        from plugins.voice_reply.voice import DEFAULT_VOICE
 
         scene = fixtures.MentionChatToolTests()
         scene.setUp()
@@ -132,8 +132,8 @@ class VoiceProperties(unittest.TestCase):
         plugin, ctx = scene.build(f"[语音] {text}")
         ctx.capabilities |= {"voice.send"}
         ctx.reply_voice = Mock(return_value=True)
-        plugin.voice_reply._voices = (DEFAULT_VOICE,)
-        local = plugin.voice_reply._local = Mock()
+        ctx.media["media.voice"]._voices = (DEFAULT_VOICE,)
+        local = ctx.media["media.voice"]._local = Mock()
         local.synthesize.return_value = None
         plugin.on_message(fixtures.mention("念给我听：" + text), ctx)
         local.synthesize.assert_called_once_with(DEFAULT_VOICE, text)

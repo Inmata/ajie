@@ -1,0 +1,300 @@
+"""直接艾特等待截止时，验证文字入口、延迟队列与最终回执。全部使用临时成员库。"""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from dataclasses import replace
+import json
+from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+from plugins.mention_chat import Plugin
+from plugins.mention_chat.direct_address import restricted_answer
+from plugins.mention_chat.reply_delivery import ReplyDelivery
+from plugins.mention_chat.reply_turn import ReplyTurn
+from support.empty_database import empty_database
+from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from test_framework import wait_for
+from wxbot_framework.conversation.members import MemberStore
+from wxbot_framework.conversation.reply_wait import ReplyWait
+from wxbot_framework.conversation.slow_replies import SlowReplies
+from wxbot_framework.conversation.status_replies import StatusReplies
+from wxbot_framework.conversation.turns import turn_key
+from wxbot_framework.conversation.utterance import QA
+from wxbot_framework.integrations.llm import LLMTimeoutError
+from wxbot_framework.integrations.reply_budget import CURRENT, ReplyDraft
+from wxbot_framework.integrations.reply_measure import DELIVERY_PURPOSE
+from wxbot_framework.messaging.text_receipts import PendingText
+from wxbot_framework.sdk import Message, PluginContext, ServiceFacade
+
+
+class ResolutionTests(TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(RecyclableTemporaryDirectory()))
+        room = "112@chatroom"
+        (root / "members.db").write_bytes(empty_database())
+        config = root / "members.json"
+        config.write_text(json.dumps({"database_file": "members.db", "history_enabled": True,
+                                      "daily_clear": False, "groups": {room: []}}), encoding="utf-8")
+        self.members = MemberStore(config, "wxid_bot")
+        self.members.initialize()
+        self.addCleanup(self.members.close)
+        self.calls = []
+        self.targets = []
+        self.backend = SimpleNamespace(session_id="offline", send_at_text=self.send, stop=lambda: None,
+                                       send_text=lambda room, text: self.send(room, text, ()))
+        service = ServiceFacade(text_delay={"enabled": False})
+        service.bind(self.backend)
+        self.addCleanup(service.close)
+        self.ctx = PluginContext("chat", {}, service, {"group.text.mention"}, member_store=self.members)
+        self.service = service
+        self.ctx.llm_for = lambda *args, **kwargs: SimpleNamespace(complete_text=self.timeout)
+        self.status = StatusReplies(self.ctx.logger)
+        self.addCleanup(self.status.close)
+        self.plugin = Plugin()
+        self.plugin.members = self.members
+        self.plugin.room_state = None
+        self.wait = self.plugin._wait = ReplyWait(self.status, delivery_guard=self.plugin._delivery_guard)
+        self.addCleanup(self.wait.close)
+        self.message = Message("@机器人 请核对时间", room, sender_id="wxid_one", sequence=1, is_group=True,
+                               session_id="offline", data={"at_members": ["wxid_bot"], "native_message_id": "3121"})
+        self.members.record(self.message)
+
+    def send(self, room, text, mentions):
+        self.calls.append((DELIVERY_PURPOSE.get(), text.split("\n", 1)[-1]))
+        self.targets.append((room, tuple(mentions)))
+        return True
+
+    @staticmethod
+    def timeout(*args, **kwargs):
+        raise LLMTimeoutError("仅测试，禁止向群内展示")
+
+    def accept(self, *, expected=True):
+        return self.wait.accept(self.message, self.ctx, 90, expected=expected)
+
+    def draft(self):
+        budget = self.accept()
+        budget.stage = "准备发送文字"
+        budget.ready = ReplyDraft(0, "在周六上午。", None)
+        return budget
+
+    def test_expiry_during_backend_send_never_submits_a_second_copy(self):
+        pending = PendingText(self.message.chat_id, "在周六上午。", (self.message.sender_id,), self.message.received_at)
+        for result in (True, False, pending):
+            with self.subTest(receipt=result), ThreadPoolExecutor(1) as pool:
+                budget = self.draft()
+                self.calls.clear()
+                closing = []
+
+                def sending(*args):
+                    self.send(*args)
+                    if not closing:
+                        closing.append(pool.submit(self.wait.finish, budget, "超时", quiet=True, expired=True))
+                        wait_for(lambda: budget.closed)
+                    return result
+
+                self.backend.send_at_text = sending
+                token = CURRENT.set(budget)
+                try:
+                    self.ctx.reply_at(self.message, budget.ready.text, delivery_guard=budget.delivery)
+                finally:
+                    CURRENT.reset(token)
+                closing[0].result(timeout=2)
+                self.assertEqual(self.calls, [("answer", "在周六上午。")])
+                self.assertEqual(budget.sent, bool(result))
+                self.assertTrue(budget.attempted)
+        pending.confirm()
+        self.wait.finish(budget, "尾部回执晚到")
+        self.assertEqual(len(self.calls), 1)
+        row = self.members.connection().execute(
+            "SELECT status,source_id FROM reply_receipts ORDER BY id DESC LIMIT 1").fetchone()
+        self.assertEqual(tuple(row), ("submitted", budget.source_id))
+
+    def test_deadline_can_deliver_a_current_unsent_draft_once(self):
+        budget = self.draft()
+        self.wait.finish(budget, "准备发送时截止", quiet=True, expired=True)
+        self.wait.finish(budget, "原来的写回复线程也退出", quiet=True)
+        self.assertEqual(self.calls, [("answer", "在周六上午。")])
+        self.assertTrue(budget.sent and budget.attempted)
+        self.assertEqual(budget.reply_state.reason, "draft_submitted")
+
+    def test_backend_io_error_while_sending_draft_does_not_escape_deadline_worker(self):
+        def disconnected(*args):
+            self.send(*args)
+            raise OSError("连接已断开")
+
+        self.backend.send_at_text = disconnected
+        budget = self.draft()
+        self.wait.finish(budget, "到期", quiet=True, expired=True)
+        self.assertTrue(budget.attempted)
+        self.assertEqual(budget.reply_state.reason, "draft_unconfirmed")
+        self.assertEqual(self.calls, [("answer", "在周六上午。")])
+
+    def test_queued_direct_question_times_out_once_and_never_runs_late(self):
+        queue = SlowReplies(self.ctx.logger)
+        self.addCleanup(queue.close)
+        release, started = Event(), Event()
+
+        def occupied():
+            started.set()
+            release.wait(5)
+            yield
+
+        ran = Event()
+
+        def answer():
+            ran.set()
+            yield
+
+        key = turn_key(self.message)
+        self.assertTrue(queue.handoff(key, occupied()))
+        try:
+            self.assertTrue(started.wait(2))
+            budget = self.accept()
+            self.assertTrue(queue.queue_if_active(key, lambda: self.wait.wrap(answer(), budget)))
+            budget.deadline = budget.clock() - 1
+            wait_for(lambda: budget.closed and not self.status.busy())
+        finally:
+            release.set()
+        wait_for(lambda: not queue.busy() and not self.status.busy())
+        self.assertFalse(ran.is_set())
+        self.assertEqual(budget.reply_state.reason, "queue_expired")
+        self.assertEqual([role for role, _ in self.calls], ["answer"])
+        self.assertIn("排队", self.calls[0][1])
+
+    def test_writer_timeout_followed_by_status_timeout_still_resolves_direct_request(self):
+        budget = self.accept()
+        budget.stage = "写回复"
+        self.wait.finish(budget, "写回复超时，未取得正文", quiet=True, outcome="timeout")
+        wait_for(lambda: not self.status.busy())
+        self.assertEqual([kind for kind, _ in self.calls], ["answer"])
+        self.assertIn("超时", self.calls[0][1])
+        self.assertNotIn("仅测试", self.calls[0][1])
+
+    def test_progress_and_status_do_not_replace_final_outcome(self):
+        for sequence, roles in enumerate((("progress",), ("status",), ("progress", "status")), 2):
+            with self.subTest(roles=roles):
+                self.message = replace(self.message, sequence=sequence, data={"native_message_id": str(3300+sequence)})
+                self.members.record(self.message)
+                budget = self.accept()
+                token = CURRENT.set(budget)
+                try:
+                    for role in roles:
+                        purpose = DELIVERY_PURPOSE.set(role)
+                        try:
+                            self.assertTrue(self.ctx.reply_at(self.message, "我还在翻通知。"))
+                        finally:
+                            DELIVERY_PURPOSE.reset(purpose)
+                finally:
+                    CURRENT.reset(token)
+                self.assertFalse(budget.sent)
+                budget.reply_state.lookups.add("history")
+                if "progress" in roles:
+                    budget.reply_state.notice = "submitted"
+                budget.stage = "写回复"
+                self.wait.finish(budget, "写回复超时", quiet=True, outcome="timeout")
+                wait_for(lambda: not self.status.busy())
+                rows = self.members.connection().execute(
+                    """SELECT c.purpose FROM reply_receipts r JOIN reply_receipt_context c ON c.receipt_id=r.id
+                       WHERE r.source_id=? AND r.status='submitted' ORDER BY r.id""", (budget.source_id,))
+                self.assertEqual([r[0] for r in rows], [*roles, "answer"])
+                self.assertIn("超时", self.calls[-1][1])
+
+    def test_unaddressed_or_no_longer_current_never_gets_a_late_answer(self):
+        quiet = self.accept(expected=False)
+        self.wait.finish(quiet, "排队超时", quiet=True, expired=True)
+        withdrawn = self.draft()
+        withdrawn.authorization_current = lambda strict=True: False
+        self.wait.finish(withdrawn, "撤回后超时", quiet=True, expired=True)
+        replaced = self.draft()
+        replaced.reply_state.successor = 32
+        self.wait.new_question(replace(self.message, received_at=self.message.received_at + 1))
+        self.wait.finish(replaced, "已被替代", quiet=True, expired=True)
+        cancelled = self.draft()
+        self.wait.cancel(cancelled)
+        self.wait.finish(cancelled, "取消后超时", quiet=True, expired=True)
+        wait_for(lambda: not self.status.busy())
+        self.assertEqual(self.calls, [])
+
+    def expire_before_guard(self, budget):
+        def seconds_for(text):
+            budget.deadline = budget.clock() - 1
+            return 0
+
+        self.service.text_delay = SimpleNamespace(seconds_for=seconds_for, maximum_for=lambda _: 0)
+
+    def delivery(self, message, *, plain=False, needs_review=None, voice=False):
+        turn = ReplyTurn(self.plugin, message, self.ctx, "问题", None, plain=plain, needs_review=needs_review)
+        turn.snapshot = self.members.conversation_snapshot(message)
+        sources = SimpleNamespace(voice_supported=voice, corrections=None)
+        return ReplyDelivery(turn, sources)
+
+    def test_only_addressed_direct_answer_survives_expiry_between_write_and_guard(self):
+        budget = self.accept()
+        self.expire_before_guard(budget)
+
+        def reply():
+            restricted_answer(self.plugin, self.message, self.ctx, "请核对时间",
+                              self.members.conversation_snapshot(self.message), None, "offline")
+            yield
+
+        with patch("plugins.mention_chat.direct_address.Dialogue.reply", return_value="在周六上午。"):
+            list(self.wait.wrap(reply(), budget))
+        wait_for(lambda: not self.status.busy())
+        self.assertEqual(self.calls, [("answer", "在周六上午。")])
+        self.assertEqual(self.targets, [(self.message.chat_id, (self.message.sender_id,))])
+
+    def test_plain_followup_stays_plain_at_deadline_and_keeps_anchor(self):
+        budget = self.accept(expected=False)
+        self.expire_before_guard(budget)
+
+        def reply():
+            yield from self.delivery(self.message, plain=True).respond("在周六上午。", QA)
+
+        list(self.wait.wrap(reply(), budget))
+        self.assertEqual(self.calls, [("answer", "在周六上午。")])
+        self.assertEqual(self.targets, [(self.message.chat_id, ())])
+        rows = self.members.connection().execute("SELECT source_id, status FROM reply_receipts")
+        self.assertEqual([tuple(r) for r in rows], [(self.members.message_id(self.message), "submitted")])
+
+    def test_pending_addition_or_foreign_message_cannot_become_the_deadline_answer(self):
+        other = replace(self.message, sender_id="wxid_other", sequence=2, data={"native_message_id": "3221"})
+        self.members.record(other)
+        for message in (self.message, other):
+            budget = self.accept(expected=False)
+            self.expire_before_guard(budget)
+
+            def reply():
+                delivery = self.delivery(message, needs_review=lambda: message is self.message)
+                yield from delivery.respond("旧提问的草稿", QA)
+
+            list(self.wait.wrap(reply(), budget))
+        self.assertEqual(self.calls, [])
+
+    def test_voice_delivery_does_not_also_publish_a_text_draft(self):
+        budget = self.accept()
+        voice = SimpleNamespace(fixed=lambda *_: True, text_only=lambda *_: False)
+
+        def deliver(*args, **kw):
+            yield
+            return None
+
+        voice.deliver = deliver
+        self.ctx.service = lambda *_: nullcontext(voice)
+
+        def reply():
+            yield from self.delivery(self.message, voice=True).respond("朗读内容", QA)
+
+        wrapped = self.wait.wrap(reply(), budget)
+        next(wrapped)
+        self.assertIsNone(budget.ready)
+        list(wrapped)
+        self.assertEqual(self.calls, [])
+
+    def test_cold_processing_before_deadline_blocks_draft_and_final_notice(self):
+        self.plugin.cold = SimpleNamespace(active=lambda message: True)
+        self.wait.finish(self.draft(), "准备交付时已冷处理", quiet=True, expired=True)
+        self.wait.finish(self.accept(), "等待中已冷处理", quiet=True, expired=True)
+        wait_for(lambda: not self.status.busy())
+        self.assertEqual(self.calls, [])

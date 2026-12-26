@@ -7,7 +7,9 @@ from unittest.mock import Mock, patch
 
 from plugins.mention_chat import Plugin
 from plugins.mention_chat.reply_actions import ReplyActions
-from plugins.mention_chat.song_request import Songbook, follow_song
+from plugins.song_request.songs import Songbook, follow_song
+from plugins.voice_reply.voice import VoiceReply
+from support.media import bind_media
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 from wxbot_framework.conversation.members import MemberStore
 from wxbot_framework.conversation.mention_tools import _within
@@ -64,7 +66,10 @@ class SongTests(unittest.TestCase):
         self.plugin.members = self.members
         self.plugin.room_state = None
         self.plugin.actions = ReplyActions()
-        self.plugin.songs = Songbook(self.root)
+        self.songs, self.voice = Songbook(self.root), VoiceReply()
+        bind_media(self.ctx, voice=self.voice, songs=self.songs)
+        self.addCleanup(self.voice.close)
+        self.addCleanup(self.songs.stopped.set)
         self.sequence = 0
         for name, frames in [("确认稿.wav", 44100), ("人声.wav", 22050)]:
             with wave.open(str(self.root / name), "wb") as out:
@@ -224,7 +229,7 @@ class SongTests(unittest.TestCase):
 
     def test_text_route_never_consults_catalog_even_for_an_exact_title(self):
         self.set_route([0.01, 0.01, 0.01])
-        with (patch.object(self.plugin.songs, "catalog", side_effect=AssertionError("聊天进入了曲库")),
+        with (patch.object(self.songs, "catalog", side_effect=AssertionError("聊天进入了曲库")),
               patch.object(self.plugin, "_reply_turn", return_value=iter(())) as chat):
             self.post("@A姐 唱雨爱")
             chat.assert_called_once()
@@ -271,7 +276,7 @@ class SongTests(unittest.TestCase):
                 self.write_songs(["遇见"])
                 return {"歌名": "雨爱", "歌手": "", "版本": ""}
         self.ctx._llm = Model()
-        with patch("plugins.mention_chat.song_request._within", wraps=_within) as timed:
+        with patch("plugins.song_request.songs._within", wraps=_within) as timed:
             self.post("A姐，唱这首", data={"quote": {"fromusr": "wxid_other", "text": "我最近喜欢《雨爱》"}})
         self.assertEqual(timed.call_args.args[1], 20)
         self.assertEqual([prepare_voice(clip)[1] for _, clip in self.backend.voices], [500])

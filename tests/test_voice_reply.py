@@ -11,9 +11,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from plugins.mention_chat import Plugin
 from wxbot_framework.conversation.slow_replies import SlowReplies
-from plugins.mention_chat.voice_reply import VoiceReply, voice_parts
+from plugins.voice_reply.voice import VoiceReply, voice_parts
 from wxbot_framework.integrations import voice_local
 from wxbot_framework.integrations.voice_trace import VoiceTrace
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget
@@ -59,17 +58,17 @@ class VoiceTests(unittest.TestCase):
     def test_automatic_voice_35_percent_thirty_second_cooldown_and_explicit_preference(self):
         reply = VoiceReply()
         message = Message('晚安', '123@chatroom')
-        with patch('plugins.mention_chat.voice_reply.monotonic', return_value=1000), \
-                patch('plugins.mention_chat.voice_reply.random', return_value=0.35):
+        with patch('plugins.voice_reply.voice.monotonic', return_value=1000), \
+                patch('plugins.voice_reply.voice.random', return_value=0.35):
             self.assertFalse(reply.reserve(message, '晚安。', None, automatic=True))
-        with patch('plugins.mention_chat.voice_reply.monotonic', return_value=1000), \
-                patch('plugins.mention_chat.voice_reply.random', return_value=0.34):
+        with patch('plugins.voice_reply.voice.monotonic', return_value=1000), \
+                patch('plugins.voice_reply.voice.random', return_value=0.34):
             self.assertTrue(reply.reserve(message, '晚安。', None, automatic=True))
-        with patch('plugins.mention_chat.voice_reply.monotonic', return_value=1029), \
-                patch('plugins.mention_chat.voice_reply.random', return_value=0):
+        with patch('plugins.voice_reply.voice.monotonic', return_value=1029), \
+                patch('plugins.voice_reply.voice.random', return_value=0):
             self.assertFalse(reply.reserve(message, '晚安。', None, automatic=True))
-        with patch('plugins.mention_chat.voice_reply.monotonic', return_value=1030), \
-                patch('plugins.mention_chat.voice_reply.random', return_value=0):
+        with patch('plugins.voice_reply.voice.monotonic', return_value=1030), \
+                patch('plugins.voice_reply.voice.random', return_value=0):
             self.assertFalse(reply.reserve(message, '晚安。', False, automatic=True))
             self.assertFalse(reply.reserve(message, '晚安。', None, automatic=False))
             self.assertFalse(reply.reserve(message, '字' * 81, None, automatic=True))
@@ -240,7 +239,7 @@ class VoiceTests(unittest.TestCase):
                 self.assertIsNone(reply.send(message, ctx, '测试。', voice='星瞳', guard=nullcontext))
                 recovered = Mock()
                 recovered.synthesize.return_value = b'audio'
-                with patch('plugins.mention_chat.voice_reply.LocalVoice', return_value=recovered) as create:
+                with patch('plugins.voice_reply.voice.LocalVoice', return_value=recovered) as create:
                     self.assertEqual(reply.send(message, ctx, '再试。', voice='星瞳', guard=nullcontext),
                                      VoiceSubmission('test-voice'))
                 create.assert_called_once_with('星瞳')
@@ -326,7 +325,7 @@ class VoiceTests(unittest.TestCase):
         ctx = self.context()
         message = Message('', '123@chatroom')
         replacement = self.worker(delay=0.5)
-        with patch('plugins.mention_chat.voice_reply.LocalVoice', return_value=replacement) as create:
+        with patch('plugins.voice_reply.voice.LocalVoice', return_value=replacement) as create:
             self.assertIsNone(reply.send(message, ctx, '启动', voice='星瞳', guard=nullcontext, automatic=True))
             create.assert_called_once_with('星瞳')
             token = CURRENT.set(ReplyBudget(time.monotonic(), seconds=0.05))
@@ -340,27 +339,26 @@ class VoiceTests(unittest.TestCase):
             create.assert_called_once()
 
     def test_shutdown_cancels_warmup_without_restarting_worker(self):
-        plugin = Plugin()
-        plugin.voice_reply._voices = ('星瞳',)
+        voice = VoiceReply()
+        voice._voices = ('星瞳',)
         local = self.worker(delay=10)
-        plugin.voice_reply._local = local
+        voice._local = local
         ctx = self.context()
-        plugin._slow = SlowReplies(ctx.logger)
+        slow = SlowReplies(ctx.logger)
+        self.addCleanup(slow.close)
         entered = threading.Event()
 
         def turn():
             entered.set()
-            plugin.voice_reply.send(Message('', '123@chatroom'), ctx, '测试。',
-                                    voice='星瞳', guard=nullcontext)
+            voice.send(Message('', '123@chatroom'), ctx, '测试。', voice='星瞳', guard=nullcontext)
             yield
 
-        plugin._slow.handoff('test', turn())
+        slow.handoff('test', turn())
         self.assertTrue(entered.wait(1))
-        with patch('plugins.mention_chat.voice_reply.LocalVoice') as create:
+        with patch('plugins.voice_reply.voice.LocalVoice') as create:
             started = time.monotonic()
-            plugin.on_unload(ctx)
+            voice.close()
             self.assertLess(time.monotonic() - started, 1)
-            self.assertIsNone(plugin.voice_reply.send(Message('', '123@chatroom'), ctx, '再试。',
-                                                     voice='星瞳', guard=nullcontext))
+            self.assertIsNone(voice.send(Message('', '123@chatroom'), ctx, '再试。', voice='星瞳', guard=nullcontext))
             create.assert_not_called()
         ctx.reply_voice.assert_not_called()

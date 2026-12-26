@@ -42,7 +42,7 @@ class LiveChanges(unittest.TestCase):
             self.assertEqual(app.config["media"][key], expected)
             self.assertTrue(app.plugins.is_active(name), app.plugins.load_errors)
             self.assertEqual(app.plugins.records[name].context.media_paths[key], Path(expected))
-        self.assertEqual(Path(app.plugins.records["mention_chat"].instance.songs.directory),
+        self.assertEqual(Path(app.plugins.records["song_request"].instance.songs.directory),
                          Path(paths["media.songs"]))
 
     def test_media_move_rebinds_consumer_and_reconnects(self):
@@ -123,7 +123,7 @@ class LiveChanges(unittest.TestCase):
         self.assertFalse(self.m.runtime.running)
         self.assertEqual(self.receiver.starts, 0)
 
-    def test_busy_mention_cannot_leave_voice_half_enabled(self):
+    def test_busy_mention_keeps_its_queue_while_voice_switches(self):
         self.start()
         plugins = self.m.runtime.app.plugins
         record = plugins.records["mention_chat"]
@@ -131,15 +131,19 @@ class LiveChanges(unittest.TestCase):
         try:
             self.receive(fixture.ROOM, 1)
             self.assertTrue(record.busy())
-            try:
-                self.plugin("voice_reply", "enable")
-            except ValueError:
-                expected = False
-            else:
-                expected = True
-            row = next(p for p in self.m.state()["plugins"] if p["name"] == "voice_reply")
-            self.assertEqual((row["enabled"], row["active"]), (expected, expected))
-            self.assertEqual(plugins.has_feature("media.voice", room=fixture.ROOM), expected)
+            wait = record.instance._wait
+            self.plugin("voice_reply", "enable")
+            self.assertIs(plugins.records["mention_chat"], record)
+            self.assertIs(record.instance._wait, wait)
+            with record.context.service("media.voice", fixture.ROOM) as voice:
+                self.assertIs(plugins.records["voice_reply"].instance.voice, voice)
+                with self.assertRaises(ValueError):
+                    self.plugin("voice_reply", "disable")
+                self.assertTrue(plugins.has_feature("media.voice", room=fixture.ROOM))
+            self.plugin("voice_reply", "disable")
+            self.assertFalse(plugins.has_feature("media.voice", room=fixture.ROOM))
+            self.assertIs(plugins.records["mention_chat"], record)
+            self.assertIs(record.instance._wait, wait)
         finally:
             record.ready.set()
 

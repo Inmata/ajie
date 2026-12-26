@@ -73,8 +73,8 @@ class ImageAndChatVoice(unittest.TestCase):
             f.send("/语音")
             f.send("/语音 这里不会送进朗读")
             f.ctx.capabilities |= {"voice.send"}
-            with patch.object(f.plugin.voice_reply, "read_pause_seconds", return_value=61), \
-                    patch.object(f.plugin.voice_reply, "deliver") as deliver:
+            with patch.object(f.voice, "read_pause_seconds", return_value=61), \
+                    patch.object(f.voice, "deliver") as deliver:
                 f.send("/语音 这里也不能朗读")
                 deliver.assert_not_called()
             self.assertEqual(self.spoken(f), [
@@ -96,8 +96,8 @@ class ImageAndChatVoice(unittest.TestCase):
                 yield from ()
                 return original
 
-            with patch.object(f.plugin.voice_reply, "read_pause_seconds", return_value=0), \
-                    patch.object(f.plugin.voice_reply, "deliver", side_effect=synthetic_tts_failure):
+            with patch.object(f.voice, "read_pause_seconds", return_value=0), \
+                    patch.object(f.voice, "deliver", side_effect=synthetic_tts_failure):
                 f.send("/语音 " + original)
             self.assertEqual(self.spoken(f), [original])
             self.assertEqual(writer.writes, [])

@@ -1023,7 +1023,7 @@ class MentionChatToolTests(unittest.TestCase):
         ctx.reply_voice, ctx.reply_at = send_voice, send_text
         record = PluginRecord(SimpleNamespace(api="v1", name="mention_chat"), plugin, ctx,
                               "_mention_voice_async_test", 8)
-        with patch("plugins.mention_chat.voice_reply.synthesize_voice", side_effect=synthesize):
+        with patch("plugins.voice_reply.voice.synthesize_voice", side_effect=synthesize):
             record.thread.start()
             try:
                 record.enqueue(mention("念给我听：" + spoken))
@@ -1140,7 +1140,7 @@ class MentionChatToolTests(unittest.TestCase):
         try:
             plugin.on_message(mention("搜一下天气"), ctx)
             self.assertTrue(started.wait(1))
-            with patch("plugins.mention_chat.voice_reply.synthesize_voice", return_value=b"audio"):
+            with patch("plugins.voice_reply.voice.synthesize_voice", return_value=b"audio"):
                 plugin.on_message(replace(mention("用语音说晚安"), sender_id=OTHER), ctx)
                 self.assertTrue(voice_sent.wait(1), "语音在等待别人的搜索")
         finally:

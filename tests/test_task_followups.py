@@ -6,6 +6,7 @@ import unittest
 
 import test_image_waiting as waiting
 import test_song_request as songs
+from support.media import bind_media
 from wxbot_framework.app.ingress import MessageIngress
 from wxbot_framework.memory.knowledge import KnowledgeStore
 from wxbot_framework.integrations.voice_encode import prepare_voice
@@ -24,7 +25,9 @@ class DrawingFollowups(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         case.setUp()
         self.f = case.f
-        self.f.plugin.songs = songs.Songbook(self.f.root)
+        self.f.songs = songs.Songbook(self.f.root)
+        bind_media(self.f.ctx, songs=self.f.songs)
+        self.addCleanup(self.f.songs.stopped.set)
         self.next = {"image_provide": .297682, "text": .249843, "image_new": .148836}
         self.intent, self.detail, self.authority = .955, {"provide": .909}, .756394
         self.focus = []
@@ -49,7 +52,7 @@ class DrawingFollowups(unittest.TestCase):
         self.case.plan.side_effect = [{"澄清问题": "你说的“煞笔马”具体是指哪位群友，还是指一匹马？"},
                                       {"绘图指令": "画一匹煞笔马"}]
         self.case.ask(command="@a姐\u2005/生图 煞笔马")
-        self.job, = self.f.plugin.image_reply._jobs.values()
+        self.job, = self.f.drawing._jobs.values()
 
     def send(self, text, **opts):
         message = self.case.msg(text, **opts)
@@ -58,7 +61,7 @@ class DrawingFollowups(unittest.TestCase):
 
     def assert_resumed(self, *answers):
         self.assertEqual(len(self.f.backend.images), 1)
-        job, = self.f.plugin.image_reply._jobs.values()
+        job, = self.f.drawing._jobs.values()
         self.assertEqual(job.source_id, self.job.source_id)
         self.assertEqual(job.prompt, self.job.prompt)
         self.assertIn("煞笔马", job.prompt)
@@ -101,7 +104,7 @@ class DrawingFollowups(unittest.TestCase):
         self.f.knowledge.entity(waiting.ROOM, "小马", pinned=True)
         self.send("@a姐\u2005画一张小马的照片")
         self.case.ack()
-        job, = self.f.plugin.image_reply._jobs.values()
+        job, = self.f.drawing._jobs.values()
         self.assertTrue(job.subject_question)
         self.case.harness.subject = "independent"
         self.send("@a姐\u2005画一匹小马")
@@ -172,7 +175,7 @@ class DrawingFollowups(unittest.TestCase):
         self.case.harness.route = "silent"
         self.send("@a姐\u2005画一匹小马", sender="wxid_bystander")
         self.assertFalse(self.f.backend.images)
-        self.assertIs(next(iter(self.f.plugin.image_reply._jobs.values())), self.job)
+        self.assertIs(next(iter(self.f.drawing._jobs.values())), self.job)
 
     def test_unconfirmed_same_owner_answer_survives_a_busy_room(self):
         self.unresolved()

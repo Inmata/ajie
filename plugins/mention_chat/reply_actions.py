@@ -5,7 +5,7 @@ from collections import OrderedDict
 from datetime import timedelta
 from dataclasses import replace
 
-from .song_request import follow_song
+from plugins._shared.availability import enabled
 
 from wxbot_framework.conversation.dialogue import resolve_reply_quote
 from wxbot_framework.commands import command_text
@@ -14,8 +14,7 @@ from wxbot_framework.conversation.tool_router import ActionDecision, JevToolRout
 from wxbot_framework.integrations.jev import JevError
 from wxbot_framework.timeutil import parse_utc
 
-from .image_plan import recent_image_commands
-from .image_reply import EDIT_HINT
+from plugins._shared.images import EDIT_HINT, recent_image_commands
 from wxbot_framework.conversation.turns import turn_key
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget
 
@@ -47,7 +46,6 @@ def _review_image_intent(judge, text, quote, *, just_delivered, stopped):
 
 
 def choose_format(ctx, message, snapshot, text, previous_prompt, stopped, *, just_delivered=False):
-    from .features import enabled
     images = enabled(ctx, message, "tools.image")
     songs = enabled(ctx, message, "media.song")
     quote = message.data.get("quote") or {}
@@ -67,9 +65,12 @@ def choose_format(ctx, message, snapshot, text, previous_prompt, stopped, *, jus
     last_song = previous.text if songs and previous and previous.voice_action == "点歌" and not previous.other_recipient else ""
     if last_song.startswith("唱了"):
         context["最近给请求人唱的歌"] = last_song
-    follow = follow_song(text, context["引用"]["正文"] if quote else last_song) if songs else None
-    if follow:
-        return follow, "切换点歌版本", ""
+    if songs and (quote or last_song):
+        with ctx.service("media.song", message.chat_id) as player:
+            if player:
+                follow = player.follow_song(text, context["引用"]["正文"] if quote else last_song)
+                if follow:
+                    return follow, "切换点歌版本", ""
     if just_delivered:
         context["最近绘图回执"] = "已向本群这位请求人发出成品。对这张图换背景、改颜色等属于 edit。"
     if images and not previous_prompt and enabled(ctx, message, "memory.recall"):
@@ -106,7 +107,8 @@ def choose_format(ctx, message, snapshot, text, previous_prompt, stopped, *, jus
 
 
 class ReplyActions:
-    def __init__(self):
+    def __init__(self, stopped=None):
+        self.stopped = stopped
         self._intent_lock = threading.Lock()
         self._intents = OrderedDict()
 
@@ -115,8 +117,7 @@ class ReplyActions:
         return ((message.dispatch_epoch, message.dispatch_sequence) if message.dispatch_sequence
                 else (*turn_key(message), message.sequence, message.received_at))
 
-    def intent(self, message, ctx, text, images, *, snapshot=None):
-        from .features import enabled
+    def intent(self, message, ctx, text, *, snapshot=None):
         allow_images = enabled(ctx, message, "tools.image")
         allow_songs = enabled(ctx, message, "media.song")
         if not allow_images and not allow_songs:
@@ -128,13 +129,17 @@ class ReplyActions:
             if identity in self._intents:
                 return self._intents[identity]
         snapshot = snapshot or ctx.members.conversation_snapshot(message)
-        previous, just_delivered = images.routing_history(message) if allow_images else ("", False)
+        previous, just_delivered = "", False
+        if allow_images:
+            with ctx.service("tools.image", message.chat_id) as images:
+                if images:
+                    previous, just_delivered = images.routing_history(message)
         # 预判补话时可能身处上一轮预算；路由单独限时，正文仍有完整调用额度。
         outer = CURRENT.get()
         seconds = outer.remaining(FORMAT_SECONDS) if outer else FORMAT_SECONDS
         token = CURRENT.set(ReplyBudget(time.monotonic(), seconds))
         try:
-            decision, origin, error = choose_format(ctx, message, snapshot, text, previous, images.stopped,
+            decision, origin, error = choose_format(ctx, message, snapshot, text, previous, self.stopped,
                                                     just_delivered=just_delivered)
             if (decision.mode == "create" and just_delivered and not message.data.get("quote")
                     and EDIT_HINT.match(text)):

@@ -39,16 +39,15 @@ from wxbot_framework.conversation.authorship import ACCOUNT
 from .._shared import idiom_state
 from .cold_reply import COMMAND as COLD_COMMAND, LIST_COMMAND as COLD_LIST_COMMAND, ColdReply
 from .reply_actions import FORMAT_SECONDS, ReplyActions
-from .features import allowed_action, enabled, room_enabled
+from plugins._shared.availability import enabled, room_enabled
+from .features import allowed_action
 from .conversation_frame import FrameCache, Plan, build_scene, has_anchor, native_reply
 from .brief import read as decide_frame
 from .direct_address import Address, address_for, asks_for_silence, first_delivery, restricted_answer
-from .song_request import (complete_play_request, contextual_song, named_song, Songbook, command_song,
-                           follow_song, nickname_call)
-from .image_reply import EDIT_HINT, PROGRESS_WORDS, ImageReply
-from .portraits import asks_portrait_list
-from .voice_reply import (COMMAND as VOICE_COMMAND, READ_COMMAND as VOICE_READ_COMMAND, REPLY_COMMAND as
-                          VOICE_REPLY_COMMAND, VoiceReply)
+from plugins._shared.songs import nickname_call
+from plugins._shared.images import EDIT_HINT, PROGRESS_WORDS, asks_portrait_list
+from plugins._shared.voice import (COMMAND as VOICE_COMMAND, READ_COMMAND as VOICE_READ_COMMAND,
+                                   REPLY_COMMAND as VOICE_REPLY_COMMAND)
 from .reply_turn import ReplyTurn, _tool_followup, _remember_tool_followup, wants_detail, reply_seconds
 from .reply_sources import ReplySources
 from .reply_writer import ReplyWriter
@@ -93,15 +92,10 @@ class Plugin:
         self.without_history = False
         self.cold = None
         self.actions = None
-        self.songs = Songbook()
         self.contextual_rooms = None
         self.contextual_model = "google/gemini-decision-1"
         self.contextual_routing = False
         self.frame_cache = FrameCache()
-        self.voice_reply = VoiceReply()
-        self._voice_pending = False
-        self._voice_lock = threading.Lock()
-        self.image_reply = ImageReply()
         self._wait = None
         self._status = None
         self._retry = OrderedDict()
@@ -156,18 +150,8 @@ class Plugin:
         if self.without_history:
             self.contextual_routing = False
             return
-        self._wait = ReplyWait(self._status)
-        self.actions = ReplyActions()
-        paths = getattr(ctx, "media_paths", {})
-        self.songs = Songbook(paths.get("songs"))
-        self.image_reply.start(ctx, self._status)
-        self._voice_pending = True
-
-    def _ensure_voice(self, ctx):
-        with self._voice_lock:
-            if self._voice_pending:
-                self.voice_reply.start(ctx.logger, directory=getattr(ctx, "media_paths", {}).get("voice"))
-                self._voice_pending = False
+        self._wait = ReplyWait(self._status, delivery_guard=self._delivery_guard)
+        self.actions = ReplyActions(self._slow.stopped)
 
     def cancellable_tasks(self) -> set[str]:
         return self._wait.cancellable_tasks() if self._wait is not None else set()
@@ -176,16 +160,12 @@ class Plugin:
         return self._wait is not None and self._wait.cancel_task(trace_ref)
 
     def has_pending_callbacks(self):
-        return ((self._slow is not None and self._slow.busy()) or self.image_reply.busy() or
+        return ((self._slow is not None and self._slow.busy()) or
                 (self._status is not None and self._status.busy()))
 
     def on_unload(self, ctx):
         if self._wait is not None:
             self._wait.close()
-        self.image_reply.close()
-        with self._voice_lock:
-            self._voice_pending = False
-            self.voice_reply.close()
         if self._slow is not None:
             self._slow.close()
         if self._status is not None:
@@ -388,10 +368,10 @@ class Plugin:
             text = self._clean_query(incoming, source)
             if (source and not incoming.is_self and self.actions is not None and self.contextual_routing
                     and (self.contextual_rooms is None or incoming.chat_id in self.contextual_rooms)
-                    and enabled(ctx, incoming, "media.song") and self.songs.separate_request(text)):
-                # Do not merge or claim it. Its own queued turn will check audience,
-                # text-input contracts and playback authority before touching media.
-                continue
+                    and enabled(ctx, incoming, "media.song")):
+                with ctx.service("media.song", incoming.chat_id) as songs:
+                    if songs and songs.separate_request(text):
+                        continue
             if not text or text == turn.question:
                 if source:
                     turns.merge(incoming)
@@ -413,7 +393,7 @@ class Plugin:
                 if budget and budget.deadline - budget.clock() < FORMAT_SECONDS:
                     turns.claim(incoming)
                     continue
-                if self.actions.intent(incoming, ctx, text, self.image_reply):
+                if self.actions.intent(incoming, ctx, text):
                     turns.claim(incoming)
                     continue
             if merge:
@@ -463,8 +443,10 @@ class Plugin:
             self._schedule(turn_key(message), lambda: self._current_message(message, ctx, question))
             return
         if message.is_image:
-            if not cold_at_receipt and enabled(ctx, message, "tools.image"):
-                self.image_reply.portrait_upload(message, ctx, cold=self.cold)
+            if not cold_at_receipt:
+                with ctx.service("tools.image", message.chat_id) as images:
+                    if images:
+                        images.portrait_upload(message, ctx, cold=self.cold)
             return
         if (message.type != 1 or "WXBOT_AT_CHAT_PROBE" in message.text or message.data.get("bot_generated")
                 or (message.data.get("profile_confirmation") and not cold_at_receipt)):
@@ -531,9 +513,10 @@ class Plugin:
                 if recovery_status == "unavailable" and clean.strip(" ？?！!。") in ("重试","再试一次"):
                     if self._wait is not None and self._wait.followup(message,ctx,clean,addressed=bool(source)):
                         return
-                    if enabled(ctx, message, "tools.image") and not message.data.get("quote") and self.image_reply.recent_task(message):
-                        if self.image_reply.status(message,ctx,clean):
-                            return
+                    if not message.data.get("quote"):
+                        with ctx.service("tools.image", message.chat_id) as images:
+                            if images and images.recent_task(message) and images.status(message, ctx, clean):
+                                return
                 if not direct:
                     return
             if recovery_status is not None:
@@ -586,23 +569,27 @@ class Plugin:
             if command_feature and not enabled(ctx, message, command_feature):
                 return
             if parts[0] == IMAGE_COMMAND:
-                if not self.image_reply.followup(message, ctx, args, addressed=True, can_revise=True, cold=self.cold):
-                    self.image_reply.request(message, ctx, args, cold=self.cold)
+                with ctx.service("tools.image", message.chat_id) as images:
+                    if images and not images.followup(message, ctx, args, addressed=True, can_revise=True, cold=self.cold):
+                        images.request(message, ctx, args, cold=self.cold)
                 return
             if parts[0] == "/想听清单":
-                self.songs.show_wishes(message, ctx)
+                with ctx.service("media.song", message.chat_id) as songs:
+                    if songs:
+                        songs.show_wishes(message, ctx)
                 return
-            if parts[0] == VOICE_COMMAND:
-                self._ensure_voice(ctx)
-                self.voice_reply.command(message, ctx, args)
-            elif parts[0] == VOICE_REPLY_COMMAND and not message.is_self:
-                self.voice_reply.reply_command(message, ctx, args)
+            if parts[0] in (VOICE_COMMAND, VOICE_REPLY_COMMAND):
+                with ctx.service("media.voice", message.chat_id) as voice:
+                    if voice and parts[0] == VOICE_COMMAND:
+                        voice.command(message, ctx, args)
+                    elif voice and not message.is_self:
+                        voice.reply_command(message, ctx, args)
             elif parts[0] in (COLD_COMMAND, COLD_LIST_COMMAND) and self.cold is not None and not message.is_self:
                 self.cold.command(message, ctx, parts[0], args)
             if message.is_self:
                 return
             if parts[0] == "/点歌":
-                resume = lambda: self._process_message(message, ctx, turns, address, song_command=command_song(args))
+                resume = lambda: self._process_message(message, ctx, turns, address, song_request=args)
             elif parts[0] == VOICE_READ_COMMAND:
                 resume = lambda: self._read_voice_command(message, ctx, args)
             else:
@@ -614,7 +601,7 @@ class Plugin:
         if not cold_at_receipt and not is_control(message.text) and address.source and not address.other_only:
             if self._wait is not None:
                 try:
-                    waiting = self._wait.accept(message, ctx, reply_seconds(message.text))
+                    waiting = self._wait.accept(message, ctx, reply_seconds(message.text), expected=True)
                 except SnapshotExpired:
                     if trace.enabled():
                         diag.emit("front.stop", reason="expired_at_accept")
@@ -666,8 +653,11 @@ class Plugin:
 
     def _read_voice_command(self, message, ctx, text):
         self._ensure_running()
-        if not enabled(ctx, message, "media.voice"):
-            return
+        with ctx.service("media.voice", message.chat_id) as voice:
+            if voice:
+                yield from self._read_text(message, ctx, text, voice)
+
+    def _read_text(self, message, ctx, text, voice):
         if self.cold is not None and self.cold.active(message):
             self._reply_when_cold(message, ctx, None)
             return
@@ -680,7 +670,7 @@ class Plugin:
         if "voice.send" not in getattr(ctx, "capabilities", ()):
             reply_in_voice(ctx, message, intent="告知语音暂不能发送", facts={"能力": "当前微信连接不支持发送语音"})
             return
-        paused = self.voice_reply.read_pause_seconds(message, ctx)
+        paused = voice.read_pause_seconds(message, ctx)
         if paused:
             reply_in_voice(ctx, message, intent="如实说明全群普通成员朗读暂停的范围和恢复时间",
                            facts={"暂停范围": "本群普通成员的 /语音，管理员仍可使用",
@@ -693,13 +683,12 @@ class Plugin:
         @contextmanager
         def guard():
             with self._delivery_guard(message, ctx.personality_guard, personality):
-                if self.voice_reply.read_pause_seconds(message, ctx):
+                if voice.read_pause_seconds(message, ctx):
                     raise SnapshotExpired("本群 /语音 已暂停")
                 yield
 
         try:
-            self._ensure_voice(ctx)
-            remaining = yield from self.voice_reply.deliver(
+            remaining = yield from voice.deliver(
                 message, ctx, text, voice=personality.voice, guard=guard, split=True, on_sent=sent_parts.append)
             if remaining is not None:
                 result = speak(remaining, tier=QA, byte_budget=1023,
@@ -710,7 +699,7 @@ class Plugin:
             ctx.logger.info("原文语音已取消：%s", error)
         finally:
             if sent_parts:
-                self.voice_reply.review_read(message, ctx, " ".join(sent_parts))
+                voice.review_read(message, ctx, " ".join(sent_parts))
 
     def _reply_when_cold(self, message, ctx, turns):
         if self.cold is None or message.is_self:
@@ -722,17 +711,21 @@ class Plugin:
                 if turns is None or addressed_elsewhere(message):
                     return
                 previous = turns.continuation(message)
-                if not turns.claimed(message) and not (
-                        previous and not previous.other_recipient and
-                        (exchange_intent(question, previous.text) == "refer" or
-                         (previous.voice_action == "点歌" and follow_song(question, previous.text)))):
-                    return
+                if not turns.claimed(message):
+                    if not previous or previous.other_recipient:
+                        return
+                    if exchange_intent(question, previous.text) != "refer":
+                        if previous.voice_action != "点歌":
+                            return
+                        with ctx.service("media.song", message.chat_id) as songs:
+                            if not songs or not songs.follow_song(question, previous.text):
+                                return
             game = self.room_game(message.chat_id, ctx, message=message)
             if game and self.is_move(question, game):
                 return
         self.cold.reply(message, ctx, question, self._ensure_running)
 
-    def _process_message(self, message, ctx, turns, address, *, song_command=None, cold_at_receipt=False):
+    def _process_message(self, message, ctx, turns, address, *, song_request=None, cold_at_receipt=False):
         # 判断、模型生成和工具等待都在成员队列内，不占插件收消息的线程。
         self._ensure_running()
         active_budget = CURRENT.get()
@@ -742,9 +735,6 @@ class Plugin:
                 # 路由也可能将请求直接交给图片或点歌插件，只有走正文发送守卫的任务可中止。
                 active_budget.reply_state.cancellable = False
                 active_budget.stage = "理解问题"
-        images = enabled(ctx, message, "tools.image")
-        songs = enabled(ctx, message, "media.song")
-        vision = enabled(ctx, message, "tools.vision")
         if enabled(ctx, message, "chat.cold") and (cold_at_receipt or self.cold is not None and self.cold.active(message)):
             if trace.enabled():
                 diag.emit("front.stop", reason="cold")
@@ -766,8 +756,20 @@ class Plugin:
             snapshot = self.members.conversation_snapshot(message)
             restricted_answer(self,message,ctx,clean_query,snapshot,turns,"unproven_replay")
             return
+        with ctx.service("tools.image", message.chat_id) as drawing:
+            response = self._route_message(message, ctx, turns, address, clean_query, drawing, song_request)
+        # 路由结束即归还图片服务。等待文字、点歌和分段发送时不阻塞切换。
+        if response is not None:
+            yield from response
+
+    def _route_message(self, message, ctx, turns, address, clean_query, drawing, song_request):
+        images = drawing is not None
+        songs = enabled(ctx, message, "media.song")
+        vision = enabled(ctx, message, "tools.vision")
+        source = address.source
+        active_budget = CURRENT.get()
         checked_status = (address.direct and not address.shared and not message.data.get("quote")
-                          and self._wait is not None and (not images or self.image_reply.recent_task(message) is None))
+                          and self._wait is not None and (not images or drawing.recent_task(message) is None))
         if checked_status and self._wait.followup(message, ctx, clean_query, addressed=True):
             if turns is not None:
                 turns.claim(message)
@@ -775,18 +777,25 @@ class Plugin:
                 active_budget.reply_state.reason = "status"
             return
         previous_song = turns.continuation(message) if songs and turns is not None else None
-        if (song_command is None and previous_song and previous_song.voice_action == "点歌"
+        song_command = None
+        if song_request is not None:
+            with ctx.service("media.song", message.chat_id) as player:
+                if not player:
+                    return
+                song_command = player.command_song(song_request)
+        elif (previous_song and previous_song.voice_action == "点歌"
                 and not previous_song.other_recipient and not message.is_self and not message.data.get("quote")
                 and (source or not addressed_elsewhere(message)) and not turns.active(message)):
-            song_command = follow_song(clean_query, previous_song.text)
+            with ctx.service("media.song", message.chat_id) as player:
+                if player:
+                    song_command = player.follow_song(clean_query, previous_song.text)
         if song_command:
             if not songs:
                 return
             if turns is not None:
                 turns.claim(message)
             snapshot = self.members.conversation_snapshot(message)
-            self._deliver_song(message, ctx, clean_query, song_command, snapshot, ctx.personality(message), turns, 0)
-            return
+            return self._deliver_song(message, ctx, clean_query, song_command, snapshot, ctx.personality(message), turns, 0)
         game = self.room_game(message.chat_id, ctx, message=message)
         reference = native_reply(message)
         if game and not reference and self.is_move(clean_query, game):
@@ -798,7 +807,7 @@ class Plugin:
                 and (not is_control(message.text) or self._quoted_image_command(message)) and not turns.claimed(message)
                 and (reference or (not explicit_elsewhere and clean_query and len(clean_query)<=2000
                                     and not turns.active(message) and (source or not addressed_elsewhere(message))
-                                    and (images and self.image_reply.has_waiting_choice(message, allow_plain=len(clean_query) <= 190)
+                                    and (images and drawing.has_waiting_choice(message, allow_plain=len(clean_query) <= 190)
                                          or (len(clean_query)<=190 and has_anchor(self.members,message,source,self.aliases)))))):
             snapshot = self.members.conversation_snapshot(message)
             quote = message.data.get("quote") or {}
@@ -810,7 +819,7 @@ class Plugin:
             # The sender can answer a pending question with a new native quote and no @.
             # Expose the possible continuation to the judge; only a real mandate may fill the slot.
             if images:
-                image_input = self.image_reply.waiting_input(message, ctx, directed=bool(source) or reference,
+                image_input = drawing.waiting_input(message, ctx, directed=bool(source) or reference,
                                                             image_quote=image_quote)
             if image_input:
                 binding = ("number_mismatch" if image_input.question.native_number else "number_unconfirmed") if (
@@ -828,7 +837,7 @@ class Plugin:
             if scene and image_quote is not None and self._quoted_image_command(message):
                 scene.state["本轮引用生图命令"] = "本人正文以 /生图 开头；判断是否委托，别把示例当授权"
             if scene and image_input and image_input.relation != "unbound":
-                image_input = self.image_reply.with_tentative(image_input, message, ctx, scene)
+                image_input = drawing.with_tentative(image_input, message, ctx, scene)
                 scene.state["当前等待用户回答的生图任务"] = image_input.facts()
                 if image_input.question.choice and len(clean_query)>190:
                     scene.state["画图追问的完整本轮原话"] = re.sub(r"wxid_[A-Za-z0-9_-]+", "[成员]", clean_query)
@@ -848,18 +857,20 @@ class Plugin:
             current_song=None
             if scene and songs and len(clean_query)<=85:
                 try:
-                    catalog=self.songs.catalog()
-                    title_text=clean_query.strip(" 。!?！？")
-                    matches=re.findall(r"《([^《》]{1,80})》",title_text)
-                    play = complete_play_request(title_text, catalog)
-                    current_song = play or named_song(title_text, catalog)
-                    if not current_song and len(matches)==1:current_song=named_song(matches[0],catalog)
-                    if current_song and not any(track.matches(current_song.title,current_song.artist,current_song.version)
-                                                for track in catalog):current_song=None
-                    if current_song:
-                        scene.state["可核实的实体"]={"本句与正式歌名/别名匹配":current_song.title,
-                                                   "完整播放请求": bool(play),
-                                                   "注意":"同名日常用语不是点歌授权，要结合正在回复谁。"}
+                    with ctx.service("media.song", message.chat_id) as player:
+                        if player:
+                            catalog = player.catalog()
+                            title_text=clean_query.strip(" 。!?！？")
+                            matches=re.findall(r"《([^《》]{1,80})》",title_text)
+                            play = player.complete_play_request(title_text, catalog)
+                            current_song = play or player.named_song(title_text, catalog)
+                            if not current_song and len(matches)==1:current_song=player.named_song(matches[0],catalog)
+                            if current_song and not any(track.matches(current_song.title,current_song.artist,current_song.version)
+                                                        for track in catalog):current_song=None
+                            if current_song:
+                                scene.state["可核实的实体"]={"本句与正式歌名/别名匹配":current_song.title,
+                                                           "完整播放请求": bool(play),
+                                                           "注意":"同名日常用语不是点歌授权，要结合正在回复谁。"}
                 except (OSError,ValueError,TypeError,KeyError):pass
             if scene:
                 key=(turn_key(message),snapshot.generation,snapshot.anchor_id,images,songs,vision)
@@ -918,8 +929,8 @@ class Plugin:
                 # The ordinary text vote selects a modality, not the source of facts.
                 # A status question still needs the requester's real image job.
                 if (images and frame_plan.mode == "safe_text" and must_reply and not reference and not address.shared
-                        and image_input is None and self.image_reply.recent_task(message) is not None
-                        and self.image_reply.status(message, ctx, clean_query, read_only=True)):
+                        and image_input is None and drawing.recent_task(message) is not None
+                        and drawing.status(message, ctx, clean_query, read_only=True)):
                     turns.claim(message)
                     return
                 if frame_plan.mode in ("silent","paused") and must_reply:
@@ -945,18 +956,17 @@ class Plugin:
                         return
                     if frame_plan.mode == "image_input":
                         action = frame_plan.reason
-                        result, selected = self.image_reply.use_waiting_input(
+                        result, selected = drawing.use_waiting_input(
                             image_input, message, ctx, frame_plan.image_text, action, cold=self.cold)
                         ctx.logger.info("生图追问处理：消息=%s 建议=%s 判定=%s", snapshot.anchor_id, action, result)
                         if selected:
                             message, original, mode = selected
                             if mode == "create":
-                                self.image_reply.request(message, ctx, original, mode=mode, cold=self.cold,
+                                drawing.request(message, ctx, original, mode=mode, cold=self.cold,
                                                          recovery_epoch=image_input.question.epoch,
                                                          recovery_refs=(image_input.question.native_number,))
                                 return
-                            yield from self._reply_turn(message, ctx, original + "\n请写成文字。", game, turns=turns, source="format")
-                            return
+                            return self._reply_turn(message, ctx, original + "\n请写成文字。", game, turns=turns, source="format")
                         if result in ("queued", "cancel", "status", "waiting"):
                             return
                         facts = {"未处理原因": {"missing_required_input": "必要的参考图或主体尚未提供，需要本人确认",
@@ -973,9 +983,11 @@ class Plugin:
                         self._answer_input(message,ctx,clean_query,frame_plan,snapshot,turns)
                         return
                     if frame_plan.mode in ("song", "song_any", "song_list"):
-                        action = contextual_song(clean_query, frame_plan, scene, current_song, previous_song)
-                        self._deliver_song(message, ctx, clean_query, action, snapshot, ctx.personality(message), turns, 0)
-                        return
+                        with ctx.service("media.song", message.chat_id) as player:
+                            if not player:
+                                return
+                            action = player.contextual_song(clean_query, frame_plan, scene, current_song, previous_song)
+                        return self._deliver_song(message, ctx, clean_query, action, snapshot, ctx.personality(message), turns, 0)
                     if frame_plan.mode in ("edit","create","clarify"):
                         def reply_question(needed):
                             reply_in_voice(ctx, message, intent="只问一个澄清问题，不执行或许诺操作",
@@ -986,7 +998,7 @@ class Plugin:
                                                message, ctx.response_guard, snapshot, ctx.personality(message)))
                         if frame_plan.mode in ("edit","create"):
                             uses_quoted_photo = frame_plan.quoted_image is not None
-                            previous_prompt, recent = ("", False) if uses_quoted_photo else self.image_reply.routing_history(message)
+                            previous_prompt, recent = ("", False) if uses_quoted_photo else drawing.routing_history(message)
                             quoted=scene.rows.get(scene.scoped_quote) or {}
                             own_photo=(quoted.get("context_kind")=="image" and quoted.get("sender_id")==message.sender_id)
                             # A current, verified source image is a valid edit target even with no prior image job.
@@ -1022,25 +1034,25 @@ class Plugin:
                                 elif raw_create and image_quote is not None:
                                     # This was judged a self-contained new picture, not a grant to copy the attachment.
                                     message = replace(message, data={**message.data, "quote": {}})
-                                self.image_reply.request(message,ctx,prompt,mode=frame_plan.mode,
+                                drawing.request(message,ctx,prompt,mode=frame_plan.mode,
                                     previous_prompt=previous_prompt if frame_plan.mode=="edit" else "", cold=self.cold,
                                     raw_create=raw_create, image_quote=frame_plan.quoted_image)
                             return
                         if frame_plan.image_text and image_input:
-                            self.image_reply.remember_tentative(image_input, message, ctx, frame_plan.image_text)
+                            drawing.remember_tentative(image_input, message, ctx, frame_plan.image_text)
                         reply_question(frame_plan.question or "对方指的是刚才哪一项")
                         return
                 else:
                     if reference:
                         source=source or "quoted_request"
                     frame_plan=None
-        answer = None if not images or frame_plan or image_input else self.image_reply.format_answer(message, ctx, clean_query, source)
+        answer = None if not images or frame_plan or image_input else drawing.format_answer(message, ctx, clean_query, source)
         if answer:
             message, original, mode = answer
             if mode == "create":
                 if turns is not None:
                     turns.claim(message)
-                self.image_reply.request(message, ctx, original, mode=mode, cold=self.cold)
+                drawing.request(message, ctx, original, mode=mode, cold=self.cold)
                 return
             clean_query = original + "\n请写成文字。"
             source = "format"
@@ -1050,14 +1062,14 @@ class Plugin:
             if turns is not None:
                 turns.claim(message)
             return
-        inventory = enabled(ctx, message, "tools.image") and asks_portrait_list(clean_query)
+        inventory = images and asks_portrait_list(clean_query)
         chat_answer = bool(answer or inventory)
         depth = 0
         if frame_plan:
             chat_answer = True
         if images and not chat_answer and not message.is_self and image_input is None:
-            if ((eligible and self.image_reply.archive_followup(message, ctx, clean_query, cold=self.cold))
-                    or self.image_reply.followup(message, ctx, clean_query, addressed=directed, cold=self.cold)):
+            if ((eligible and drawing.archive_followup(message, ctx, clean_query, cold=self.cold))
+                    or drawing.followup(message, ctx, clean_query, addressed=directed, cold=self.cold)):
                 if turns is not None:
                     turns.claim(message)
                 return
@@ -1073,7 +1085,7 @@ class Plugin:
                 anchor, reference = recent_exchange(snapshot.history, _arrival_time(message.received_at))
                 chat_answer = (bool(anchor) and exchange_intent(clean_query, reference) == "clarify"
                                and self._turn_judge(ctx, "clarify", anchor, previous=reference, new=clean_query))
-        recent_job = self.image_reply.recent_task(message) if images and eligible and not chat_answer else None
+        recent_job = drawing.recent_task(message) if images and eligible and not chat_answer else None
         if eligible and not source and clean_query:
             previous = turns.continuation(message) if turns is not None and not turns.active(message) else None
             if turns is not None and turns.claimed(message):
@@ -1099,29 +1111,28 @@ class Plugin:
         if source and eligible and not chat_answer:
             snapshot = self.members.conversation_snapshot(message) if self.actions is not None else None
             personality = ctx.personality(message) if snapshot else None
-            action = (self.actions.intent(message, ctx, clean_query, self.image_reply, snapshot=snapshot)
+            action = (self.actions.intent(message, ctx, clean_query, snapshot=snapshot)
                       if self.actions is not None else None)
             if action and not allowed_action(action.mode, images=images, songs=songs):
                 action = None
             if action and action.mode in ("song", "song_any", "song_list"):
-                self._deliver_song(message, ctx, clean_query, action, snapshot, personality, turns, depth)
-                return
+                return self._deliver_song(message, ctx, clean_query, action, snapshot, personality, turns, depth)
             if action is None:
                 retry = clean_query.strip(" ？?！!。") in ("重试", "再试一次")
                 with self._followup_lock:
                     last_chat = _tool_followup(self._retry, turn_key(message), message.received_at, 300) if retry else None
                 if ((not last_chat or (recent_job and recent_job.message.received_at >= last_chat.received_at))
-                        and images and self.image_reply.status(message, ctx, clean_query)):
+                        and images and drawing.status(message, ctx, clean_query)):
                     return
             else:
                 if (action.mode in ("create", "edit") and recent_job and
-                        image_input is None and self.image_reply.followup(message, ctx, clean_query, addressed=True, can_revise=True,
+                        image_input is None and drawing.followup(message, ctx, clean_query, addressed=True, can_revise=True,
                                                   cold=self.cold)):
                     return
                 edit_job = (recent_job if action.mode == "edit" and recent_job and
                             (source == "image_follow" or EDIT_HINT.search(clean_query)) and
                             not message.data.get("quote") else None)
-                self.image_reply.request(message, ctx, clean_query, mode=action.mode,
+                drawing.request(message, ctx, clean_query, mode=action.mode,
                                          previous_prompt=action.previous_prompt, cold=self.cold, edit_job=edit_job)
                 return
         if (not checked_status and not frame_plan and eligible and not chat_answer and self._wait is not None and
@@ -1149,10 +1160,9 @@ class Plugin:
                 waiting = self._wait.accept(message, ctx, reply_seconds(clean_query))
             except SnapshotExpired:
                 return
-            yield from self._wait.wrap(self._reply_turn(message, ctx, clean_query, game, turns=turns,
-                                                       source=source, depth=depth), waiting)
-            return
-        yield from self._reply_turn(message, ctx, clean_query, game, turns=turns, source=source, depth=depth)
+            return self._wait.wrap(self._reply_turn(message, ctx, clean_query, game, turns=turns,
+                                                     source=source, depth=depth), waiting)
+        return self._reply_turn(message, ctx, clean_query, game, turns=turns, source=source, depth=depth)
 
     def _submitted_words(self,message):
         """Drop only a leading router mention, never recipients or quoted mentions inside the actual copy."""
@@ -1215,8 +1225,7 @@ class Plugin:
             if turn:turns.close(turn)
 
     def _deliver_song(self, message, ctx, question, action, snapshot, personality, turns, depth):
-        if not enabled(ctx, message, "media.song"):
-            return
+        yield
         budget = CURRENT.get()
         def guard():
             return self._delivery_guard(message, ctx.response_guard, snapshot, personality)
@@ -1226,7 +1235,10 @@ class Plugin:
                 yield
         turn = turns.open(message, question, depth) if turns is not None else None
         try:
-            delivered = self.songs.respond(message, ctx, action, guard, send_guard, self.image_reply.stopped)
+            with ctx.service("media.song", message.chat_id) as player:
+                if not player:
+                    return
+                delivered = player.respond(message, ctx, action, guard, send_guard)
             if delivered and turn:
                 turns.sent(turn, delivered, voice_action="点歌")
         finally:

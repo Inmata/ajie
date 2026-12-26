@@ -289,13 +289,25 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
 
 
+def replay_plugins(source):
+    if (source / "plugins/_shared/songs.py").is_file():
+        return PLUGINS | {"song_request", "voice_reply", "image_generation"}
+    return PLUGINS
+
+
 def setup(source, cases, home, gateway_config=None):
     rooms = sorted({case["room"] for case in cases})
     config = json.loads((source / "bot_config.example.json").read_text(encoding="utf-8"))
+    selected = replay_plugins(source)
+    if "song_request" in selected:
+        directory = home / "songs"
+        directory.mkdir()
+        write_json(directory / "曲库.json", {"songs": []})
+        config["media"] = {"songs": str(directory)}
     for path in (source / "plugins").glob("*/plugin.json"):
         name = path.parent.name
         if not name.startswith("_"):
-            config["plugins"].setdefault(name, {})["enabled"] = name in PLUGINS
+            config["plugins"].setdefault(name, {})["enabled"] = name in selected
     config["plugins"]["mention_chat"]["tools"] = {"enabled": False}
     config.update(backend="native_text", chat_allowlist=rooms, wechat_account=BOT,
                   console=False, log_level="CRITICAL")
@@ -461,7 +473,7 @@ def install_adapters(stack, events, anchors, recorded, local_voice, song_assets,
 
     stack.enter_context(patch.object(subprocess, "Popen", audio_subprocess))
     stack.enter_context(patch.object(voice_local.LocalVoice, "available_voices",
-                                   staticmethod(lambda: ("星瞳",) if voice_available else ())))
+                                   staticmethod(lambda directory=None: ("星瞳",) if voice_available else ())))
 
     class NoExternal:
         base_url = "http://offline.invalid"
@@ -623,7 +635,11 @@ def replay(args, source, cases, events, home, *, echo_first=False):
     from wxbot_framework.config import ConfigStore
     from wxbot_framework.conversation.tool_router import ActionDecision
     from wxbot_framework.messaging.message import Message
-    from plugins.mention_chat.song_request import label
+    selected = replay_plugins(source)
+    if "song_request" in selected:
+        from plugins._shared.songs import label
+    else:
+        from plugins.mention_chat.song_request import label
 
     receiver = Receiver(events)
     song_receipts = {case["case_id"]: output for case in cases if (output := song_receipt(case))}
@@ -696,8 +712,8 @@ def replay(args, source, cases, events, home, *, echo_first=False):
 
             app.members.record = attach_anchor
             app.plugins.reload()
-            if set(app.plugins.records) != PLUGINS:
-                missing = ", ".join(sorted(PLUGINS - set(app.plugins.records)))
+            if set(app.plugins.records) != selected:
+                missing = ", ".join(sorted(selected - set(app.plugins.records)))
                 raise RuntimeError("隔离插件未加载：" + missing)
             app.maintenance_router.start()
             mention = app.plugins.records["mention_chat"].instance
@@ -706,13 +722,24 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                 package = type(mention).__module__
                 delivery = sys.modules.get(package + ".reply_delivery", sys.modules[package])
                 observe_speech(stack, events, anchors, delivery)
-            mention.songs.directory = args.song_catalog or home
+            if "song_request" in selected:
+                songbook = app.plugins.records["song_request"].instance.songs
+                voice = app.plugins.records["voice_reply"].instance.voice
+                images = app.plugins.records["image_generation"].instance.images
+                if voice_available:
+                    voice.start(app.plugins.records["voice_reply"].context.logger)
+            else:
+                songbook, voice, images = mention.songs, mention.voice_reply, mention.image_reply
+            if args.song_catalog:
+                songbook.directory = args.song_catalog
+            elif "song_request" not in selected:
+                songbook.directory = home
             if all(case.get("expectation") == "text_reply" for case in cases) and not voice_available:
-                mention.voice_reply.reserve = lambda *args, **kwargs: False
+                voice.reserve = lambda *args, **kwargs: False
             if args.song_catalog and song_receipts:
                 targets = set(song_receipts.values())
                 recorded_songs = {}
-                for song in mention.songs.catalog():
+                for song in songbook.catalog():
                     title = "唱了" + label(song.title, song.artist, song.version)
                     for style, solo, audio in (("（清唱）", True, song.vocal_audio), ("（带伴奏）", False, song.audio)):
                         output = title + style
@@ -723,7 +750,7 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                 song_targets = {key: recorded_songs[output] for key, output in song_receipts.items()
                                 if output in recorded_songs}
                 original_intent = mention.actions.intent
-                original_song = mention.songs.respond
+                original_song = songbook.respond
 
                 def select_song(message, *values, **options):
                     key = message.data.get("acceptance_id")
@@ -745,15 +772,15 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                     return result
 
                 mention.actions.intent = select_song
-                mention.songs.respond = deliver_song
-            if mention.image_reply._client is not None:
-                mention.image_reply._client.output_dir = home / "images"
+                songbook.respond = deliver_song
+            if images._client is not None:
+                images._client.output_dir = home / "images"
             app._connect()
             if not app._connection_ready:
                 raise RuntimeError("隔离接收端未就绪")
 
             if voice_available:
-                original_voice_send = mention.voice_reply.send
+                original_voice_send = voice.send
 
                 def voice_send(message, ctx, reply, **options):
                     key = message.data.get("acceptance_id")
@@ -769,7 +796,7 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                         if key is not None:
                             events.emit(key, "stage", stage="本机星瞳交付", start_ns=begin, status=result)
 
-                original_reserve = mention.voice_reply.reserve
+                original_reserve = voice.reserve
 
                 def select_voice(message, reply, preference, *, automatic):
                     key = message.data.get("acceptance_id")
@@ -780,13 +807,13 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                         return False
                     return original_reserve(message, reply, preference, automatic=automatic)
 
-                mention.voice_reply.send = voice_send
+                voice.send = voice_send
                 if args.gateway_config is None:
-                    mention.voice_reply.reserve = select_voice
-                if mention.voice_reply._local is not None:
+                    voice.reserve = select_voice
+                if voice._local is not None:
                     warmup_started = monotonic_ns()
                     try:
-                        mention.voice_reply._local.wait_ready()
+                        voice._local.wait_ready()
                     except OSError:
                         voice_available = False
                     write_json(home / "voice-warmup.json", dict(
@@ -795,7 +822,9 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                     voice_available = False
 
             for plugin in app.plugins.records.values():
-                callback = plugin.instance.on_message
+                callback = getattr(plugin.instance, "on_message", None)
+                if callback is None:
+                    continue
 
                 def observe(*values, callback=callback, plugin_name=plugin.spec.name):
                     first = values[0]

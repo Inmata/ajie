@@ -23,7 +23,8 @@ from .settings import BACKGROUND, read_field, require_account, require_model
 
 ROOT = Path(__file__).resolve().parents[1]
 LOG = logging.getLogger("Ajie")
-MEDIA_PROVIDERS = {"media.asr": "media.asr", "media.songs": "media.song", "media.voice": "media.voice"}
+MEDIA_PROVIDERS = {"media.asr": "media.asr", "media.songs": "media.song", "media.voice": "media.voice",
+                   "media.images": "tools.image"}
 
 
 def offline_plugins(store, root=ROOT):
@@ -192,18 +193,12 @@ class Runtime:
                         spec = specs.get(name)
                         if not spec or not row["enabled"] or name in BACKGROUND:
                             continue
-                        consumes_media = "chat.mention" in spec.provides and "media" in reloads
-                        if not (media.intersection(spec.provides) or consumes_media
+                        if not (media.intersection(spec.provides)
                                 or "llm" in reloads and "llm" in spec.services):
                             continue
                         if row["busy"]:
                             raise ValueError(f"{name} 正在处理任务，请稍后保存")
                         targets.append(name)
-                    targets.sort(key=lambda name: name == "mention_chat")
-                    if "voice_reply" in targets and "mention_chat" in targets:
-                        # 音色插件切换时，宿主会同步重载已启用的对话实例。
-                        if "mention_chat" in app.plugins.records:
-                            targets.remove("mention_chat")
                 saved = self.store.save(data)
                 try:
                     self._refresh(saved, reloads, targets)

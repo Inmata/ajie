@@ -11,7 +11,8 @@ import test_image_receiver as receiver
 import test_image_waiting as waiting
 import test_voice_reply as voices
 import test_song_request as songs
-from plugins.mention_chat import image_choice, image_reply
+from plugins._shared import image_choice
+from plugins.image_generation import image_reply
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.app.ingress import MessageIngress
@@ -127,7 +128,7 @@ class TraceMediaTests(unittest.TestCase):
 
     def test_spoken_tail_synthesis_failure_only_falls_back_unsent_part(self):
         f, send = self.song_fixture()
-        with patch.object(f.plugin.voice_reply, "_synthesize", side_effect=[(b"first audio", "a"), (None, "a")]):
+        with patch.object(f.voice, "_synthesize", side_effect=[(b"first audio", "a"), (None, "a")]):
             send("/语音 " + "甲" * 80 + "encrypted_input")
         self.assertEqual(len(f.backend.voices), 1)
         self.assertEqual(f.backend.texts, ["encrypted_input"])
@@ -179,7 +180,7 @@ class TraceMediaTests(unittest.TestCase):
     def test_partial_submission_is_not_recipient_or_body_evidence(self):
         f, send = self.song_fixture()
         f.backend.voice_result = None
-        with patch.object(f.plugin.voice_reply, "_synthesize", return_value=(b"first audio", "a")):
+        with patch.object(f.voice, "_synthesize", return_value=(b"first audio", "a")):
             send("/语音 " + "甲" * 80 + "encrypted_input")
         self.assertEqual(len(f.backend.voices), 1)
         self.assertEqual(f.backend.texts, [])
@@ -294,12 +295,12 @@ class TraceMediaTests(unittest.TestCase):
         self.addCleanup(f.doCleanups)
         f.ask()
         old, = self.events("image.queued")
-        job = next(iter(f.f.plugin.image_reply._jobs.values()))
+        job = next(iter(f.f.drawing._jobs.values()))
         new_root = diag.new_ref()
         new_scope = diag.scope_ref("wxid_robot", songs.ROOM, 1)
         self.assertNotEqual(old["scope"], new_scope)
         with diag.bound(new_root, scope=new_scope):
-            self.assertTrue(f.f.plugin.image_reply.status(f.msg("图呢"), f.f.ctx, "图呢", known_job=job))
+            self.assertTrue(f.f.drawing.status(f.msg("图呢"), f.f.ctx, "图呢", known_job=job))
             f.f.wait_done()
         self.assertTrue(self.record.sync())
         rows = query(self.logs, root=new_root, limit=500)["rows"]
@@ -337,7 +338,7 @@ class TraceMediaTests(unittest.TestCase):
         stops = []
 
         def stop_before_thread(work, timeout, stopped=None):
-            if any(job.stage == "submitting" for job in f.f.plugin.image_reply._jobs.values()):
+            if any(job.stage == "submitting" for job in f.f.drawing._jobs.values()):
                 stops.append(True)
                 stopped.set()
             return within(work, timeout, stopped)

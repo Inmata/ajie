@@ -8,6 +8,7 @@ from contextlib import ExitStack
 from support.empty_database import empty_database
 from support.loopback import local_server
 from support.observed_reply import observed_reply
+from support.media import bind_media
 import unittest
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler
@@ -18,9 +19,10 @@ from PIL import Image
 
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 from plugins.mention_chat import Plugin
+from plugins.image_generation.image_reply import ImageReply
 from plugins.mention_chat.reply_actions import ReplyActions
-from plugins.mention_chat.image_plan import ImagePlan
-from plugins.mention_chat.portraits import RoomPortraits
+from plugins.image_generation.image_plan import ImagePlan
+from plugins.image_generation.portraits import RoomPortraits
 from wxbot_framework.authorization import LOCAL_EDITOR
 from wxbot_framework.messaging.mentions import strip_at_labels
 from wxbot_framework.conversation.members import MemberStore
@@ -209,17 +211,19 @@ class ImageGenerationTests(unittest.TestCase):
         self.plugin = Plugin()
         self.plugin.members, self.plugin.room_state = self.members, None
         self.plugin._status = StatusReplies(self.ctx.logger)
-        self.resources.enter_context(patch("plugins.mention_chat.image_reply.OUTPUT_DIR", self.root / "output"))
+        self.resources.enter_context(patch("plugins.image_generation.image_reply.OUTPUT_DIR", self.root / "output"))
         self.portraits = self.root / "群友照片"
-        self.resources.enter_context(patch("plugins.mention_chat.portraits.PORTRAIT_ROOT", self.portraits))
+        self.resources.enter_context(patch("plugins.image_generation.portraits.PORTRAIT_ROOT", self.portraits))
         self.plugin.actions = ReplyActions()
-        self.plugin.image_reply.start(self.ctx, self.plugin._status)
+        self.drawing = ImageReply()
+        bind_media(self.ctx, images=self.drawing)
+        self.drawing.start(self.ctx, self.plugin._status)
         self.sequence = 0
         RECENT_IMAGES.clear()
 
     def tearDown(self):
         self.server.release.set()
-        self.plugin.image_reply.close()
+        self.drawing.close()
         self.plugin._status.close()
         self.service.close()
         self.members.close()
@@ -238,7 +242,7 @@ class ImageGenerationTests(unittest.TestCase):
         return message
 
     def wait_done(self):
-        self.wait_for(lambda: not self.plugin.has_pending_callbacks())
+        self.wait_for(lambda: not (self.plugin.has_pending_callbacks() or self.drawing.busy()))
 
     def wait_for(self, done):
         deadline = time.monotonic() + 5
@@ -339,7 +343,7 @@ class ImageGenerationTests(unittest.TestCase):
             self.wait_for(lambda: bool(self.backend.texts))
             raise MagpieToolsUnavailableError("连接失败或超时")
 
-        with patch.object(self.plugin.image_reply._client, "submit", side_effect=timeout):
+        with patch.object(self.drawing._client, "submit", side_effect=timeout):
             self.plugin.on_message(self.message(), self.ctx)
             self.wait_done()
         self.assertEqual(len(self.backend.texts), 2)
@@ -414,7 +418,7 @@ class ImageGenerationTests(unittest.TestCase):
 
     def test_receipt_ready_in_time_expires_while_waiting_to_send_to_wechat(self):
         self.server.release.clear()
-        with (patch("plugins.mention_chat.image_reply.RECEIPT_SECONDS", 1),
+        with (patch("plugins.image_generation.image_reply.RECEIPT_SECONDS", 1),
               patch.object(type(self.service.text_delay), "seconds_for", return_value=1.1) as pacing):
             self.plugin.on_message(self.message(), self.ctx)
             self.wait_for(lambda: not self.plugin._status.busy())
@@ -539,7 +543,7 @@ class ImageGenerationTests(unittest.TestCase):
             self.assertTrue(started.wait(2))
             try:
                 self.server.release.set()
-                self.wait_for(lambda: not self.plugin.image_reply.busy())
+                self.wait_for(lambda: not self.drawing.busy())
             finally:
                 allow_reply.set()
             self.wait_done()
@@ -557,7 +561,7 @@ class ImageGenerationTests(unittest.TestCase):
             payload = json.JSONDecoder().raw_decode(user)[0]
             if payload.get("实际状态", {}).get("当前任务阶段") == "等待生成服务返回图片":
                 self.server.release.set()
-                self.wait_for(lambda: not self.plugin.image_reply.busy())
+                self.wait_for(lambda: not self.drawing.busy())
             return original(system, user, **options)
 
         with patch.object(self.ctx._llm, "complete_text", side_effect=render):
@@ -573,7 +577,7 @@ class ImageGenerationTests(unittest.TestCase):
         accepted, resume = threading.Event(), threading.Event()
         self.server.release.clear()
         self.backend.send_image = lambda *_: True
-        submit = self.plugin.image_reply._client.submit
+        submit = self.drawing._client.submit
         original = self.ctx._llm.complete_text
         budgets = []
 
@@ -592,10 +596,10 @@ class ImageGenerationTests(unittest.TestCase):
                 self.wait_for(self.server.waiting.is_set)
             elif stage == "等待生成服务返回图片":
                 self.server.release.set()
-                self.wait_for(lambda: not self.plugin.image_reply.busy())
+                self.wait_for(lambda: not self.drawing.busy())
             return original(system, user, **options)
 
-        with (patch.object(self.plugin.image_reply._client, "submit", side_effect=hold_response),
+        with (patch.object(self.drawing._client, "submit", side_effect=hold_response),
               patch.object(self.ctx._llm, "complete_text", side_effect=render)):
             try:
                 self.plugin.on_message(self.message(), self.ctx)
@@ -667,7 +671,7 @@ class ImageGenerationTests(unittest.TestCase):
             self.assertIn("引用", self.backend.texts[-1][1])
 
     def test_old_progress_retry_cannot_keep_member_busy_after_new_image(self):
-        images = self.plugin.image_reply
+        images = self.drawing
         judging, release, stale_finished = (threading.Event() for _ in range(3))
         new_image, next_image = self.root / "新图.png", self.root / "下一单.png"
         new_image.write_bytes(PNG)
@@ -823,12 +827,12 @@ class ImageGenerationTests(unittest.TestCase):
                 message = self.message(text, data=data, dispatch_epoch="replay", dispatch_sequence=self.sequence + 1)
                 scores = {"image": 0.03, "clarify": 0.92 if outcome == "clarify" else 0.02}
                 scores["text"] = 1 - sum(scores.values())
-                with (patch.object(self.plugin.image_reply, "routing_history", return_value=("旧绘图要求", False)),
+                with (patch.object(self.drawing, "routing_history", return_value=("旧绘图要求", False)),
                       patch.object(self.ctx._jev, "noul", return_value=[score, 0.01, 0.01, 0.01, 0.01, 0.01]),
                       patch.object(self.ctx._jev, "choice", create=True, return_value=scores,
                                    side_effect=JevError("本机测试复核不可用") if outcome == "unavailable" else None) as review,
                       patch.object(self.ctx._llm, "complete_json") as model,
-                      patch.object(self.plugin.image_reply, "request") as draw,
+                      patch.object(self.drawing, "request") as draw,
                       patch.object(self.plugin, "_reply_turn", return_value=iter(())) as chat):
                     self.plugin.on_message(message, self.ctx)
                     self.wait_done()
@@ -944,7 +948,7 @@ class ImageGenerationTests(unittest.TestCase):
         other = self.message("图片", sender="wxid_other")
         self.plugin.on_message(other, self.ctx)
         self.assertEqual(self.server.calls, [])
-        own_question = next(iter(self.plugin.image_reply._format_questions.values()))[-1]
+        own_question = next(iter(self.drawing._format_questions.values()))[-1]
         reply = self.message("图片", data={"quote": {"fromusr": "wxid_robot", "ref_type": "1",
                                                       "text": question, "svrid": own_question.native_number}})
         self.plugin.on_message(reply, self.ctx)
@@ -1434,7 +1438,7 @@ class ImageGenerationTests(unittest.TestCase):
         second, _ = self.reference_fixture("clothes")
         self.plugin.on_message(self.message("/生图 补好了", data={
             "quote": {"ref_type": "1", "fromusr": self.members.account, "text": question,
-                      "svrid": next(iter(self.plugin.image_reply._jobs.values())).question.native_number}
+                      "svrid": next(iter(self.drawing._jobs.values())).question.native_number}
         }), self.ctx)
         self.wait_done()
         self.assertEqual(self.server.calls[0]["arguments"]["reference_images"], [str(first), str(second)])
@@ -1654,7 +1658,7 @@ class ImageGenerationTests(unittest.TestCase):
             question = self.backend.texts[-1][1]
             self.plugin.on_message(self.message("用你照片档案库里面所有照片啊", data={
                 "quote": {"ref_type": "1", "fromusr": self.members.account, "text": question,
-                          "svrid": next(iter(self.plugin.image_reply._jobs.values())).question.native_number}}), self.ctx)
+                          "svrid": next(iter(self.drawing._jobs.values())).question.native_number}}), self.ctx)
             self.wait_done()
         self.assertEqual(self.backend.images, [(ROOM, PNG)])
         self.assertEqual(self.server.calls[0]["arguments"]["reference_images"], list(map(str, paths)))
@@ -1688,7 +1692,7 @@ class ImageGenerationTests(unittest.TestCase):
             question = self.backend.texts[-1][1]
             self.plugin.on_message(self.message("那张背景不用了，只用档案里现有的照片就好",
                 data={"quote": {"ref_type": "1", "fromusr": self.members.account, "text": question,
-                          "svrid": next(iter(self.plugin.image_reply._jobs.values())).question.native_number}}), self.ctx)
+                          "svrid": next(iter(self.drawing._jobs.values())).question.native_number}}), self.ctx)
             self.wait_done()
         self.assertEqual(self.server.calls[0]["arguments"]["reference_images"], [str(photo)])
 
@@ -1845,8 +1849,8 @@ class ImageGenerationTests(unittest.TestCase):
             self.wait_done()
             question = next(text for _, text in self.backend.texts if "图上选哪种动物" in text)
             quote = {"quote": {"ref_type": "1", "fromusr": "wxid_robot", "text": question,
-                               "svrid": next(iter(self.plugin.image_reply._jobs.values())).question.native_number}}
-            self.assertFalse(self.plugin.image_reply.followup(self.message("狼", sender="wxid_other", data=quote),
+                               "svrid": next(iter(self.drawing._jobs.values())).question.native_number}}
+            self.assertFalse(self.drawing.followup(self.message("狼", sender="wxid_other", data=quote),
                                                              self.ctx, "狼"))
             self.plugin.on_message(self.message("狐狸", data=quote), self.ctx)
             self.wait_done()
@@ -2014,7 +2018,7 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertTrue(self.server.submitted.wait(2))
         self.wait_for(lambda: any("队列满" in text for _, text in self.backend.texts))
         self.wait_for(lambda: sum("前面还有生图任务" in text for _, text in self.backend.texts) == 2)
-        self.plugin.image_reply.close()
+        self.drawing.close()
         self.assertEqual(self.backend.images, [])
         self.assertEqual(sum(c["name"] == "generate_image" for c in self.server.calls), 1)
 

@@ -52,7 +52,7 @@ def run_case(case, repeat, source, config):
     sys.modules[lore.__name__] = lore
     from support.recyclable_tempdir import RecyclableTemporaryDirectory
     from plugins import mention_chat
-    from plugins.mention_chat import Plugin, image_reply, portraits
+    from plugins.mention_chat import Plugin
     from wxbot_framework.conversation.members import MemberStore
     from wxbot_framework.memory.knowledge import KnowledgeStore
     from wxbot_framework.messaging.mentions import strip_at_labels
@@ -62,8 +62,6 @@ def run_case(case, repeat, source, config):
     result = {**case, "repeat": repeat, "writing": []}
     with RecyclableTemporaryDirectory() as temp:
         home = Path(temp)
-        image_reply.OUTPUT_DIR = home / "image-output"
-        portraits.PORTRAIT_ROOT = home / "portrait"
         member_config = home / "members.json"
         member_config.write_text(json.dumps({"history_enabled": True, "daily_clear": False,
                                              "database_file": "eval.db", "groups": {ROOM: []}}), "utf-8")
