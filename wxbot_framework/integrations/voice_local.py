@@ -270,7 +270,7 @@ class _DecodeLimitReached(Exception):
     pass
 
 
-def _voice_samples(model, text, trace):
+def _voice_samples(model, text, trace, *, voice=None):
     import numpy as np
 
     original = text
@@ -279,13 +279,18 @@ def _voice_samples(model, text, trace):
     chunks = []
     alternatives = []
     passages = _language_passages(text)
+    # 单独合成一个字母时会重复或带出额外语气词。交给整句读，保留相邻中文。
+    words = re.findall("[A-Za-z]+", original)
+    if (words and all(len(w) == 1 and w.isupper() for w in words)
+            and not INITIALISM.search(original) and not _KANA.search(original) and re.search("[㐀-鿿]", original)):
+        passages = [("auto", original.translate(str.maketrans({"A": "诶", "I": "艾"})))]
     for segment, (language, fragment) in enumerate(passages, 1):
         fragment = fragment.strip()
         if language == "en":
             fragment = fragment.translate(_EN_PUNCTUATION)
         if not fragment:
             continue
-        candidates = _passage_candidates(model, fragment, language, segment, trace)
+        candidates = _passage_candidates(model, fragment, language, segment, trace, voice=voice)
         audio = next(candidates, None)
         if audio is None:
             trace.event("片段合成失败", segment=segment)
@@ -316,8 +321,8 @@ def _voice_samples(model, text, trace):
     return None
 
 
-def _passage_candidates(model, text, language, segment, trace):
-    seeds = (7, 11)
+def _passage_candidates(model, text, language, segment, trace, *, voice=None):
+    seeds = (16, 7) if voice == "星瞳" and language == "zh" and segment == 1 else (7, 11)
     if language == "auto":
         seeds = (11, 7)
     elif language == "en":
@@ -467,7 +472,7 @@ def _worker():
 
         def render(model, text, trace):
             with torch.inference_mode():
-                return _voice_samples(model, text, trace)
+                return _voice_samples(model, text, trace, voice=current)
 
         current = sys.argv[1]
         model = load_voice(current)

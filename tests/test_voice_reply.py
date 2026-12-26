@@ -98,6 +98,17 @@ class VoiceTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(voice_local._language_passages(text), expected)
 
+    def test_chinese_with_single_capitals_is_read_as_a_whole_without_spelling_acronyms_twice(self):
+        import numpy as np
+        model = SimpleNamespace(sampling_rate=1000, predict=Mock(return_value=np.full(300, .2)))
+        with patch.dict(sys.modules, {"torch": SimpleNamespace(manual_seed=Mock())}):
+            voice_local._voice_samples(model, "我在 A 区，你去 C 门。", VoiceTrace("trial", lambda _: None))
+            model.predict.assert_called_once_with("我在 诶 区，你去 C 门。", text_language="auto", top_k=5)
+            model.predict.reset_mock()
+            voice_local._voice_samples(model, "叫 AI 看接口", VoiceTrace("trial", lambda _: None))
+            self.assertEqual([(x.args[0], x.kwargs["text_language"]) for x in model.predict.call_args_list],
+                             [("叫", "zh"), ("ay eye", "en"), ("看接口", "zh")])
+
     def test_roles_keep_both_languages_and_pause_inside_each_passage(self):
         try:
             import numpy as np
