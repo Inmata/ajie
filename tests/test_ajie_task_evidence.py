@@ -167,7 +167,7 @@ class TaskPrivacy(TestCase):
         self.addCleanup(host.doCleanups)
         host.setUp()
         host.configure(history=True)
-        host.start()
+        host.start_traced()
         host.receiver.receive(fixture.PRIVATE, sequence=73)
         self.assertTrue(host.receiver.sent.wait(5))
         end = time.monotonic() + 4
@@ -176,7 +176,8 @@ class TaskPrivacy(TestCase):
             if state["metrics"]["paired"]:
                 break
             time.sleep(.025)
-        self.assertEqual(state["metrics"]["paired"], 1)
+        self.assertEqual(state["metrics"]["paired"], 1, (state["tasks"], state["metrics"]["notice"]))
+        self.assertIn("一共六个", host.receiver.messages[0][1])
         task = state["tasks"][0]
         detail = host.api({"action": "task", "id": task["id"]})
         self.assertTrue(detail["models"])

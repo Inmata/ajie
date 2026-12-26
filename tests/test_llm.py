@@ -243,7 +243,9 @@ class LLMTests(unittest.TestCase):
         with self.assertRaises(LLMTimeoutError):
             client.complete_text("系统", "测试")
         # 服务端每 30ms 吐一行响应头，共 4.5 秒；裸 urlopen 会读完才返回。
-        self.assertLess(time.monotonic() - started, 2.5)
+        elapsed = time.monotonic() - started
+        self.assertGreaterEqual(elapsed, 1)
+        self.assertLess(elapsed, 2.5)
 
     def test_detailed_research_writing_gets_longer_request_within_the_reply_deadline(self):
         from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget

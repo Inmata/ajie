@@ -111,6 +111,11 @@ class ManagementTest(unittest.TestCase):
         self.api({"action":"start"})
         self.assertTrue(self.receiver.connected.wait(3))
 
+    def start_traced(self):
+        from test_framework import wait_for
+        self.start()
+        wait_for(lambda: diagnostics.scope_ref(BOT, ROOM), seconds=5)
+
     def test_theme_survives_restart_without_invalidating_unsaved_edits(self):
         state = self.m.state()
         self.assertEqual(state["theme"], "system")
@@ -403,7 +408,7 @@ class ManagementTest(unittest.TestCase):
 
     def test_tasks_report_backend_confirmation_and_export_no_messages(self):
         self.configure(history=True)
-        self.start()
+        self.start_traced()
         self.receiver.receive("@A姐\u2005/人格", sequence=1)
         self.assertTrue(self.receiver.sent.wait(3))
         self.assertEqual(self.receiver.messages[0][1], "A 姐")

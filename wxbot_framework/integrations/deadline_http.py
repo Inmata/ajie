@@ -48,16 +48,17 @@ class _DeadlineConnection:
 
         def create_watched(*create_args, **create_kwargs):
             watched[0] = sock = create(*create_args, **create_kwargs)
-            if deadline is None:
-                def close_when_cancelled():
-                    cancel.wait()
-                    _abort(watched)
 
-                threading.Thread(target=close_when_cancelled, name="http-cancel", daemon=True).start()
-            else:
-                timer = threading.Timer(max(0.0, deadline - time.monotonic()), _abort, args=(watched,))
-                timer.daemon = True
-                timer.start()
+            def wait_and_close():
+                if deadline is None:
+                    cancel.wait()
+                else:
+                    # Windows 事件等待可能提前唤醒，按本次连接的单调时钟等到截止再关。
+                    time.sleep(max(0.0, deadline - time.monotonic()))
+                _abort(watched)
+
+            threading.Thread(target=wait_and_close, name="http-cancel" if deadline is None else "http-deadline",
+                             daemon=True).start()
             return sock
 
         self._create_connection = create_watched
