@@ -19,10 +19,11 @@ import Plugins from './pages/Plugins.vue'
 import Memory from './pages/Memory.vue'
 import Media from './pages/Media.vue'
 import Tasks from './pages/Tasks.vue'
+import Review from './pages/Review.vue'
 import Settings from './pages/Settings.vue'
 
 const pages = { setup: Setup, home: Home, rooms: Rooms, persona: Persona, models: Models,
-  plugins: Plugins, memory: Memory, media: Media, tasks: Tasks, settings: Settings }
+  plugins: Plugins, memory: Memory, media: Media, tasks: Tasks, review: Review, settings: Settings }
 const logo = '/ajie.svg'
 const {
   state, refreshing, refresh, question, answer, route, go, theme, pending, run, offline, modalCount,

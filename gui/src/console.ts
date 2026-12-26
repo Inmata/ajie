@@ -14,6 +14,7 @@ export const titles = {
   memory: '群聊记忆',
   media: '媒体资源',
   tasks: '任务与诊断',
+  review: '匿名评审',
   settings: '系统设置',
 }
 

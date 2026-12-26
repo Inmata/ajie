@@ -69,6 +69,22 @@ python -B -X utf8 -m eval.compare score --dir out/round1 --json
 
 默认汇总不输出答复原文。加 --reveal 可逐条查看已完成双向判分的新旧答复。JSON 的 overall 和 topics 给出全部盲评与按主题进展，fixed 和 fixed_topics 单列路由核实通过的结果。只有两版所有回合均已裁定的题才进入 paired。repair_rate 为原失败中修复的比例，retention_rate 为原通过中保留的比例。分母为空时返回 null。风格均分只取双方都适用的配对回合。critical 逐项列出严重失误。
 
+### 在管理台投票
+
+用 prepare 生成评审目录后，给评审人本轮的 review-1.jsonl 或 review-2.jsonl。两个包分别评审，key.json 和版本信息由汇总人保管。
+
+1. 在管理台打开「匿名评审」，选择「打开评审包」。问题、两侧各轮答复、事件和依据都在本机页面读取，页面不上传文件。
+2. 每题选择「A 更好」「B 更好」「都好」「都差」或「跳过」。可切换题号改票，也可撤销为待评。素材缺失、拿不准时可跳过。
+3. 离开前点击「导出进度」，确认本机已保存下载的 JSON。下次先打开同一评审包，再点「载入进度」。进度只含格式标识、UTC 保存时间、当前位置和每题的匿名编号及选择。无法加载的进度不会覆盖已有选择。
+4. 汇总人用 score 读取导出的进度。每轮只传一份最新文件。单轮可以先看结果，另一轮完成后再传入两份。
+
+~~~powershell
+python -B -X utf8 -m eval.compare score --dir out/round1 --votes out/first.json
+python -B -X utf8 -m eval.compare score --dir out/round1 --votes out/first.json --votes out/second.json --json
+~~~
+
+preferences 中的 overall、topics 分别统计总体和各主题的偏好。管理台按整题投票，原 ratings 仍按每侧每轮判定是否达标。偏好不修改原判分。私有映射将交换过位置的 A/B 还原到原版和新版，一题只计一次。两轮选择不同则列入分歧，只有一轮给出实质选择时计入单轮偏好。没有实质选择时，有人跳过就记为跳过，均未投则记为待评。confirmed 和 single 用于区分一致票和单轮票，已包含在各偏好数量内。
+
 ### COMPLETE05 正文复核
 
 将同一问题的原始完整正文和回放实际交付按气泡顺序列出。只纳入已确认的实际文字答复。进度、摘要预览、模型候选、声音和图片均不填入正文。缺少原文或无法核实交付时，对应侧填 null。保留原验收工具的 text_matches_fixture，未知时省略。

@@ -3,6 +3,7 @@ import { createApp, nextTick } from 'vue'
 import App from '../src/App.vue'
 import type { Action, State, Values } from '../src/api'
 import { fixtureTime, makeState, otherId, roomId, taskId } from './fixture'
+import { exportProgress, readPacket, readProgress, type Progress, type Review } from '../src/review'
 
 let app: ReturnType<typeof createApp>
 let state: State
@@ -31,6 +32,7 @@ beforeEach(() => {
   })
   // jsdom 尚未实现浏览器原生对话框和滚动布局。
   HTMLElement.prototype.scrollTo = () => {}
+  HTMLElement.prototype.scrollIntoView = () => {}
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
   app = createApp(App)
@@ -513,4 +515,122 @@ it('收发图保留后台分桶时区，用左右键查看各小时且仅占一�
   first.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true}))
   await settle()
   expect(document.activeElement).toBe(first.nextElementSibling)
+})
+
+function anonymousPacket() {
+  const answer = {events: [{kind: 'progress', text: '我先看看。', at_ms: 55},
+    {kind: 'answer', text: '这里是第一轮答复。', at_ms: 1500}], evidence: [{kind: 'receipt'}]}
+  const followUp = {events: [{kind: 'answer', text: '<img src="https://fixture.invalid">' }], evidence: [],
+    measurement: {source: 'offline', first_answer_ms: 1320, confirmed_answers: 1}}
+  const first: Review = {
+    context: '离线双轮背景', ticket: '0000ffff0000aaaa',
+    turns: ['第一问', '第二问'], expect: '回答紧跟前文', avoid: '不要串人',
+    A: [answer, followUp], B: [followUp, answer],
+  }
+  return [first, {...first, ticket: '1111ffff0000aaaa', turns: ['第三问'], A: [answer], B: [followUp]}]
+}
+
+async function pickFile(label: string, body: string) {
+  const field = element<HTMLInputElement>('input[aria-label="' + label + '"]')
+  Object.defineProperty(field, 'files', {configurable: true, value: [{text: async () => body}]})
+  field.dispatchEvent(new Event('change'))
+  await settle()
+}
+
+it('匿名评审逐轮展示事件，改票、跳过和导出只处理本页文件', async () => {
+  await mount()
+  await click('匿名评审')
+  const items = anonymousPacket()
+  const packet = items.map(item => JSON.stringify(item)).join('\n')
+  await pickFile('读取评审包', packet)
+  expect(page()).toContain('离线双轮背景')
+  expect(page()).toContain('第二问')
+  expect(page()).toContain('进度提示')
+  expect(page()).toContain('1.32 秒')
+  expect(document.querySelector('.review-answer img')).toBeNull()
+  expect(document.querySelectorAll('.review-answer')).toHaveLength(4)
+  await click('A 更好')
+  await click('下一题')
+  await click('跳过')
+  await click('上一题')
+  expect(button('A 更好').getAttribute('aria-pressed')).toBe('true')
+  await click('B 更好')
+  expect(page()).toContain('已投 1 / 2')
+  expect(page()).toContain('跳过 1')
+  let blob: Blob | undefined
+  const create = vi.fn((file: Blob) => { blob = file; return 'blob:fixture' })
+  const link = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  Object.defineProperty(URL, 'createObjectURL', {configurable: true, value: create})
+  Object.defineProperty(URL, 'revokeObjectURL', {configurable: true, value: () => {}})
+  await click('导出进度')
+  expect(link).toHaveBeenCalledTimes(1)
+  link.mockRestore()
+  vi.useRealTimers()
+  const reader = new FileReader()
+  const contents = new Promise<string>(resolve => {
+    reader.onload = () => resolve(String(reader.result))
+    reader.readAsText(blob!)
+  })
+  const exported = await contents
+  vi.useFakeTimers()
+  expect(exported).not.toContain('第一问')
+  expect(exported).not.toContain('离线双轮背景')
+  expect(exported).not.toContain('local-test')
+  expect(readProgress(exported, items).votes).toEqual(['B', 'skip'])
+  await click('运行概览')
+  await click('匿名评审')
+  await pickFile('读取评审包', packet)
+  await pickFile('读取投票进度', exported)
+  expect(button('B 更好').getAttribute('aria-pressed')).toBe('true')
+  await click('撤销选择')
+  await click('下一道待评')
+  expect(page()).toContain('待评 1')
+  expect(requests.map(request => request.url)).toEqual(['/api/state'])
+})
+
+it('未导出的投票可取消离开或替换，加载错误时保留当前选择', async () => {
+  await mount()
+  await click('匿名评审')
+  const packet = JSON.stringify(anonymousPacket()[0])
+  await pickFile('读取评审包', packet)
+  await click('都好')
+  await click('运行概览')
+  await click('取消')
+  await pickFile('读取评审包', packet)
+  expect(page()).toContain('替换当前投票进度')
+  await click('取消')
+  await pickFile('读取投票进度', '{"format":"x"}')
+  expect(page()).toContain('进度文件格式不匹配')
+  expect(button('都好').getAttribute('aria-pressed')).toBe('true')
+  await click('都差')
+  expect(button('都差').getAttribute('aria-pressed')).toBe('true')
+})
+
+it('评审包拒绝非匿名字段、答案缺轮、非法事件、重复编号和空文件', () => {
+  const [first, second] = anonymousPacket()
+  const packet = JSON.stringify(first)
+  expect(readPacket('\uFEFF' + packet + '\r\n' + JSON.stringify(second))).toHaveLength(2)
+  for (const broken of [
+    {id: 'TEST1', outputs: ['内容']}, {...first, route: 'fixture'}, {...first, version: 'ver'},
+    {...first, A: []}, {...first, A: [{events: [{kind: 'answer', token: 'masked'}], evidence: []}, first!.A[1]]},
+    {...first, B: [{events: [null], evidence: []}, first!.B[1]]}, {...first, context: []},
+  ]) expect(() => readPacket(JSON.stringify(broken))).toThrow()
+  for (const source of ['', '{}', '{broken', packet + '\n' + packet]) expect(() => readPacket(source)).toThrow()
+})
+
+it('评审进度核对包内全部编号、选项和真实日期，允许题目重排', () => {
+  const items = anonymousPacket()
+  const report = exportProgress(items, ['both_bad', null], 1)
+  const row = report.votes[0]!
+  const restored = readProgress(JSON.stringify(report), items.slice().reverse())
+  expect(restored.current).toBe(0)
+  expect(restored.votes).toEqual([null, 'both_bad'])
+  const bad: Partial<Progress>[] = [
+    {saved_at: '2026-02-29T01:02:03.000Z'}, {saved_at: '2026-01-01T00:00:00'},
+    {saved_at: 'bad'}, {current: '0000000000000000'}, {votes: [row]}, {votes: [row, row]},
+    {votes: [row, {ticket: 'abcdeffedcba9876', choice: 'A'}]},
+  ]
+  for (const changes of [...bad, {votes: [{...row, choice: 'unknown'}]}, {key: 'test'}]) {
+    expect(() => readProgress(JSON.stringify({...report, ...changes}), items)).toThrow()
+  }
 })

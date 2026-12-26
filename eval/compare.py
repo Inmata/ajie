@@ -1,6 +1,7 @@
 """本机分轮发题、生成两轮匿名对照、汇总人工判分。"""
 import argparse
 from collections import Counter, defaultdict
+from datetime import datetime
 import json
 from pathlib import Path
 import secrets
@@ -177,7 +178,73 @@ def summarize(items):
     return stats
 
 
-def score(directory, resolve=None, reveal=False):
+def load_votes(paths, cases):
+    packs = [{case["rounds"][index]["ticket"] for case in cases} for index in (0, 1)]
+    imported = {}
+    for path in paths:
+        data = read(path)
+        if (not isinstance(data, dict) or set(data) != {"format", "saved_at", "current", "votes"}
+                or data["format"] != "ajie-preferences/1" or not isinstance(data["votes"], list)):
+            raise ValueError("请提供管理台导出的匿名投票进度 JSON")
+        try:
+            saved = datetime.fromisoformat(data["saved_at"])
+            canonical = saved.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            if canonical != data["saved_at"] or not canonical.endswith("Z"):
+                raise ValueError
+        except (TypeError, ValueError) as exc:
+            raise ValueError("投票进度保存日期无效，请使用 UTC 毫秒时间") from exc
+        choices = {}
+        for row in data["votes"]:
+            if (not isinstance(row, dict) or set(row) != {"ticket", "choice"} or not isinstance(row["ticket"], str)
+                    or row["choice"] not in ("A", "B", "both_good", "both_bad", "skip", None)):
+                raise ValueError("匿名投票记录格式错误")
+            if row["ticket"] in choices:
+                raise ValueError("匿名投票编号重复")
+            choices[row["ticket"]] = row["choice"]
+        if not isinstance(data["current"], str) or data["current"] not in choices or set(choices) not in packs:
+            raise ValueError("投票进度与评审包不匹配，须使用同一轮的完整匿名编号")
+        order = packs.index(set(choices))
+        if order in imported:
+            raise ValueError("同一轮评审只能提供一份最新进度")
+        imported[order] = choices
+    return imported
+
+
+def vote_summary(items):
+    counts = Counter(item["result"] for item in items)
+    return dict(total=len(items), baseline=counts["baseline"], candidate=counts["candidate"],
+                both_good=counts["both_good"], both_bad=counts["both_bad"], skipped=counts["skip"],
+                pending=counts["pending"], dispute=counts["dispute"],
+                confirmed=sum(item["confirmed"] for item in items),
+                single=sum(item["single"] for item in items))
+
+
+def preferences(paths, cases):
+    imported = load_votes(paths, cases)
+    results, topics = [], defaultdict(list)
+    for case in cases:
+        choices = []
+        for index, packet in enumerate(case["rounds"]):
+            if index not in imported:
+                continue
+            choice = imported[index][packet["ticket"]]
+            choices.append(packet[choice] if choice in ("A", "B") else choice)
+        decided = [choice for choice in choices if choice not in (None, "skip")]
+        if not decided:
+            result = "skip" if "skip" in choices else "pending"
+        elif len(set(decided)) == 1:
+            result = decided[0]
+        else:
+            result = "dispute"
+        item = dict(id=case["id"], result=result, confirmed=len(decided) == 2 and result != "dispute",
+                    single=len(decided) == 1, votes=choices)
+        results.append(item)
+        topics[case["issue"]].append(item)
+    return dict(rounds=[index + 1 for index in sorted(imported)], overall=vote_summary(results),
+                topics={name: vote_summary(items) for name, items in topics.items()}, cases=results)
+
+
+def score(directory, resolve=None, reveal=False, votes=None):
     key = read(directory / "key.json")
     marks = load_scores(directory, key["cases"])
     final = decisions(resolve)
@@ -215,7 +282,8 @@ def score(directory, resolve=None, reveal=False):
             for label in ("A", "B"):
                 item[match[label]]["outputs"] = packet[label]
     fixed = [case for case in results if case["fixed"]]
-    return dict(split=key["split"], versions=key["versions"], overall=summarize(results),
+    extra = {"preferences": preferences(votes, key["cases"])} if votes else {}
+    return dict(split=key["split"], versions=key["versions"], overall=summarize(results), **extra,
                 fixed=summarize(fixed), routes=routes,
                 topics={name: summarize(items) for name, items in by_topic.items()},
                 fixed_topics={name: summarize([item for item in items if item["fixed"]])
@@ -224,6 +292,16 @@ def score(directory, resolve=None, reveal=False):
 
 
 def print_summary(report):
+    if "preferences" in report:
+        poll = report["preferences"]
+        print("匿名偏好，评审轮次", "、".join(map(str, poll["rounds"])))
+        print("主题\t题数\t旧版好\t新版好\t都好\t都差\t跳过\t待评\t分歧\t两轮一致\t仅单轮")
+        for name, item in [*poll["topics"].items(), ("全部", poll["overall"])]:
+            print(name, *(item[k] for k in ("total", "baseline", "candidate", "both_good", "both_bad",
+                                          "skipped", "pending", "dispute", "confirmed", "single")), sep="\t")
+        for case in poll["cases"]:
+            if case["result"] == "dispute":
+                print("偏好分歧", case["id"])
     print("分组", report["split"], "两轮盲评汇总，未核实路由单独统计")
     print("主题\t总数\t可比\t原通过\t新通过\t修复\t退化\t保留\t都失败\t缺证\t待评\t分歧")
     for name, item in [*report["topics"].items(), ("全部", report["overall"]), ("固定路由", report["fixed"])]:
@@ -271,6 +349,7 @@ def main(argv=None):
     summarize_cmd = commands.add_parser("score", help="读取两轮人工判分")
     summarize_cmd.add_argument("--dir", type=Path, required=True)
     summarize_cmd.add_argument("--resolve", type=Path, help="人工裁决 JSONL")
+    summarize_cmd.add_argument("--votes", type=Path, action="append", help="匿名投票进度，每轮各提供一份")
     summarize_cmd.add_argument("--json", action="store_true", help="输出完整 JSON")
     summarize_cmd.add_argument("--reveal", action="store_true", help="盲评完成后按版本显示逐题答案")
     args = parser.parse_args(argv)
@@ -280,7 +359,7 @@ def main(argv=None):
                 emit(dict(id=item.get("id", index), **text_comparison(item)))
             return
         if args.command == "score":
-            result = score(args.dir, args.resolve, args.reveal)
+            result = score(args.dir, args.resolve, args.reveal, args.votes)
             if args.json:
                 emit(result)
             else:
