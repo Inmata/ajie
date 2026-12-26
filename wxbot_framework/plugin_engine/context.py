@@ -19,7 +19,8 @@ from .packages import checked_path
 class PluginContext:
     def __init__(self, name, options, service, capabilities, *, llm_config_path=None, member_store=None,
                  knowledge_store=None, room_state_store=None, display_timezone=None, message_watermarks=None,
-                 data_directory=None, feature_options=None, managed_features=False, media_paths=None, active_commands=None):
+                 data_directory=None, feature_options=None, managed_features=False, media_paths=None, active_commands=None,
+                 borrow_service=None):
         self.name = name
         self.config = MappingProxyType(copy.deepcopy(options))
         self.logger = logging.getLogger(f"Plugin.{name}")
@@ -43,6 +44,9 @@ class PluginContext:
         self._data_directory = data_directory
         self._active_commands = active_commands
         self._feature_options = feature_options
+        self._borrow_service = borrow_service
+        self._registering = ()
+        self._services = {}
         self._managed_features = managed_features
         self.media_paths = MappingProxyType(dict(media_paths or dict.fromkeys(("songs", "voice", "asr", "images"))))
         self._resources = ExitStack()
@@ -64,6 +68,20 @@ class PluginContext:
 
     def allows_room(self, room):
         return room not in self._exclude_rooms and (not self._include_rooms or room in self._include_rooms)
+
+    def provide(self, feature, implementation):
+        """在 on_load 中为清单声明的功能注册本实例提供的函数或对象。"""
+        if feature not in self._registering:
+            raise ValueError(f"只能在 on_load 注册 provides 声明的功能：{feature}")
+        if implementation is None or feature in self._services:
+            raise ValueError(f"服务实现为空或重复注册：{feature}")
+        self._services[feature] = implementation
+
+    def service(self, feature, room_id):
+        """在 with 块内借用本群当前的服务。未启用或未注册时得到 None。"""
+        if self._borrow_service is None or not self.allows_room(room_id):
+            return nullcontext(None)
+        return self._borrow_service(feature, room_id)
 
     def active_commands(self, room):
         """本群已加载的公开命令与维护命令。独立回放没有插件目录时返回 None。"""

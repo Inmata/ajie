@@ -66,15 +66,32 @@ class PluginManager:
             record = self.records.get(name)
             return bool(record and record.active)
 
+    def _provider(self, feature, room):
+        for record in self.records.values():
+            if record.active and feature in record.spec.provides and record.context.allows_room(room):
+                return record
+
     def feature_options(self, feature, *, room=None):
         with self._lock:
-            for record in self.records.values():
-                if (record.active and feature in record.spec.provides and record.context.allows_room(room)):
-                    return copy.deepcopy(dict(record.context.config))
-        return None
+            record = self._provider(feature, room)
+            return copy.deepcopy(dict(record.context.config)) if record else None
 
     def has_feature(self, feature, *, room=None):
-        return self.feature_options(feature, room=room) is not None
+        with self._lock:
+            return self._provider(feature, room) is not None
+
+    @contextmanager
+    def borrow_service(self, feature, room_id):
+        """在切换锁内选定并占用实例，业务调用期间允许其他插件继续分发和切换。"""
+        with self._lock:
+            record = self._provider(feature, room_id)
+            implementation = record.acquire_service(feature) if record else None
+        try:
+            yield implementation
+        finally:
+            if implementation is not None:
+                with self._lock:
+                    record.release_service()
 
     def cold_enabled(self, room):
         """只有本群同时提供冷处理和艾特回复时才把消息交给冷处理插件。"""
@@ -165,7 +182,7 @@ class PluginManager:
                                 member_store=self.member_store, knowledge_store=self.knowledge_store,
                                 room_state_store=self.room_state_store,
                                 display_timezone=self.config.get("display_timezone", "Asia/Shanghai"),
-                                active_commands=self.active_commands,
+                                active_commands=self.active_commands, borrow_service=self.borrow_service,
                                 message_watermarks=self._message_watermarks, data_directory=self.data_directory,
                                 feature_options=self.feature_options, managed_features="ajie_version" in self.config,
                                 media_paths=(media_paths(self.config, self.store.path.parent)
@@ -179,7 +196,11 @@ class PluginManager:
             if not record.receives_messages and not (spec.api == "v1" and spec.provides):
                 raise TypeError("Plugin 必须实现 on_message 或声明提供的功能")
             if spec.api == "v1" and callable(getattr(instance, "on_load", None)):
-                instance.on_load(context)
+                context._registering = spec.provides
+                try:
+                    instance.on_load(context)
+                finally:
+                    context._registering = ()
             return record
         except BaseException:
             if record:
@@ -258,11 +279,6 @@ class PluginManager:
                 # 准备期间仍向原实例分发，提交前再次检查期间送达的消息。
                 if previous:
                     previous.require_idle()
-                # 音色切换会重新加载对话实例以释放合成资源。先核对消费者，避免先写开关再报忙。
-                if any("media.voice" in r.spec.provides for r in (candidate, previous) if r):
-                    for record in self.records.values():
-                        if "chat.mention" in record.spec.provides:
-                            record.require_idle()
                 if remove:
                     self.config = self.store.remove_plugin(name)
                 elif changes is not None:

@@ -23,6 +23,9 @@ class PluginRecord:
         self.stop_event = threading.Event()
         self.ready = threading.Event()
         self.ready.set()
+        self._service_users = 0
+        self._services_idle = threading.Event()
+        self._services_idle.set()
         self.receives_messages = callable(getattr(instance, "on_message", None))
         self.active = True
         self.handled = self.errors = self.dropped = 0
@@ -96,7 +99,22 @@ class PluginRecord:
         else:
             self.instance.on_message(message, self.context)
 
+    def acquire_service(self, feature):
+        # 计数随管理器的实例选择一起加锁。换包期间旧实例的文件已被移走，暂停出借。
+        implementation = self.context._services.get(feature) if self.ready.is_set() else None
+        if implementation is not None:
+            self._service_users += 1
+            self._services_idle.clear()
+        return implementation
+
+    def release_service(self):
+        self._service_users -= 1
+        if not self._service_users:
+            self._services_idle.set()
+
     def unload(self):
+        # 强制停机也要等最后一位调用者释放，管理器仍按原超时返回待停止的插件。
+        self._services_idle.wait()
         try:
             with self.context._resources if isinstance(self.context, PluginContext) else nullcontext():
                 if self.spec.api == "v1" and callable(getattr(self.instance, "on_unload", None)):
@@ -109,14 +127,14 @@ class PluginRecord:
 
     def busy(self):
         # unfinished_tasks 同时覆盖排队、已取出未执行以及执行中的消息。
-        if self.queue.unfinished_tasks:
+        if self.queue.unfinished_tasks or self._service_users:
             return True
         pending = getattr(self.instance, "has_pending_callbacks", None)
         return bool(self.spec.api == "v1" and callable(pending) and pending())
 
     def require_idle(self):
         if self.busy():
-            raise _Busy(f"插件 {self.spec.name} 正在处理消息，请稍后重试")
+            raise _Busy(f"插件 {self.spec.name} 正在处理消息或提供服务，请稍后重试")
 
     def deactivate(self, *, force=False):
         if not self.active:
