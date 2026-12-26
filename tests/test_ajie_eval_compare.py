@@ -57,11 +57,11 @@ class CompareTests(unittest.TestCase):
             write(path, sheet)
 
     def test_catalog_and_full_offline_run_preserve_partition(self):
-        self.assertEqual(Counter(c["split"] for c in catalog()), {"development": 109, "holdout": 27})
+        self.assertEqual(Counter(c["split"] for c in catalog()), {"development": 111, "holdout": 25})
         names = list(self.dev)
         self.paired(names, recorded=True)
         result = score(self.out)
-        self.assertEqual(result["overall"]["total"], 109)
+        self.assertEqual(result["overall"]["total"], 111)
         self.assertEqual(len(result["topics"]), 15)
         self.assertEqual(result["overall"]["paired"], 0)
         self.assertEqual(result["fixed"]["total"], 0)

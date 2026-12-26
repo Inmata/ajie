@@ -42,7 +42,7 @@ from wxbot_framework.conversation.cold_state import COMMAND as COLD_COMMAND, LIS
 from .reply_actions import FORMAT_SECONDS, ReplyActions
 from plugins._shared.availability import cold_active, enabled, room_enabled
 from .conversation_frame import FrameCache, build_scene, native_reply
-from .brief import read as decide_frame
+from .brief import cached as cached_frame, read as decide_frame
 from .direct_address import Address, address_for, asks_for_silence, first_delivery, restricted_answer
 from plugins._shared.songs import nickname_call
 from plugins._shared.voice import (COMMAND as VOICE_COMMAND, READ_COMMAND as VOICE_READ_COMMAND,
@@ -783,8 +783,16 @@ class Plugin:
             snapshot = self.members.conversation_snapshot(message)
             state, pending_id = recovery_status
             parts = ()
-            if pending_id:
+            check_cancel = (state == "cancelled" and self.contextual_routing
+                            and (self.contextual_rooms is None or message.chat_id in self.contextual_rooms))
+            if pending_id or check_cancel:
                 scene = build_scene(self.members, message, snapshot, clean_query, source, self.aliases, address=address)
+                if scene and state == "cancelled":
+                    # 明说不要重发的追问只允许查本人的记录，判断结果不能再授权发送原稿。
+                    plan = cached_frame(scene, self._context_judge(ctx), cache=self.frame_cache,
+                                        speaker=turn_key(message), images=False, songs=False, vision=False)
+                    if plan.mode == "delivery_status":
+                        pending_id = plan.ref
                 if (scene and pending_id in scene.rows and not scene.quote_old and not scene.quote_missing
                         and (not scene.native_reply or scene.scoped_quote == pending_id)):
                     parts = self.members.outbound.text_parts(message, snapshot, pending_id)

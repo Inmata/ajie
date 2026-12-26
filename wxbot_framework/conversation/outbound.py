@@ -1,8 +1,10 @@
 """发送请求与群内实际观察到的消息是两件独立的事。"""
 from __future__ import annotations
 
+from difflib import SequenceMatcher
 from uuid import UUID, uuid4
 from .. import diagnostics as diag
+from ..messaging.mentions import strip_at_labels
 from ..messaging.message import IdentifiedSubmission, Message, VoiceSubmission
 from ..messaging.text_receipts import PendingText, TextNotSubmitted
 from ..timeutil import iso_utc
@@ -251,7 +253,7 @@ class OutboundLedger:
             return ()
         with self.m.transaction() as db:
             rows = db.execute("""SELECT p.operation,p.revision,p.ordinal,a.state,a.provider_id<>'',o.bridge_seen,
-                    m.context_message_id
+                    m.context_message_id,a.body
                 FROM outbound_attempts a JOIN reply_piece_attempts p ON p.attempt_id=a.id
                 JOIN messages m ON m.account=a.account AND m.room=a.room AND m.id=a.source_id
                 JOIN chat_buffers b ON b.account=a.account AND b.room=a.room AND b.generation=a.generation
@@ -268,7 +270,8 @@ class OutboundLedger:
             return ()
         # 重试与原提交共用段号，只看该段最后一次实际尝试。
         parts = {}
-        for _, _, ordinal, state, numbered, bridge, _ in rows:
+        question = strip_at_labels(message.text).strip()
+        for _, _, ordinal, state, numbered, bridge, _, body in rows:
             if state == "observed" and bridge == 1:
                 status = "已提交，有服务端编号和本机同步回显"
             elif state == "observed" and bridge is None:
@@ -281,6 +284,11 @@ class OutboundLedger:
                 status = "编号关联有冲突，无法核实回显"
             else:
                 status = "尝试过发送，提交结果未确认"
+            # 只回传提问者本轮已经说出的短词，不向状态撰写者开放旧正文。
+            match = SequenceMatcher(None, question, strip_at_labels(body)).find_longest_match()
+            word = question[match.a:match.a + match.size].strip()
+            if 2 <= len(word) <= 12 and word.isalnum():
+                status += f"，第{ordinal+1}段含有「{word}」"
             parts[ordinal+1] = status
         return tuple(sorted(parts.items()))
 

@@ -289,7 +289,7 @@ class GateTests(unittest.TestCase):
             with self.assertRaises(ReplyExpired):b.remaining(1)
 
 
-class TextDeliveryStatusTests(VoiceRuntime):
+class DeliveryQuestions(VoiceRuntime):
     def setUp(self):
         super().setUp()
         self.plugin._wait = ReplyWait(self.plugin._status)
@@ -297,6 +297,77 @@ class TextDeliveryStatusTests(VoiceRuntime):
         self.plugin.aliases = ("a姐",)
         self.service.outbound = self.store.outbound
         self.models.frame_answers = {"next": "delivery_status", "authority": "no", "source": "present"}
+
+    def submit(self, request, lines, numbers, *, purpose="answer"):
+        token = DELIVERY_PURPOSE.set(purpose)
+        try:
+            receipts = [IdentifiedSubmission("text", n) for n in numbers]
+            with patch.object(self.native, "send_text", side_effect=receipts):
+                sent = speak("\n".join(lines), tier=QA, byte_budget=24, send_at=lambda p: self.ctx.reply(request, p))
+            self.assertEqual(len(sent.sent), len(numbers))
+        finally:
+            DELIVERY_PURPOSE.reset(token)
+
+    def request_from(self, sender, body):
+        request = self.native_packet("@A姐\u2005" + body, sender=sender, mentions=(BOT,))
+        self.store.record(request)
+        return request
+
+
+class FollowupReceiptTests(DeliveryQuestions):
+    def test_declining_resend_does_not_hide_the_late_confirmation_of_the_same_answer(self):
+        request = self.request_from(OWNER, "排练改到几点了")
+        self.submit(request, ["我看看。"], ["8800000000010"], purpose="progress")
+        self.send("我看看。", sender=BOT, nid="8800000000010")
+        self.submit(request, ["改八点碰头。"], ["8800000000011"])
+        self.send("@A姐\u2005刚才就一条说去看，后头那句发没发啊", mentions=(BOT,))
+        self.assertIn("本机同步回显未确认", self.texts[0][1])
+        self.send("改八点碰头。", sender=BOT, nid="8800000000011")
+        self.send("@A姐\u2005先别补发，你瞅瞅现在有信没", mentions=(BOT,))
+        self.assertEqual(len(self.texts), 2)
+        self.assertIn("第1段已提交，有服务端编号和本机同步回显", self.texts[1][1])
+        self.assertIn("没有重发", self.texts[1][1])
+        self.assertIn("是否收到、是否看过均未知", self.texts[1][1])
+        for _, body, _ in self.texts:
+            self.assertNotIn("改八点", body)
+            self.assertNotIn("第2段", body)
+
+    def test_repeat_status_checks_follow_the_original_until_another_task_intervenes(self):
+        request = self.request_from(OWNER, "集合点发一下")
+        self.submit(request, ["北门集合。"], ["8800000000018"])
+        self.send("@A姐\u2005那句有信没", mentions=(BOT,))
+        self.send("北门集合。", sender=BOT, nid="8800000000018")
+        self.send("@A姐\u2005先别重发，后来呢", mentions=(BOT,))
+        self.send("@A姐\u2005再看一眼，发出去了没", mentions=(BOT,))
+        self.assertIn("有服务端编号和本机同步回显", self.texts[-1][1])
+        self.request_from(OWNER, "另一个事，几点关门")
+        self.send("@A姐\u2005再看一眼，发出去了没", mentions=(BOT,))
+        self.assertIn("无法核实", self.texts[-1][1])
+
+    def test_literal_in_question_locates_own_part_without_reading_the_other_list(self):
+        left = self.request_from(OWNER, "主机和外设分开说")
+        right = self.request_from(OTHER, "我的网线呢")
+        self.submit(left, ["主机一台。", "外设鼠标一只。"], ["8800000000020", "8800000000021"])
+        self.submit(right, ["白色鼠标一只。", "网线一捆。"], ["8800000000022", "8800000000023"])
+        self.send("主机一台。\n", sender=BOT, nid="8800000000020")
+        self.send("白色鼠标一只。\n", sender=BOT, nid="8800000000022")
+        self.send("网线一捆。", sender=BOT, nid="8800000000023")
+        self.send("@A姐\u2005我这发齐没，鼠标在哪条", mentions=(BOT,))
+        self.send("@A姐\u2005那我这两件呢，发完了吧", sender=OTHER, mentions=(BOT,))
+        self.assertEqual([m for _, _, m in self.texts], [(OWNER,), (OTHER,)])
+        mine, other = (body for _, body, _ in self.texts)
+        self.assertIn("第2段已提交，有服务端编号，本机同步回显未确认", mine)
+        self.assertIn("第2段含有「鼠标」", mine)
+        self.assertNotIn("第1段含有", mine)
+        self.assertNotIn("外设", mine)
+        self.assertNotIn("白色", mine)
+        self.assertNotIn("鼠标", other)
+        self.assertEqual(other.count("有服务端编号和本机同步回显"), 2)
+
+
+class TextDeliveryStatusTests(DeliveryQuestions):
+    def setUp(self):
+        super().setUp()
         self.request = self.native_packet("@A姐\u2005麻烦说下交班的规矩。", mentions=(BOT,))
         self.store.record(self.request)
         first, last = "8800000000001", "8800000000003"

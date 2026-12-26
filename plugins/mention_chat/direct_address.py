@@ -240,11 +240,11 @@ def explain_recovery(plugin,message,ctx,snapshot,state,*,parts=()):
     def guard():
         return plugin._delivery_guard(message,ctx.response_guard,snapshot,personality)
     if state == "delivery_status" or parts:
-        intent = "说明这次文字答复哪些段还缺确认。只记录已尝试的段，不要猜总段数、重写答案或把本机回显说成对方已收到。"
+        intent = "说明哪些段已发、哪些还缺确认，有问到的原词就顺带指出所在段。只记录已尝试的段，不要猜总段数、重写答案或把本机回显说成对方已收到。"
         facts = {"本机发送记录": "；".join(f"第{i}段{status}" for i, status in parts)
                  or "当前上下文无法核实对应答复的分段记录",
                  "收件情况": "对方是否收到、是否看过均未知"}
-        if state in ("pending", "no_new_copy"):
+        if state in ("pending", "no_new_copy", "cancelled"):
             facts["原回复"] = _RECOVERY_FACT[state]
     else:
         intent = "回应当前点名的追问，用自己的话说明原件处理状态；不是重写原答案"

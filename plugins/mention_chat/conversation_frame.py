@@ -204,6 +204,11 @@ class FrameCache:
             self.claims[key]=True
             if len(self.claims)>256:self.claims.popitem(last=False)
             return True
+    def status_sources(self, speaker, generation):
+        with self.lock:
+            return {key[2]: plan.ref for key, plan in self.values.items()
+                    if key[:2] == (speaker, generation) and plan.mode == "delivery_status" and plan.ref}
+
     def read(self,key,fn):
         with self.lock:
             if key in self.values:return self.values[key]

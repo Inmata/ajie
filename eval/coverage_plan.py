@@ -204,6 +204,12 @@ PLAN = {
                          "完整回显的多段长答保留最终步骤", "原题两侧的尾段独立收件"),
     "COMPLETE08": link("test_utterance", "SplitTests", "keep_each_heading_with_its_body_before_splitting_long_paragraphs",
                        "标题与正文同段，整段装得下时一起送出", "实际写满八幕、四条逐件确认及收件顺序"),
+    "COMPLETE09": link("test_reply_recovery_gate", "FollowupReceiptTests",
+                       "literal_in_question_locates_own_part_without_reading_the_other_list",
+                       "按本人同一轮分件找出原词，其他人的回显不抵扣", "真实提问的意图判断和用户侧收件时间"),
+    "TRACE06": link("test_reply_recovery_gate", "FollowupReceiptTests",
+                    "declining_resend_does_not_hide_the_late_confirmation_of_the_same_answer",
+                    "禁止重发仍能追问迟到的回显，进度不充当正文", "日志丢失期间的真实回执时刻及收件观测"),
     "ROUTE01": gateway("helium_request_overrides_group_and_logs_must_confirm_the_route", "不能用降级或档位错误记录通过"),
     "ROUTE02": gateway("real_comparison_uses_offline_decisions", "判断器有独立离线路径"),
 }

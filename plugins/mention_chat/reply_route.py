@@ -15,7 +15,7 @@ from wxbot_framework.recent_images import RECENT_IMAGES
 from plugins._shared.availability import enabled
 from plugins._shared.images import EDIT_HINT, PROGRESS_WORDS, asks_portrait_list
 
-from .brief import read as decide_frame
+from .brief import cached as decide_frame
 from .conversation_frame import Plan, build_scene, has_anchor, native_reply
 from .direct_address import asks_for_silence, restricted_answer
 from .features import allowed_action
@@ -300,12 +300,8 @@ class ReplyRoute:
                             "注意": "同名日常用语不是点歌授权，要结合正在回复谁。",
                         }
 
-        key = (turn_key(message), scene.generation, scene.anchor, images, songs, vision)
-
-        def interpret():
-            return decide_frame(scene, self.plugin._context_judge(ctx), images=images, songs=songs)
-
-        frame_plan = self.plugin.frame_cache.read(key, interpret)
+        frame_plan = decide_frame(scene, self.plugin._context_judge(ctx), cache=self.plugin.frame_cache,
+                                  speaker=turn_key(message), images=images, songs=songs, vision=vision)
         if not allowed_action(frame_plan.mode, images=images, songs=songs):
             frame_plan = Plan("safe_text" if source else "silent", reason="disabled", generation=scene.generation)
         if trace.enabled():

@@ -93,7 +93,17 @@ IMAGE_NEXT = {
 }
 
 
-def read(scene,judge, *, images=True, songs=True):
+def cached(scene, judge, *, cache, speaker, images, songs, vision):
+    key = (speaker, scene.generation, scene.anchor, images, songs, vision)
+
+    def interpret():
+        return read(scene, judge, images=images, songs=songs,
+                    prior_status=lambda: cache.status_sources(speaker, scene.generation))
+
+    return cache.read(key, interpret)
+
+
+def read(scene,judge, *, images=True, songs=True, prior_status=None):
     exp=scene.explicit;qid=scene.scoped_quote
     vote_ref = diag.new_ref() if trace.enabled() else None
     def ret(mode,*,ref=0,why='',materials=(),ask='',prior='',contract=(),quoted_image=None,image_choice_audit=None,image_text=""):
@@ -138,7 +148,7 @@ def read(scene,judge, *, images=True, songs=True):
     if (scene.address.direct and not scene.address.shared and not pending and not scene.quoted_image
             and not scene.quote_missing and not scene.quote_old):
         choices["delivery_status"] = (
-            "当前人只问机器人对本人先前文字请求的发送情况、分段是否发完或哪段缺确认。"
+            "本人追问自己的文字答复有没有发、哪段还缺确认或提到的原词在哪段。明确说别重发仍可查状态。"
             "用 ref 指向原问题或对应答复。询问内容、要求重发、催办其他任务或另有新问题时不选。")
     if pending:
         actions = (("image_picture", "image_words") if pending["约束"] == "等选图或文字" else
@@ -350,14 +360,16 @@ def read(scene,judge, *, images=True, songs=True):
             return ret(direct, why="explicit song request")
     if mode=='legacy':return ret('legacy' if exp else 'silent',ref=ref)
     if mode == "delivery_status" and "delivery_status" in choices and p >= .70:
+        prior = prior_status() if prior_status else {}
         target = scene.rows.get(ref)
         if not ref and rid == "none":
-            own = [r for r in scene.rows.values() if r["sender_id"] == scene.sender_id]
+            own = [r for r in scene.rows.values() if r["sender_id"] == scene.sender_id and r["id"] not in prior]
             target = own[0] if len(own) == 1 else None
         if target and target.get("bot_generated"):
             target = scene.rows.get(target.get("reply_to"))
         source = target["id"] if target and target["sender_id"] == scene.sender_id else 0
-        return ret("delivery_status", ref=source, why="scoped text delivery")
+        source = prior.get(source, source)
+        return ret("delivery_status", ref=source if source in scene.rows else 0, why="scoped text delivery")
     if mode in ("text", "delivery_status"):
         return ret('safe_text' if exp or ref else 'silent',ref=ref,why='language')
     if not exp and not scene.owner_ties:return ret('silent',why='no owner')
