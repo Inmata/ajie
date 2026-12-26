@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Download, LoaderCircle, Send, Trash2, Upload } from '@lucide/vue'
+import { Download, History, LoaderCircle, Send, Trash2, Upload } from '@lucide/vue'
 import { nextTick, ref, watch } from 'vue'
 import type { Values } from '../api'
 import { useConsole } from '../console'
@@ -7,11 +7,13 @@ import { duration } from '../format'
 import AvatarEditor from '../common/AvatarEditor.vue'
 import ConfigForm from '../common/ConfigForm.vue'
 import Portrait from '../common/Portrait.vue'
+import RoomPersonaSheet from '../common/RoomPersonaSheet.vue'
 
 const { state, run, pending, ask, trial, notify, offline } = useConsole()
 const config = ref<InstanceType<typeof ConfigForm>>()
 const input = ref<HTMLInputElement>()
 const history = ref<HTMLElement>()
+const showRooms = ref(false)
 
 async function exportPersona() {
   const result = await run('persona_export', {}, '', false)
@@ -79,13 +81,16 @@ watch(() => [trial.history.length, trial.sending], async () => {
   <div class="split persona-grid">
     <section class="panel padded stack">
       <div class="row between wrap">
-        <h2>人格设定</h2>
+        <h2>全局人格设定</h2>
         <div class="row">
           <button :disabled="config?.dirty || pending.has('persona_import')" @click="input?.click()"><Upload/>导入</button>
           <button :disabled="config?.dirty || pending.has('persona_export')" @click="exportPersona"><Download/>导出</button>
           <input ref="input" type="file" hidden accept="application/json,.json" @change="importPersona">
         </div>
       </div>
+      <button :disabled="config?.dirty || pending.has('persona_import')" @click="showRooms = true">
+        <History/>各群人格与历史版本
+      </button>
       <AvatarEditor/>
       <ConfigForm ref="config" group="人格"/>
     </section>
@@ -93,7 +98,7 @@ watch(() => [trial.history.length, trial.sending], async () => {
       <header class="row between">
         <div>
           <h2>本机试聊</h2>
-          <small>使用已保存的人格和模型，不会发送到微信群。</small>
+          <small>使用已保存的全局人格，不带群补充和关系。不会发到微信群。</small>
         </div>
         <button class="icon" aria-label="清空试聊" :disabled="pending.has('chat') || !trial.history.length"
           @click="clearHistory"><Trash2/></button>
@@ -124,4 +129,5 @@ watch(() => [trial.history.length, trial.sending], async () => {
       </form>
     </section>
   </div>
+  <RoomPersonaSheet v-if="showRooms" @close="showRooms = false"/>
 </template>

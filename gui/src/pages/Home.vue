@@ -75,7 +75,11 @@ const subtitle = computed(() => {
         <dl class="numbers">
           <div><dt>收到消息</dt><dd>{{ number(metrics.messages) }}</dd></div>
           <div><dt>实际回复</dt><dd>{{ number(metrics.replies) }}</dd></div>
-          <div><dt>模型用量</dt><dd>{{ number(metrics.tokens) }} <small>词元</small></dd></div>
+          <div>
+            <dt>{{ metrics.usage_missing && metrics.tokens != null ? '已报告部分用量' : '模型用量' }}</dt>
+            <dd v-if="metrics.tokens != null">{{ number(metrics.tokens) }} <small>词元</small></dd>
+            <dd v-else>未知</dd>
+          </div>
           <div><dt>首答中位数</dt><dd>{{ metrics.p50_ms == null ? '暂无样本' : duration(metrics.p50_ms) }}</dd></div>
         </dl>
         <div class="stack compact">

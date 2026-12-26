@@ -5,6 +5,7 @@ import { useConsole } from '../console'
 import { matches, roomName, stamp, taskLabels } from '../format'
 import type { Task } from '../api'
 import TaskList from '../common/TaskList.vue'
+import UsageCounts from '../common/UsageCounts.vue'
 import Empty from '../common/Empty.vue'
 import Search from '../common/Search.vue'
 
@@ -23,7 +24,7 @@ const taskRooms = computed(() => [...new Set(state.value.tasks.map(task => task.
 }))
 const tasks = computed(() => state.value.tasks.filter(task =>
   (!status.value || task.status === status.value) && (!room.value || task.room === room.value)
-  && matches(query.value, task.id, task.stage, task.summary, task.room, task.model || '')))
+  && matches(query.value, task.id, task.stage, task.summary, task.room, task.model || '', task.issue || '')))
 const logs = computed(() => state.value.logs.filter(log =>
   (!level.value || log.level === level.value) && matches(query.value, log.message, log.level)))
 
@@ -42,8 +43,17 @@ async function exportDiagnostics() {
     <button :disabled="pending.has('export_diagnostics')" @click="exportDiagnostics"><FolderOutput/>导出诊断</button>
   </div>
   <div v-if="path" class="callout">已保存到 <code>{{ path }}</code></div>
+  <small>诊断包保留统计、匿名事件和操作时间，省略群名、账号、聊天、模型请求内容和控制台原文。</small>
+  <section v-if="page === '任务' && !state.metrics.notice" class="panel padded stack">
+    <div class="row between wrap">
+      <h2>今日模型用量</h2>
+      <small>{{ state.metrics.model_attempts ? '已结束 ' + state.metrics.model_attempts + ' 次调用' : '暂无已结束的调用记录' }}</small>
+    </div>
+    <UsageCounts :usage="state.metrics.usage" :attempts="state.metrics.model_attempts"/>
+    <small>按模型服务返回的词元数统计。缓存读写单列，未上报的部分显示未知。</small>
+  </section>
   <div class="row wrap filters">
-    <Search v-model="query" :label="page === '任务' ? '搜索任务、模型或编号' : '搜索日志内容'"/>
+    <Search v-model="query" :label="page === '任务' ? '搜索模型、原因或编号' : '搜索日志内容'"/>
     <template v-if="page === '任务'">
       <select v-model="status" aria-label="任务状态">
         <option value="">全部状态</option>

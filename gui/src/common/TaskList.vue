@@ -6,17 +6,22 @@ import { duration, roomName, stamp, taskLabels } from '../format'
 import type { Task, TaskDetail } from '../api'
 import Sheet from './Sheet.vue'
 import Empty from './Empty.vue'
+import TaskEvidence from './TaskEvidence.vue'
 
 defineProps<{items: Task[]; compact?: boolean}>()
 const {state, post, ask, pending, run} = useConsole()
 const {result, busy, error, load} = useResult<TaskDetail>()
 const selected = ref('')
+const allSteps = ref(false)
+const keySteps = computed(() => result.value?.events.filter(event => event.key_step !== false) || [])
+const visibleSteps = computed(() => allSteps.value || !keySteps.value.length ? result.value?.events : keySteps.value)
 const current = computed(() => state.value.tasks.find(item => item.id === selected.value))
 function groupName(id: string) {
   const group = state.value.groups.find(item => item.id === id)
   return group ? roomName(group) : id
 }
 function open(id: string) {
+  if (id !== selected.value) allSteps.value = false
   selected.value = id
   result.value = undefined
   void load(id ? () => post('task', {id}) : undefined)
@@ -38,9 +43,10 @@ async function cancel() {
     <button v-for="task in items" :key="task.id" class="task-row" @click="open(task.id)">
       <span class="task-main">
         <strong class="ellipsis">{{ task.summary || task.stage }}</strong>
+        <small v-if="task.issue" class="negative ellipsis">{{ task.issue }}</small>
         <small class="ellipsis">{{ stamp(task.time, !compact) }} · {{ task.stage }}{{ task.room ? ' · ' + groupName(task.room) : '' }}</small>
       </span>
-      <span v-if="!compact" class="task-model muted ellipsis">{{ task.model || '—' }}</span>
+      <span v-if="!compact" class="task-model muted ellipsis" :title="task.model">{{ task.model || '—' }}</span>
       <span class="mark" :class="task.status">{{ taskLabels[task.status] }}</span>
       <span class="task-time muted">{{ duration(task.duration_ms) }}</span>
       <ChevronRight/>
@@ -55,23 +61,32 @@ async function cancel() {
         <span class="muted">{{ stamp(result.task.time, true) }}</span>
       </div>
       <h3 class="preserve">{{ result.task.summary || result.task.stage }}</h3>
+      <div v-if="result.task.issue" class="callout error">{{ result.task.issue }}</div>
       <dl class="facts">
         <dt>任务编号</dt><dd>{{ result.task.id }}</dd>
         <dt v-if="result.task.room">所在群</dt><dd v-if="result.task.room">{{ groupName(result.task.room) }}</dd>
-        <dt v-if="result.task.model">模型</dt><dd v-if="result.task.model">{{ result.task.model }}</dd>
         <dt>当前阶段</dt><dd>{{ result.task.stage }}</dd>
-        <dt>总耗时</dt><dd>{{ duration(result.task.duration_ms) }}</dd>
-        <template v-if="result.task.first_answer_ms != null">
-          <dt>后台接收到首答提交</dt><dd>{{ duration(result.task.first_answer_ms) }}</dd>
-        </template>
+        <dt>记录跨度</dt><dd>{{ duration(result.task.duration_ms) }}</dd>
+        <dt>开始时间</dt><dd>{{ result.task.time.slice(0, 23).replace('T', ' ') }}</dd>
+        <dt>首答提交确认</dt><dd>{{ result.first_at?.slice(0, 23).replace('T', ' ') || '暂无可配对时间' }}</dd>
+        <dt>首答耗时</dt><dd>{{ result.task.first_answer_ms == null ? '未知' : duration(result.task.first_answer_ms) }}</dd>
       </dl>
-      <h3>处理过程</h3>
-      <p v-if="result.truncated" class="callout">记录较长，当前只显示部分处理步骤。</p>
+      <small>首答从后台收到消息计到首个实际答复提交确认。进度提醒单独记录，群友在微信收到的时间未知。</small>
+      <TaskEvidence :detail="result"/>
+      <div class="row between wrap">
+        <h3>处理过程</h3>
+        <button v-if="keySteps.length && keySteps.length < result.events.length" class="link"
+          :aria-expanded="allSteps" @click="allSteps = !allSteps">
+          {{ allSteps ? '只看关键步骤' : '查看全部 ' + result.events.length + ' 步' }}
+        </button>
+      </div>
       <ol v-if="result.events.length" class="timeline">
-        <li v-for="(event, index) in result.events" :key="index">
-          <div class="row between"><strong>{{ event.stage }}</strong><small>{{ stamp(event.time) }}</small></div>
+        <li v-for="(event, index) in visibleSteps" :key="index">
+          <div class="row between"><strong>{{ event.stage }}</strong><small>{{ event.time.slice(11, 23) }}</small></div>
           <p class="preserve">{{ event.message }}</p>
           <small v-if="event.duration_ms != null">本步用时 {{ duration(event.duration_ms) }}</small>
+          <small v-if="event.lock_wait_ms != null"> · 等待发送锁 {{ duration(event.lock_wait_ms) }}</small>
+          <small v-if="allSteps && event.kind"> · {{ event.kind }}</small>
         </li>
       </ol>
       <p v-else class="muted">当前任务没有分步记录。</p>

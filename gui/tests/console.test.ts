@@ -242,6 +242,102 @@ it('群学习进度保留每群游标与连续失败，修订和忘记各自绑�
   expect(calls('forget_memory')).toEqual([{action: 'forget_memory', room: roomId, id: 7}])
 })
 
+it('群人格展示生效文本，回退后仍能切回原版本，编辑只保存本群补充', async () => {
+  let version = 2
+  let revision = 8
+  const versions = [
+    {version: 2, text: '常聊天文', source: 'manual', created_at: fixtureTime},
+    {version: 1, text: '常聊棋局', source: 'legacy', created_at: fixtureTime},
+  ]
+  respond = data => {
+    if (data.action === 'change_room_persona') {
+      version = data.op === 'rollback' ? version - 1 : data.op === 'activate' ? Number(data.version) : version + 1
+      if (data.op === 'save') versions.unshift({version, text: String(data.text), source: 'manual', created_at: fixtureTime})
+      revision++
+      return {version}
+    }
+    const supplement = versions.find(v => v.version === version)?.text || ''
+    return {version, revision, versions, supplement, prompt: '<em>本群设定</em>' + supplement,
+      voice: '本群音色', name: '示例', spoken_name: '示例', creator: '小松', friend: '小枣', max_chars: 400}
+  }
+  await mount()
+  await click('人格与试聊')
+  expect(calls('room_persona')).toHaveLength(0)
+  await click('各群人格与历史版本')
+  expect(calls('room_persona')).toEqual([{action: 'room_persona', room: roomId}])
+  expect(page()).toContain('小松')
+  expect(page()).toContain('小枣')
+  expect(page()).toContain('来源未知')
+  expect(page()).toContain('<em>本群设定</em>常聊天文')
+  expect(document.querySelector('dialog em')).toBeNull()
+  await click('恢复上一版')
+  expect(calls('change_room_persona')).toHaveLength(0)
+  await click('确认切换')
+  expect(element<HTMLTextAreaElement>('#room-persona').value).toBe('常聊棋局')
+  await click('启用第 2 版')
+  await click('确认切换')
+  await enter('#room-persona', '爱看猎户座')
+  expect(button('恢复上一版').disabled).toBe(true)
+  await click('保存为新版本')
+  expect(page()).toContain('当前生效 · 第 3 版')
+  expect(calls('change_room_persona')).toEqual([
+    {action: 'change_room_persona', room: roomId, revision: 8, op: 'rollback'},
+    {action: 'change_room_persona', room: roomId, revision: 9, op: 'activate', version: 2},
+    {action: 'change_room_persona', room: roomId, revision: 10, op: 'save', text: '爱看猎户座'},
+  ])
+  expect(calls('save')).toHaveLength(0)
+})
+
+it('跨群切换时迟到的旧群人格不会替换新群草稿', async () => {
+  state.groups[1]!.enabled = true
+  let reply!: (body: Values) => void
+  const first = new Promise<Values>(resolve => { reply = resolve })
+  const base = {version: 0, revision: 0, prompt: '', max_chars: 400, versions: []}
+  respond = data => data.room === roomId ? first : {...base, supplement: '第二群'}
+  await mount()
+  await click('人格与试聊')
+  await click('各群人格与历史版本')
+  await enter('[aria-label="人格所属群"]', otherId)
+  await enter('#room-persona', '第二群新草稿')
+  reply({...base, supplement: '第一群'})
+  await settle()
+  expect(element<HTMLTextAreaElement>('#room-persona').value).toBe('第二群新草稿')
+  expect(element<HTMLSelectElement>('[aria-label="人格所属群"]').disabled).toBe(true)
+  await click('取消修改')
+  expect(element<HTMLTextAreaElement>('#room-persona').value).toBe('第二群')
+})
+
+it('按记忆版本查看来源、撤回修订和恢复已停用内容，不把原话带入保存请求', async () => {
+  const row = {id: 4, name: '小枣', status: 'active', revision: 3, kind: '人工确认', content: '喜欢草莓',
+    updated_at: fixtureTime}
+  respond = data => {
+    if (data.action === 'memories') return {items: [data.forgotten ? {...row, status: 'forgotten', revision: 5} : row]}
+    if (data.action === 'memory_detail') return data.page === 1 ? {
+      sources: [{kind: '群聊消息', message_id: 7, speaker: '群友甲', time: fixtureTime, text: '<b>群聊原话</b>'}],
+      edits: [{action: 'correct', previous: '喜欢苹果', replacement: '喜欢草莓', edited_at: fixtureTime}],
+      more: true,
+    } : {sources: [{kind: '群聊消息', message_id: 2, time: fixtureTime, text: ''}], edits: [], more: false}
+    return {}
+  }
+  await mount()
+  await click('群聊记忆')
+  await click('查看记忆依据小枣')
+  expect(page()).toContain('<b>群聊原话</b>')
+  expect(document.querySelector('dialog b')).toBeNull()
+  await click('下一页')
+  expect(page()).toContain('当前无法查看这条原话')
+  await click('上一页')
+  await click('恢复这次修订前的内容')
+  expect(calls('edit_memory')).toHaveLength(0)
+  await click('确认恢复')
+  expect(calls('edit_memory')).toEqual([{action: 'edit_memory', room: roomId, id: 4, revision: 3, content: '喜欢苹果'}])
+  await enter('[aria-label="记忆状态"]', 'true')
+  await click('恢复记忆小枣')
+  expect(calls('restore_memory')).toHaveLength(0)
+  await click('确认恢复')
+  expect(calls('restore_memory')).toEqual([{action: 'restore_memory', room: roomId, id: 4, revision: 5}])
+})
+
 it('试聊只向 chat 提交试聊历史，按纯文本展示答复', async () => {
   respond = () => ({reply: '<em>离线答复</em>', latency_ms: 20, model: 'offline-fixture'})
   await mount()
@@ -459,7 +555,7 @@ it('任务筛选支持后台提供的群名称，截断明细保留说明', asyn
   await enter('[aria-label="任务所在群"]', '测试一群')
   element('.task-row').click()
   await settle()
-  expect(page()).toContain('当前只显示部分处理步骤')
+  expect(page()).toContain('当前记录不完整，下方只统计已读取的步骤')
 })
 
 it('主题随桌面偏好保存并同步更新，不替换正在编辑的配置', async () => {
@@ -656,4 +752,42 @@ it('评审进度核对包内全部编号、选项和真实日期，允许题目�
   for (const changes of [...bad, {votes: [{...row, choice: 'unknown'}]}, {key: 'test'}]) {
     expect(() => readProgress(JSON.stringify({...report, ...changes}), items)).toThrow()
   }
+})
+
+it('任务按实际回执分段，缺失用量和缓存命中为零分开显示', async () => {
+  state.metrics.tokens = null
+  state.metrics.usage = {}
+  const time = '2026-01-01T12:00:00.001+08:00'
+  const task = {...state.tasks[0]!, time, status: 'success', first_answer_ms: 1210}
+  respond = () => ({
+    task, first_at: '2026-01-01T12:00:01.211+08:00',
+    timing: [{name: '模型调用', duration_ms: 980}, {name: '未定位', duration_ms: 230}],
+    models: [
+      {time, requested: 'model-one', actual: null, purpose: '理解问题', status: '请求超时', duration_ms: 600,
+        input_tokens: null, output_tokens: null, cache_read_tokens: null, cache_write_tokens: null},
+      {time, requested: 'model-two', actual: 'model-two', purpose: '生成答复', status: '已返回', duration_ms: 380,
+        input_tokens: 101, output_tokens: 22, cache_read_tokens: 0, cache_write_tokens: null},
+    ],
+    usage: {input_tokens: {reports: 1, tokens: 101}, cache_read_tokens: {reports: 1, tokens: 0}},
+    tools: [
+      {time, name: '联网搜索', result: '已取得结果', cached: false, duration_ms: 40},
+      {time, name: '联网搜索', result: '已复用缓存', cached: true, duration_ms: null},
+    ],
+    events: [
+      {time, stage: '消息交付', message: '进度提醒', key_step: true},
+      {time, stage: '插件处理', message: '次要步骤', key_step: false},
+    ],
+  })
+  await mount()
+  expect(element('.numbers').textContent).toContain('模型用量未知')
+  await click('任务与诊断')
+  element('.task-row').click()
+  await settle()
+  const sheet = () => element('dialog').textContent
+  for (const text of ['首答提交确认', '12:00:01.211', '未定位', '230 毫秒', '模型调用 · 2 次尝试',
+    '工具调用 · 1 次尝试', '已复用缓存', '已取得结果', '实际模型未知', '请求超时',
+    '读取缓存 0', '写入缓存 未知', '1/2 次上报']) expect(sheet()).toContain(text)
+  expect(sheet()).not.toContain('次要步骤')
+  await click('查看全部 2 步')
+  expect(sheet()).toContain('次要步骤')
 })

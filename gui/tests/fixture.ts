@@ -58,6 +58,7 @@ export function makeState(overrides: Partial<State> = {}): State {
     }],
     logs: [{time: fixtureTime, level: 'INFO', message: '离线测试记录'}],
     metrics: {messages: 12, replies: 10, tokens: 200, p50_ms: 3400, p95_ms: 7800,
+      model_attempts: 2, usage: {input_tokens: {tokens: 150, reports: 2}, output_tokens: {tokens: 50, reports: 2}},
       untimed: 0, coarse: 0, partial: 0, status: 0, unknown: 0, repeat: 0, usage_missing: 0,
       paired: 10, unpaired: 2, progress: 3, source: '后台接收至首个实际答复提交确认', notice: '',
       trend: Array.from({length: 24}, (_, hour) => ({

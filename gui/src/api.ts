@@ -52,6 +52,7 @@ export type Task = {
   room: string
   summary: string
   model?: string
+  issue?: string | null
   cancellable?: boolean
 }
 
@@ -77,7 +78,9 @@ export type State = {
   metrics: {
     messages: number
     replies: number
-    tokens: number
+    tokens: number | null
+    usage: Usage
+    model_attempts: number
     p50_ms: number | null
     p95_ms: number | null
     paired: number
@@ -118,11 +121,40 @@ export type State = {
 }
 
 export type ChatLine = {role: 'user' | 'assistant'; content: string}
-export type Memory = {id: number; name: string; content: string; kind: string; updated_at: string; status: string}
+export type Memory = {
+  id: number; name: string; content: string; kind: string; updated_at: string; status: string; revision: number
+}
+export type MemoryDetail = {
+  sources: {kind: string; time: string; message_id: number | null; speaker: string; text: string}[]
+  edits: {action: string; edited_at: string; previous: string; replacement: string}[]
+  more: boolean
+}
+type MemoryRef = {room: string; id: number; revision: number}
+export type RoomPersona = {
+  version: number; revision: number; name: string; spoken_name: string; voice: string
+  creator: string; friend: string; prompt: string; supplement: string; max_chars: number
+  versions: {version: number; text: string; created_at: string; source: string}[]
+}
+export type PersonaChange = {op: 'save'; text: string} | {op: 'activate'; version: number} | {op: 'rollback'}
 export type Person = {id: number; name: string; aliases: string[]; wxid: string; relation: string}
 export type Relation = 'creator' | 'friend' | 'clear_creator' | 'clear_friend'
 export type FileItem = {name: string; type: string; path: string; available: boolean; size: number}
-export type TaskDetail = {task: Task; events: {time: string; stage: string; message: string; duration_ms?: number}[]; truncated: boolean}
+export type TokenKind = 'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cache_write_tokens'
+export type Usage = Partial<Record<TokenKind, {tokens: number; reports: number}>>
+export type TaskDetail = {
+  task: Task
+  events: {time: string; stage: string; kind?: string; key_step?: boolean; message: string;
+    duration_ms?: number; lock_wait_ms?: number}[]
+  truncated: boolean
+  incomplete: boolean
+  pending_write: boolean
+  first_at: string | null
+  timing: {name: string; duration_ms: number}[]
+  usage: Usage
+  models: (Record<TokenKind, number | null> & {time: string; requested: string | null; actual: string | null;
+    purpose: string; status: string; duration_ms: number | null})[]
+  tools: {time: string; name: string; result: string; cached: boolean; duration_ms: number | null}[]
+}
 export type ModelCall = {model: string; latency_ms: number}
 
 type Inputs = {
@@ -138,9 +170,13 @@ type Inputs = {
   }
   install: {path: string; trusted: true; name?: string}
   chat: {text: string; history: ChatLine[]}
-  memories: {room: string; query?: string; limit?: number}
-  edit_memory: {room: string; id: number; content: string}
-  forget_memory: {room: string; id: number}
+  room_persona: {room: string}
+  change_room_persona: {room: string; revision: number} & PersonaChange
+  memories: {room: string; query?: string; limit?: number; forgotten?: boolean}
+  memory_detail: MemoryRef & {page: number}
+  edit_memory: MemoryRef & {content: string}
+  forget_memory: MemoryRef
+  restore_memory: MemoryRef
   people: {room: string; query?: string}
   person: {room: string} & (
     {op: 'bind'; wxid: string; name: string} |
@@ -160,6 +196,9 @@ type Outputs = {
   test_model: ModelCall
   chat: ModelCall & {reply: string}
   memories: {items: Memory[]}
+  memory_detail: MemoryDetail
+  room_persona: RoomPersona
+  change_room_persona: {version: number}
   people: {items: Person[]}
   task: TaskDetail
   media: {items: FileItem[]}
