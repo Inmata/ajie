@@ -30,7 +30,8 @@ class ImageProviderTests(TestCase):
         self.addCleanup(self.members.close)
         self.models = case.root / "llm_config.json"
         self.models.write_text("{}", encoding="utf-8")
-        case.store.save({"ajie_version": 1, "plugins": {"image_generation": {"enabled": True}}})
+        case.store.save({"ajie_version": 1, "history_enabled": self.members.history_enabled,
+                         "plugins": {"image_generation": {"enabled": True}}})
         self.manager = PluginManager(case.official, case.store, case.manager.service,
                                      {"text.receive", "group.image.send"}, member_store=self.members)
         self.addCleanup(self.manager.shutdown)
