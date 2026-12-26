@@ -1,4 +1,3 @@
-import os
 import socket
 import threading
 import unittest
@@ -16,7 +15,7 @@ class ClosingHandler(BaseHTTPRequestHandler):
 
 class ChatFailureProperties(unittest.TestCase):
     def test_disconnected_model_request_and_expired_model_request_are_distinct(self):
-        self.enterContext(patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}))
+        self.enterContext(patch("urllib.request.proxy_bypass", return_value=True))
         for timeout in (False, True):
             with self.subTest(timeout=timeout):
                 if timeout:

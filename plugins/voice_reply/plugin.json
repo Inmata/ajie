@@ -1,0 +1,24 @@
+{
+  "name": "voice_reply",
+  "api": "v1",
+  "version": "1.0.0-rc.1",
+  "author": "Inmata",
+  "description": "朗读指定文字、切换群音色，并按成员设置发送语音。",
+  "default_enabled": false,
+  "provides": [
+    "media.voice"
+  ],
+  "requires": [
+    "voice.send"
+  ],
+  "options": {},
+  "commands": {
+    "/语音": "朗读原文",
+    "/音色": "查看本群音色",
+    "/语音回复": "查看固定语音成员"
+  },
+  "admin_commands": {
+    "/音色": "切换本群音色",
+    "/语音回复": "为指定成员开启或关闭语音回复"
+  }
+}

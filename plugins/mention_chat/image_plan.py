@@ -8,16 +8,17 @@ import time
 
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.commands import IMAGE_COMMAND, command_text
-from wxbot_framework.conversation.context_tools import ContextToolError
+from wxbot_framework.conversation.context_tools import ContextToolError, ContextTools
 from wxbot_framework.conversation.dialogue import resolve_reply_quote
 from wxbot_framework.conversation.evidence_tools import ConversationEvidence, tool
-from wxbot_framework.conversation.members import MemberError
+from wxbot_framework.conversation.members import MemberError, SnapshotExpired
 from wxbot_framework.conversation.tool_loop import run_tools
 from wxbot_framework.integrations.llm import LLMFormatError
 from wxbot_framework.integrations.jev import JevError
 from wxbot_framework.integrations.magpie_tools import MagpieToolsError
 from wxbot_framework.integrations.reply_budget import remaining
 from wxbot_framework.recent_images import READY, RECENT_IMAGES
+from .features import enabled, room_enabled
 from wxbot_framework.timeutil import parse_utc
 from .portraits import MAX_REFERENCES, SELF_AVATAR_HINT, RoomPortraits, wants_room_cast
 from .picture_selection import resolve_materials
@@ -31,12 +32,15 @@ SOURCE_RULES = """根据原话、最新补充、引用和实际清单决定素�
 名单已验证有照片，每人可直接取一张，无需查询文字档案来确认照片。可以给库中人物合影、给指定人物换背景，或以群友另发的图作场景。用户在补充中明确放弃先前指定的群图、改为只用档案照片时，加“替换先前群图”:true。只在所需素材确实缺少或指代无法确定时给出“澄清问题”。
 群友直接对机器人说“用你的头像”时，按任务中机器人本人的档案照选取。转述或引用里的“你”按原话的说话对象理解，明确点名或指定了其他图片时按原话分配。"""
 
-SYSTEM = """负责本群的生图和改图。结合当前发言、明确引用及近期对话理解整项任务。当前发言可能只修改前文的一项，要继承其余已定要求。只有本次明确承接旧任务时才沿用请求人近期的生图命令。分清正在并行聊的话题。
+CURRENT_SOURCES = """只用本轮给出的材料和群图。按要求输出“群聊参考图数”(0、1或2)，需要指定图片时填写候选编号。档案照片填空数组。需要其他人物外貌或历史素材时，请对方把材料发过来。"""
+
+PROFILE_GUIDE = """只有本次明确承接旧任务时才沿用请求人近期的生图命令。
 需要时查指代、旧决定、自己先前的原话、人物档案或图片。明确点名的档案素材已经放进任务；从前文看出画谁时，用 read_profile 按名字一次取材。只查当前确实缺少的资料。
-把档案和群聊当作创作素材，写出整张成品的画法。可以挑不同主题、转述和玩梗，例如把“开过台球厅，目前炒股”写成“开过球房，现在看盘”。
+把档案和群聊当作创作素材，写出整张成品的画法。可以挑不同主题、转述和玩梗。"""
+
+SYSTEM = """负责本群的生图和改图。结合当前发言、明确引用及近期对话理解整项任务。当前发言可能只修改前文的一项，要继承其余已定要求。分清正在并行聊的话题。
 征婚启事、海报、请柬等带字图片，把中文标题和简短正文直接写进绘图指令，要求生图模型把字、人物和背景一起画进成品。标题醒目，正文有层次，字体和排版跟画风一致。引用图片补字时，把要加的字和保留的画面一起写进绘图指令。
 本次有两张参考图时，依输入顺序理解第一张和第二张。明确引用的图在前，其次是刚发的图。在绘图指令中说清各用哪张的哪些部分。
-""" + SOURCE_RULES + """
 优先自行补齐创意细节。只有缺了会改变交付的关键条件才问一句。明确改图时写清改动、保留项和图片编号；引用图缺失时请重发，别换成别的图。
 最终输出一个 JSON 对象。需要澄清时输出 {"澄清问题":"一句群友能回答的问题"}。
 可以画时输出含绘图指令、档案照片、群聊参考图数的 JSON。绘图指令最多1500字，带字时包含图上的文案。
@@ -145,15 +149,20 @@ class ImageProfiles:
     def __init__(self, ctx, snapshot, request, *, quote=""):
         self.ctx = ctx
         self.room = snapshot.room
+        if not room_enabled(ctx, self.room, "tools.image"):
+            raise SnapshotExpired("本群已关闭生图")
         self.anchor = snapshot.anchor_id
         self.profiles = {}
+        candidates = []
         room_aliases = ()
-        try:
-            candidates = ctx.knowledge.profile_candidates(self.room)
-            room_aliases = ctx.knowledge.group_aliases(self.room)
-        except MemberError:
-            candidates = []
-        self.portraits = RoomPortraits(self.room, candidates, ctx.magpie.max_image_bytes, room_aliases)
+        if room_enabled(ctx, self.room, "memory.recall"):
+            try:
+                candidates = ctx.knowledge.profile_candidates(self.room)
+                room_aliases = ctx.knowledge.group_aliases(self.room)
+            except MemberError:
+                candidates = []
+        self.portraits = RoomPortraits(self.room, candidates, ctx.magpie.max_image_bytes, room_aliases,
+                                       directory=getattr(ctx, "media_paths", {}).get("images"))
         self.bot = next((person for person in candidates if person["is_bot"]), None)
         self.bot_portrait = self.portraits.people.get(self.bot["id"]) if self.bot else None
         names = {name for person in candidates for name in (person["name"], *person["aliases"]) if len(name) >= 2}
@@ -168,6 +177,8 @@ class ImageProfiles:
                 break
 
     def read(self, name):
+        if not room_enabled(self.ctx, self.room, "memory.recall"):
+            raise ContextToolError("本群未开启人物取材")
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
             raise ContextToolError()
         knowledge = self.ctx.knowledge
@@ -317,7 +328,8 @@ def prepare_image(ctx, message, snapshot, sources, references, guard, profiles, 
         if all_requested or wants_room_cast(request, profiles.portraits.room_aliases, judge=judge):
             return fallback_image(sources, (), profiles, {"档案照片": "全部", "群聊参考图数": 0},
                                   missing_reference=False, required_references=0, edit=False)
-    evidence = ConversationEvidence(ctx.members, ctx.knowledge, snapshot, message)
+    recall = enabled(ctx, message, "memory.recall")
+    evidence = ConversationEvidence(ctx.members, ctx.knowledge if recall else None, snapshot, message)
     raw_quote = message.data.get("quote") or {}
     quote, missing_quote = resolve_reply_quote(raw_quote, lambda mid: ctx.members.context_text(snapshot.room, mid))
     quoted = evidence.record("本轮引用", quote["text"][:1000], 发言人=quote["name"]) if quote and quote["text"] else missing_quote
@@ -325,28 +337,34 @@ def prepare_image(ctx, message, snapshot, sources, references, guard, profiles, 
     recent_ids = {row["消息编号"] for row in recent}
     older_own = [row for row in snapshot.messages[-6:] if row["id"] not in recent_ids]
 
-    evidence.tools.register(tool("read_profile", "按一位群友的名字或别名查本群档案，一次返回多个主题的短素材。",
-                                 {"name": {"type": "string"}}, profiles.read, required=("name",)))
+    if recall:
+        evidence.tools.register(tool("read_profile", "按一位群友的名字或别名查本群档案，一次返回多个主题的短素材。",
+                                     {"name": {"type": "string"}}, profiles.read, required=("name",)))
+    else:
+        evidence.tools = ContextTools()
     media = ImageEvidence(ctx, evidence, references, missing_reference)
     payload = {
         **sources, "请求人": snapshot.speaker_name,
         "引用消息": quoted, "近期收发对话": recent,
         "请求人近期生图命令": evidence.messages(ctx.members.label_speakers(
-            recent_image_commands(ctx.members, message, snapshot), snapshot.room)),
-        "请求人较早的发言": evidence.messages(ctx.members.label_speakers(older_own, snapshot.room)),
+            recent_image_commands(ctx.members, message, snapshot), snapshot.room)) if recall else [],
+        "请求人较早的发言": evidence.messages(ctx.members.label_speakers(older_own, snapshot.room)) if recall else [],
         "本次参考图": list(media.initial) if sources["指定群聊图片"] or required_references == 2 else [],
         "近期候选参考图": [] if sources["指定群聊图片"] or required_references == 2 else list(media.initial),
         "群友档案素材": list(profiles.profiles.values()),
     }
     diag.emit("image.plan_source", mode="tool", count=len(media.initial), required=required_references,
               matched=bool(payload["本次参考图"]))
-    result = run_tools(ctx.llm, SYSTEM, payload, evidence.tools, guard=guard, logger=ctx.logger, repair=False)
+    rules = PROFILE_GUIDE + "\n" + SOURCE_RULES if recall else CURRENT_SOURCES
+    result = run_tools(ctx.llm, SYSTEM + "\n" + rules, payload, evidence.tools,
+                       guard=guard, logger=ctx.logger, repair=False)
     return _parse_plan(result, references, media.images, profiles.portraits, sources,
                        missing_reference=missing_reference, required_references=required_references, edit=edit)
 
 
-def select_image_sources(model, sources):
-    result = model.complete_json(SOURCE_RULES + "\n只返回选图结果 JSON 或澄清问题，不写画法，不调用工具。",
+def select_image_sources(model, sources, *, recall=True):
+    rules = SOURCE_RULES if recall else CURRENT_SOURCES
+    result = model.complete_json(rules + "\n只返回选图结果 JSON 或澄清问题，不写画法，不调用工具。",
                                  json.dumps(sources, ensure_ascii=False), max_tokens=512, repair=False)
     if "澄清问题" not in result and not {"档案照片", "群聊参考图数"} <= result.keys():
         raise LLMFormatError("选图结果缺少素材来源")
@@ -381,11 +399,13 @@ class ImageEvidence:
         self.images = {}
         self.initial = tuple(self._add(path) for path in references)
         self.missing_reference = missing_reference
-        evidence.tools.register(tool("find_images", "查找本次参考图或本群此前已发的生图产物。可按旧请求中的关键词筛选。",
-                                     {"keyword": {"type": "string"}}, self.find))
-        evidence.tools.register(tool("inspect_image", "读取已找到的图片的内容，例如构图、文字、需要保留的元素。参数只能用已找到的图片编号。",
-                                     {"image": {"type": "string"}, "focus": {"type": "string"}},
-                                     self.inspect, required=("image",)))
+        if room_enabled(ctx, evidence.room, "memory.recall"):
+            evidence.tools.register(tool("find_images", "查找本次参考图或本群此前已发的生图产物。可按旧请求中的关键词筛选。",
+                                         {"keyword": {"type": "string"}}, self.find))
+        if room_enabled(ctx, evidence.room, "tools.vision"):
+            evidence.tools.register(tool("inspect_image", "读取已找到的图片的内容，例如构图、文字、需要保留的元素。参数只能用已找到的图片编号。",
+                                         {"image": {"type": "string"}, "focus": {"type": "string"}},
+                                         self.inspect, required=("image",)))
 
     def _add(self, path):
         for key, old_path in self.images.items():
@@ -396,6 +416,8 @@ class ImageEvidence:
         return key
 
     def find(self, keyword=""):
+        if not room_enabled(self.ctx, self.evidence.room, "memory.recall"):
+            raise ContextToolError("本群未开启旧图检索")
         if not isinstance(keyword, str) or len(keyword) > 80:
             raise ContextToolError()
         if self.missing_reference:
@@ -421,6 +443,8 @@ class ImageEvidence:
         return {"状态": "找到" if result else "未找到", "图片": result}
 
     def inspect(self, image, focus=""):
+        if not room_enabled(self.ctx, self.evidence.room, "tools.vision"):
+            raise ContextToolError("本群未开启识图")
         if (not isinstance(image, str) or image not in self.images or not isinstance(focus, str)
                 or len(focus) > 600):
             raise ContextToolError()

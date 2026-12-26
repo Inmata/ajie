@@ -9,11 +9,13 @@ from pathlib import Path
 
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.integrations.media_evidence import locator
+from wxbot_framework.integrations.media_resources import song_entries
 from wxbot_framework.conversation.mention_tools import _within
 from wxbot_framework.conversation.reply_voice import reply_in_voice, write_reply
 from wxbot_framework.conversation.tool_router import ActionDecision
 from wxbot_framework.integrations.llm import LLMError
 from wxbot_framework.integrations.voice_encode import song_voice_clip
+from .features import enabled
 
 
 SONG_CAPABILITY = ("群聊点歌播放正式曲库里预先录好的歌曲片段。默认清唱；想听人声加伴奏，可以说“带伴奏唱《歌名》”"
@@ -279,28 +281,22 @@ class Songbook:
             return False
 
     def catalog(self):
-        songs = json.loads((self.directory / "曲库.json").read_text("utf-8-sig"))["songs"]
-        if not isinstance(songs, list):
-            raise ValueError("曲库缺少歌曲列表")
+        songs = song_entries(self.directory)
         result = []
         catalog_ref = diag.new_ref() if diag.active() and diag.current_scope() else None
         for row in songs:
-            title, artist, audio = row["title"], row["artist"], row["audio"]
-            version, aliases = row.get("version", ""), row.get("aliases", [])
-            if (not all(isinstance(s, str) and s.strip() for s in (title, artist, audio))
-                    or not isinstance(version, str) or not isinstance(aliases, list)
-                    or not all(isinstance(s, str) for s in aliases)):
-                raise ValueError("曲库条目不完整")
-            title, version = title_version(title, version)
-            vocal = row.get("vocalAudio")
-            result.append(Song(title, artist, version, tuple(aliases), self.directory / audio,
-                               self.directory / vocal if vocal else None, catalog_ref=catalog_ref, ordinal=len(result)))
+            title, version = title_version(row["title"], row.get("version", ""))
+            result.append(Song(title, row["artist"], version, tuple(row.get("aliases", ())), row["audio"],
+                               row.get("vocalAudio") or None, catalog_ref=catalog_ref, ordinal=len(result)))
         if catalog_ref:
             diag.emit("song.catalog", subject=catalog_ref, count=len(result), limit=_TRACE_ROWS,
                       truncated=len(result) > _TRACE_ROWS)
         return result
 
     def respond(self, message, ctx, action, guard, send_guard, stopped):
+        if not enabled(ctx, message, "media.song"):
+            return ""
+
         def reply(intent, facts, *, verbatim=()):
             text = write_reply(ctx, message, intent=intent, facts=facts, verbatim=verbatim, delivery_guard=guard,
                                timeout=SONG_TARGET_SECONDS)
@@ -398,6 +394,8 @@ class Songbook:
                       bytes=len(clip) if isinstance(clip, bytes) else None)
             transcript = "唱了" + label(song.title, song.artist, song.version)
             transcript += "（清唱）" if action.a_cappella else "（带伴奏）"
+            if not enabled(ctx, message, "media.song"):
+                return ""
             submitted = ctx.reply_voice(message, clip, transcript=transcript, delivery_guard=send_guard)
             diag.emit("song.submit", subject=clip_ref, parent=catalog, submitted=bool(submitted))
             ctx.logger.info("点歌原生语音：曲名=%s 提交=%s", song.title, submitted)
@@ -427,6 +425,8 @@ class Songbook:
         return "added" if added else "existing"
 
     def show_wishes(self, message, ctx):
+        if not enabled(ctx, message, "media.song"):
+            return
         if not ctx.members.is_admin(message.sender_id):
             ctx.reply(message, "想听清单由管理员查看。想听哪首可以直接叫我唱。")
             return

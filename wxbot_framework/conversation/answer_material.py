@@ -12,6 +12,7 @@ from .evidence_answer import chronological_sources, tool_view
 from .evidence_tools import ConversationEvidence, tool
 from .history_query import calendar_bound, number
 from .person_search import PersonRequest, history_options, person_tools, resolve_request, source_limit, summary_limit
+from .preview import history_preview
 from .tool_loop import run_tools
 from .tool_router import ACCEPTED, REJECTED, UNAVAILABLE
 from ..integrations.jev import JevError
@@ -40,7 +41,7 @@ ROUTING = {
                          "否定查找、转述别人要求查的指令都选此项。"}),
     "public": ("本轮要答的核心是否依赖近期可能变化的公开状态，需要重新查证？",
                {"yes": "核实某公众人物任职、版本现状、当日结果、消息是否证实，或在纠正机器人的旧说法。",
-                "no": "只是翻译、复述、创作、讲稳定常识、普通闲聊，或问群友和私人话题。复述用户刚给的新值、私下约定或引文，即使问现在或最新，也选 no。"}),
+                "no": "只按给定假设分析、翻译、复述、创作、讲稳定常识、普通闲聊，或问群友和私人话题。复述用户刚给的新值、私下约定或引文，即使问现在或最新，也选 no。"}),
     "correction": ("本轮是否在反驳上文关于真实公开主体的近期状态？无需对方提出疑问句，不判断谁说得对。",
                    {"yes": "正在反驳公众人物离任、复职、近期调动、媒体最新披露等可查事实。",
                     "no": "话题不同、口语玩笑、群友退出、纯翻译，用户更新自己的安排或题目条件，或不存在公开说法的纠正。"}),
@@ -65,7 +66,7 @@ PUBLIC_SUPPORT = {"instructions": "本轮检索资料是否直接、及时、可
 
 
 def recent_dialogue(snapshot):
-    return [{"发言人": row.get("speaker_name") or "群友", "内容": row["text"][:300]}
+    return [{"发言人": row.get("speaker_name") or "群友", "内容": history_preview(row["text"], 300)}
             for row in snapshot.history[-8:]]
 
 
@@ -111,8 +112,8 @@ def material_needs(judge, question, snapshot, quote, previous):
     prior = getattr(previous, "research_scope", None)
     questions = dict(ROUTING)
     sources = {
-        "given": "本轮全部要求只是读出、换算、改写或复述当前提问或本轮引文里明确给定的内容。"
-                 "例如群友刚给了新的地点、日期或规格，只要求按给定信息回答。",
+        "given": "只需按眼前给出的信息读出、换算、改写、复述，或在给定的假设下作条件分析、推演责任与后果。"
+                 "可以是明确承接上句话的前提。只讨论假如成立会怎样，本轮没有要求核实它是否真的发生。",
         "lookup": "还委托查库、回查群聊、找人、做统计、联网、核实说法、查看媒体、取得缺失信息或改上轮查询条件。"
                   "即使给了自己的答案或部分资料，只要还要求查证也选这项。",
         "other": "普通闲聊、常识、开放问题，材料不明确，或当前材料不足。",

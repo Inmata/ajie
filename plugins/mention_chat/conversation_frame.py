@@ -9,6 +9,7 @@ from threading import Lock
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.conversation import foreground_trace as trace
 from wxbot_framework.conversation.outbound import native_key
+from wxbot_framework.conversation.preview import history_preview
 from wxbot_framework.conversation.authorship import local_quote
 from .direct_address import Address
 from wxbot_framework.recent_images import QuotedImage
@@ -51,9 +52,9 @@ class Plan:
     image_text: str = ""
 
 
-def _public(t):
+def _public(t, *, limit=190):
     # Metadata never includes real account IDs; strip accidental literal wxids from the bounded excerpt too.
-    return re.sub(r"wxid_[A-Za-z0-9_-]+", "[成员]", str(t or ""))[:190]
+    return history_preview(re.sub(r"wxid_[A-Za-z0-9_-]+", "[成员]", str(t or "")), limit)
 
 def _safe(row, session, anchor):
     return (row.get("session_id")==session and 0 < row.get("id",0) < anchor
@@ -153,7 +154,7 @@ def build_scene(members, message, snapshot, text, source, aliases=(), *, quoted_
         row=rows[int(record["编号"])];parent=lookup.get(row.get("reply_to"))
         if parent:
             record["在回谁"]=parent["显示称呼"] or parent["发言人"]
-            record["承接前话"]=parent["原话"][:95]
+            record["承接前话"]=_public(rows[row["reply_to"]]["text"], limit=95)
         named=[name for name in target_names if name and ("@"+name) in row["text"]]
         if named:record["明确点名"]=named
     state["机器人此前确实交付的轮次"]=[

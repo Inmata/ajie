@@ -1,7 +1,17 @@
 {
   "api": "v1",
   "author": "Inmata",
-  "description": "人物档案、记忆查询、维护者纠错与群指令帮助",
-  "requires": ["group.text.receive", "group.text.send"],
-  "services": ["llm"]
+  "description": "人物档案、记忆查询与命令纠错建议",
+  "requires": [
+    "group.text.receive",
+    "group.text.send"
+  ],
+  "services": [
+    "llm"
+  ],
+  "commands": {
+    "/档案": "输入昵称或本群，查看档案",
+    "/记忆": "按关键词查找长期知识"
+  },
+  "version": "1.0.0-rc.1"
 }

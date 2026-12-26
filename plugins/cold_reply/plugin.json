@@ -1,0 +1,17 @@
+{
+  "name": "cold_reply",
+  "api": "v1",
+  "version": "1.0.0-rc.1",
+  "author": "Inmata",
+  "description": "由维护者为指定成员设置一段冷处理时间。",
+  "default_enabled": false,
+  "provides": [
+    "chat.cold"
+  ],
+  "requires": [],
+  "options": {},
+  "admin_commands": {
+    "/冷处理": "设置成员与时长，0m 提前解除",
+    "/冷处理列表": "查看当前状态"
+  }
+}

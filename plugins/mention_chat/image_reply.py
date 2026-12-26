@@ -25,6 +25,7 @@ from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget
 from wxbot_framework.messaging.mentions import addressed_elsewhere, strip_at_labels
 from wxbot_framework.messaging.message import IdentifiedSubmission
 from wxbot_framework.messaging.text_receipts import PendingText
+from .features import enabled
 from wxbot_framework.recent_images import ImageRecord, QuotedImage, RECENT_IMAGES, READY
 from . import image_choice
 from .image_choice import ImageChoice
@@ -221,7 +222,7 @@ class ImageReply:
         self._status = None
 
     def _notify(self, job, message, ctx, facts, *, stages, question=None, receipt_deadline=None, once=False,
-                choice_question=None):
+                choice_question=None, final=False):
         if diag.active() and diag.current_scope():
             _trace_related("image.notice", job, stage=job.stage,
                       role="progress" if receipt_deadline is not None else "status")
@@ -276,8 +277,14 @@ class ImageReply:
                     elif isinstance(result, PendingText):
                         job.feedback_receipt = result
 
-        self._status.submit(message, ctx, facts, personality=job.personality, guard=guard,
-                            question=question, receipt_deadline=receipt_deadline, send_status=send_status)
+        recent = ()
+        if receipt_deadline is not None:
+            from wxbot_framework.conversation.status_replies import recent_wording
+            recent = recent_wording(job.snapshot)
+            question = job.prompt
+        self._status.submit(message, ctx, facts, personality=job.personality, guard=guard, question=question,
+                            receipt_deadline=receipt_deadline, send_status=send_status, final=final, recent=recent,
+                            source_id=ctx.members.message_id(message))
 
     def _sync_observed(self,job):
         # Send guards take the member/DB lock before the image lock. Never call SQLite
@@ -323,6 +330,8 @@ class ImageReply:
             return None
 
     def status(self, message, ctx, text, *, known_job=None, read_only=False):
+        if not enabled(ctx, message, "tools.image"):
+            return False
         member = message.session_id, message.chat_id, message.sender_id
         with self._lock:
             job = self._jobs.get(member)
@@ -714,7 +723,7 @@ class ImageReply:
         return True
 
     def followup(self, message, ctx, text, *, addressed=False, can_revise=False, cold=None):
-        if message.is_self or not text or len(text) > 2000:
+        if not enabled(ctx, message, "tools.image") or message.is_self or not text or len(text) > 2000:
             return False
         key = message.session_id, message.chat_id, message.sender_id
         with self._lock:
@@ -809,7 +818,7 @@ class ImageReply:
         return True
 
     def portrait_upload(self, message, ctx, *, cold=None):
-        if message.is_self or message.image_status != READY:
+        if not enabled(ctx, message, "tools.image") or message.is_self or message.image_status != READY:
             return
         with self._lock:
             job = self._jobs.get(turn_key(message))
@@ -856,7 +865,8 @@ class ImageReply:
     def request(self, message, ctx, prompt, *, mode="command", cold=None, prior=None, supplement="", previous_prompt="",
                 edit_job=None, portrait_answer=None, raw_create=False, recovery_epoch=None, recovery_refs=(),
                 image_quote=None, waiting_question=None):
-        if message.is_self or self.stopped.is_set() or (cold is not None and cold.active(message)):
+        if (not enabled(ctx, message, "tools.image") or message.is_self or self.stopped.is_set()
+                or cold is not None and cold.active(message)):
             return
         try:
             snapshot = ctx.members.conversation_snapshot(message)
@@ -877,7 +887,8 @@ class ImageReply:
         @contextmanager
         def guard():
             with ctx.response_guard(snapshot, personality):
-                if (self.stopped.is_set() or (cold is not None and cold.active(message)) or
+                if (self.stopped.is_set() or not enabled(ctx, message, "tools.image") or
+                    (cold is not None and cold.active(message)) or
                     (callable(current) and not current(message.chat_id,accepted_epoch,refs,
                                                         strict=bool(job and job.read_recovered),
                                                         incomplete=bool(job and job.references)))):
@@ -1115,7 +1126,7 @@ class ImageReply:
         if tracing:
             diag.emit("image.queued", subject=trace_ref, parent=parent,
                       revision=len(revisions), role="revision" if prior else "new")
-        if prior is None and not (current_image is not None and missing_reference):
+        if prior is None and not missing_reference and len(references) >= required_references:
             receipt_deadline = message.received_at + RECEIPT_SECONDS
             if queued:
                 self._notify(job, message, ctx, {"生图受理": "已接单，前面还有生图任务"}, stages=("queued",),
@@ -1174,15 +1185,15 @@ class ImageReply:
                 job.failure = "这次未能整理好绘图要求，未提交图片生成；可以重新发起生图"
             elif isinstance(error, TimeoutError):
                 job.failure = "等待生图超时，已停止等待；远端结果未知" if job.task_id else "等待超时，未取到图片"
+            elif isinstance(error, (MagpieToolsUnavailableError, LLMConnectionError)):
+                job.failure = "生图服务连接失败或超时，这次没有拿到图片，远端结果未知"
             elif job.stage == "reference":
                 job.failure = "参考图下载未完成；可重发原图后引用"
             else:
                 job.failure = "生图服务出错，未取到图片"
             job.stage = ("delivery_unknown" if job.stage == "sending" else
                          "expired" if isinstance(error, TimeoutError) else "failed")
-            unavailable = (TimeoutError, LLMConnectionError, MagpieToolsUnavailableError)
-            if not isinstance(error, unavailable) and not isinstance(error.__cause__, unavailable):
-                self._notify(job, job.message, job.ctx, {"结果": job.failure}, stages=(job.stage,))
+            self._notify(job, job.message, job.ctx, {"结果": job.failure}, stages=(job.stage,), final=True)
         finally:
             self._finish(job)
             diag.emit("image.worker_end", subject=job.trace_ref, stage=job.stage, revision=len(job.revisions))
@@ -1240,7 +1251,8 @@ class ImageReply:
                 selection = {}
                 if recover_sources:
                     try:
-                        selection = _within(lambda: select_image_sources(job.ctx.llm, sources),
+                        recall = enabled(job.ctx, job.message, "memory.recall")
+                        selection = _within(lambda: select_image_sources(job.ctx.llm, sources, recall=recall),
                                             budget.remaining(SOURCE_SECONDS), job.cancelled)
                     except (LLMConnectionError, LLMFormatError, TimeoutError) as source_error:
                         job.ctx.logger.info("生图选材未完成：task=%s error=%s", job.filename, type(source_error).__name__)
@@ -1339,6 +1351,8 @@ class ImageReply:
             # _within can reject before it starts its thread, or return while the thread is still alive.
             # Pin this attempt's identity: a late read must not become evidence about the next one.
             def invoke(remote=remote, timeout=timeout, attempt=attempt, link=link):
+                if not enabled(job.ctx, job.message, "tools.image"):
+                    raise SnapshotExpired("本群已关闭生图")
                 if link:
                     diag.emit("image.read" if remote else "image.submit", subject=job.trace_ref, attempt=attempt,
                               link_ref=link, timeout_ms=timeout * 1000, revision=len(job.revisions),

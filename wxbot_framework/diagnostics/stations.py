@@ -50,11 +50,14 @@ image.option song.candidate song.order history.row writer.source writer.memory_i
 PLUGINS = frozenset("""
 chat_records chat_summary echo id_responder idiom_chain knowledge member_identity
 mention_chat personality proactive_chat stickers fixture
+repeat voice_reply voice_recognition vision web_search image_generation cold_reply
+memory_learning scheduled_chat memory_recall song_request
 """.split())
 EDGES = frozenset("""
 caused_by consumes produced reply_to supersedes cancels retries derived_from observed_by
 """.split())
 TAGS = frozenset("""
+answer progress status repeat
 messages sources chosen rows public votes questions citations limited
 automatic bound judge all any chat commands day earliest filter_since filter_until find_people
 latest narrowed no_new_copy read_context resumed since spread total until verbatim volume with_subject
@@ -75,6 +78,8 @@ invalid_result judge_error mixed new_input not_projected ordinary other_or_modif
 ranked recover refine requested_cancel requested_silence resolved restricted retry rewrite same_draft
 snapshot speaker status_only stop unconfirmed votes wall web_blocked result released shutdown
 parse model_error
+answered_early call_limit invalid_reply merged no_answer no_material no_result
+operator_cancelled queue_expired queue_stopped snapshot_expired superseded withdrawn
 admin allow audible_samples busy candidate decode disabled explicit fallback frame image_quality
 incoming incomplete inspect interval invalid_metadata length_mismatch limit_samples multiline
 not_installed outgoing pause pcm plan previous prompt raw_samples recognized record reset samples

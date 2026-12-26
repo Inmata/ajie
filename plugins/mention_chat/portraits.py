@@ -6,11 +6,11 @@ import re
 
 from wxbot_framework.conversation.members import MemberError, name_key
 from wxbot_framework.integrations.jev import JevError
+from wxbot_framework.integrations.media_resources import portraits
 
 
 PORTRAIT_ROOT = Path(__file__).resolve().parents[2] / ".runtime" / "群友照片"
 MAX_REFERENCES = 16
-PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 SELF_AVATAR_HINT = re.compile(r"你[^。！？\n]{0,8}头像")
 _PHOTO = r"(?:照片|相片|相册|档案照|图库|照片库|照片档案库)"
 _WHICH = r"(?:哪[些几位个]|那些|谁|多少|几[位个张])"
@@ -65,27 +65,14 @@ class MissingPortrait:
 
 
 class RoomPortraits:
-    def __init__(self, room, candidates, max_bytes, room_aliases=()):
+    def __init__(self, room, candidates, max_bytes, room_aliases=(), *, directory=None):
         self.room_aliases = room_aliases
         self.people = {}
         self._photos = {}
         self._names = {}
-        directory = PORTRAIT_ROOT / room
-        if not directory.is_dir():
-            return
         by_id = {p["id"]: p for p in candidates}
-        for folder in sorted(directory.iterdir()):
-            number = folder.name.partition("-")[0]
-            if not number.isascii() or not number.isdecimal() or not folder.is_dir():
-                continue
-            person = by_id.get(int(number))
-            if not person or person["id"] in self._photos:
-                continue
-            photo = min((f for f in folder.iterdir() if f.suffix.lower() in PHOTO_SUFFIXES and f.is_file()
-                         and 0 < f.stat().st_size <= max_bytes),
-                        key=lambda f: (f.stem != "默认", f.name.casefold()), default=None)
-            if photo is None:
-                continue
+        for number, photo in portraits(directory or PORTRAIT_ROOT, room, max_bytes, by_id):
+            person = by_id[number]
             self.people[person["id"]] = person
             self._photos[person["id"]] = photo
             for label in (person["name"], *person["aliases"]):

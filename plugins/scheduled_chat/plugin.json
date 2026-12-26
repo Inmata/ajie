@@ -1,0 +1,16 @@
+{
+  "name": "scheduled_chat",
+  "api": "v1",
+  "version": "1.0.0-rc.1",
+  "author": "Inmata",
+  "description": "在设定时段内按活跃度和冷却间隔发起话题。",
+  "default_enabled": false,
+  "provides": [
+    "timers.hourly"
+  ],
+  "requires": [],
+  "options": {},
+  "services": [
+    "llm"
+  ]
+}

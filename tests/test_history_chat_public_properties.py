@@ -40,7 +40,7 @@ class PublicEvidenceProperties(unittest.TestCase):
 
                     evidence.ctx._llm = Model()
                     evidence.ctx._jev = Judge()
-                    with (patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(True, "按需")),
+                    with (patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(True, "按需")),
                           patch.object(MentionTools, "search", return_value=ToolResult("search", True, result)) as search):
                         evidence._reply(message, message.text)
                     search.assert_called_once()

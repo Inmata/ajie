@@ -83,7 +83,7 @@ class ChatEvidenceTests(unittest.TestCase):
 
         self.ctx._llm = Model()
         message = self.fixture.message("走了好几天了")
-        with patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(True, "按需")):
+        with patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(True, "按需")):
             self._reply(message, message.text)
         self.assertEqual(self.fixture.backend.texts, [])
 
@@ -122,7 +122,7 @@ class ChatEvidenceTests(unittest.TestCase):
             self.ctx._magpie = MagpieTools({"base_url": base_url, "timeout_seconds": 1})
             token = CURRENT.set(budget)
             try:
-                with patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(True, "按需")):
+                with patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(True, "按需")):
                     self._reply(message, message.text)
             finally:
                 CURRENT.reset(token)
@@ -172,7 +172,7 @@ class ChatEvidenceTests(unittest.TestCase):
 
         self.ctx._llm = Model()
         self.ctx._jev = Judge()
-        with (patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(True, "按需")),
+        with (patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(True, "按需")),
               patch.object(MentionTools, "search", return_value=ToolResult("search", True, "2021 年的旧任职简介"))):
             self._reply(message, message.text)
         self.assertEqual(self.fixture.backend.texts, [])
@@ -202,7 +202,7 @@ class ChatEvidenceTests(unittest.TestCase):
                 return [0.96 if state["拟发送回复"] in answers.values() else 0.02]
             return [0.02] * len(checks)
         self.ctx._jev.noul = judge
-        with (patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(True, "按需")),
+        with (patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(True, "按需")),
               patch.object(MentionTools, "search", return_value=ToolResult("search", True, "只找到去年的公告。"))):
             for question, expected in answers.items():
                 self._reply(self.fixture.message(question), question)
@@ -455,7 +455,7 @@ class ChatEvidenceTests(unittest.TestCase):
                 raise TimeoutError()
             return [0.01] * len(checks)
         self.ctx._jev.noul = offline
-        with (patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(True, "按需")),
+        with (patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(True, "按需")),
               patch.object(MentionTools, "search", return_value=ToolResult("search", True, "本周五开放")),
               patch.object(self.plugin._status, "compose", wraps=self.plugin._status.compose) as limit):
             request = self.fixture.message("本周五开吗？")
@@ -484,7 +484,7 @@ class ChatEvidenceTests(unittest.TestCase):
                 return "阿青最后定的是北门。" if "走北门，西门取消" in user else "我没找到。"
 
         self.ctx._llm = Model()
-        with patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(False, "群内取材")):
+        with patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(False, "群内取材")):
             self._reply(message, message.text)
         self.assertIn("阿青最后定的是北门。", self.fixture.backend.texts[-1][1])
 
@@ -512,8 +512,8 @@ class ChatEvidenceTests(unittest.TestCase):
         self.ctx._llm = Model()
         self.ctx._jev = Mock()
         self.ctx._jev.noul.side_effect = lambda state, questions, **kw: [0.02] * len(questions)
-        with (patch("plugins.mention_chat.turn_intents", return_value={"correction"}),
-              patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(False, "群内取材"))):
+        with (patch("plugins.mention_chat.reply_sources.turn_intents", return_value={"correction"}),
+              patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(False, "群内取材"))):
             self._reply(message, message.text)
         self.assertIn("阿青提过周末常去看展", self.fixture.backend.texts[-1][1])
         self.assertTrue(prompts)
@@ -525,7 +525,7 @@ class ChatEvidenceTests(unittest.TestCase):
         message = self.fixture.message("给明天值班的人留一句入场提醒")
         model = self.ctx._llm = Mock()
         model.complete_text.return_value = "明天值班记得提前到场。"
-        with patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(route="按需")):
+        with patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(route="按需")):
             self._reply(message, message.text)
         system, prompt = model.complete_text.call_args.args
         self.assertNotIn("<查本群资料>", system)
@@ -558,7 +558,7 @@ class ChatEvidenceTests(unittest.TestCase):
                 return "当时南门在修，大家提过北门有雨棚。<依据>E1</依据>"
 
         self.ctx._llm = Model()
-        with patch("plugins.mention_chat.turn_intents", return_value=set()):
+        with patch("plugins.mention_chat.reply_sources.turn_intents", return_value=set()):
             self._reply(message, message.text)
         self.assertIn("北门有雨棚", self.fixture.backend.texts[-1][1])
 
@@ -571,7 +571,7 @@ class ChatEvidenceTests(unittest.TestCase):
         judge.choices.return_value = {"scope": {"research": 1}, "history": {"none": 1},
                                       "public": {"yes": 0}, "correction": {"yes": 0}}
         judge.noul.side_effect = lambda state, questions, **kw: [0.01] * len(questions)
-        with patch("plugins.mention_chat.gather_local_material", side_effect=AssertionError("没有历史查询委托")):
+        with patch("plugins.mention_chat.reply_sources.gather_local_material", side_effect=AssertionError("没有历史查询委托")):
             self._reply(message, message.text)
         model.complete_json.assert_not_called()
         self.assertIn("说清楚", self.fixture.backend.texts[-1][1])
@@ -590,9 +590,9 @@ class ChatEvidenceTests(unittest.TestCase):
         budget = ReplyBudget(time.monotonic())
         token = CURRENT.set(budget)
         try:
-            with (patch("plugins.mention_chat.resolve_request", side_effect=AssertionError("不需要查人")),
+            with (patch("plugins.mention_chat.reply_sources.resolve_request", side_effect=AssertionError("不需要查人")),
                   patch.object(self.ctx.knowledge, "conversation_people", side_effect=AssertionError("不翻七天旧话")),
-                  patch("plugins.mention_chat.prefetch_mention_context", side_effect=AssertionError("不调档案"))):
+                  patch("plugins.mention_chat.reply_writer.prefetch_mention_context", side_effect=AssertionError("不调档案"))):
                 self._reply(msg, msg.text)
         finally:
             CURRENT.reset(token)
@@ -665,7 +665,7 @@ class ChatEvidenceTests(unittest.TestCase):
         ]
         self.ctx._jev = Mock()
         self.ctx._jev.noul.side_effect = [[0.95], [0.95], [0.92, 0.02]]
-        with patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(False, "人物详析")):
+        with patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(False, "人物详析")):
             self._reply(message, message.text)
         texts = [v for _, v in self.fixture.backend.texts]
         self.assertEqual(len(texts), 1)
@@ -740,8 +740,8 @@ class ChatEvidenceTests(unittest.TestCase):
         model.complete_text.side_effect = fake_text
         self.ctx._jev = Mock()
         self.ctx._jev.noul.return_value = [0.95, 0.02]
-        with (patch("plugins.mention_chat.RESEARCH_ACK_DELAY", 0),
-              patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(False, "人物详析")),
+        with (patch("plugins.mention_chat.reply_sources.RESEARCH_ACK_DELAY", 0),
+              patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(False, "人物详析")),
               patch.object(self.fixture.backend, "send_text", side_effect=capture_delivery)):
             self._reply(message, message.text)
         self.assertTrue(ack_delivered.is_set())
@@ -774,7 +774,7 @@ class ChatEvidenceTests(unittest.TestCase):
         model.complete_text.side_effect = answer
         token = CURRENT.set(budget)
         try:
-            with patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(False, "群内取材")):
+            with patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(False, "群内取材")):
                 self._reply(message, message.text)
         finally:
             CURRENT.reset(token)
@@ -793,7 +793,7 @@ class ChatEvidenceTests(unittest.TestCase):
                 model.complete_text.return_value = "刚想翻记录查一下，结果计划那步卡住了，这会儿没法答你。"
                 self.ctx._jev = Mock()
                 self.ctx._jev.noul.return_value = [0.95, 0.02]
-                with patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(False, "人物详析")):
+                with patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(False, "人物详析")):
                     self._reply(message, message.text)
                 self.assertIn("卡住了", self.fixture.backend.texts[-1][1])
                 self.assertIn(expected, model.complete_text.call_args.args[1])
@@ -811,7 +811,7 @@ class ChatEvidenceTests(unittest.TestCase):
                 model.complete_text.return_value = "阿青提议先听大家的意见。<依据>E1</依据>"
                 judge = self.ctx._jev = Mock()
                 judge.noul.side_effect = lambda state, questions, **kw: [0.01] * len(questions)
-                with patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(False, "人物详析" if form == "人物详析" else "定向查找")):
+                with patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(False, "人物详析" if form == "人物详析" else "定向查找")):
                     self._reply(msg, question)
                 writing = model.complete_text.call_args
                 self.assertEqual(writing.kwargs.get("detail", False), form == "人物详析")
@@ -948,7 +948,7 @@ class ChatEvidenceTests(unittest.TestCase):
                 return "方脸主张先跑通流程。<依据>E1</依据>"
 
         self.ctx._llm = Model()
-        with patch("plugins.mention_chat.turn_intents", return_value=set()):
+        with patch("plugins.mention_chat.reply_sources.turn_intents", return_value=set()):
             self._reply(message, message.text)
         self.assertEqual(len(seen_targets[0]), 2)
         self.assertIn("先跑通流程", self.fixture.backend.texts[-1][1])

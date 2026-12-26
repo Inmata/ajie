@@ -12,7 +12,7 @@ import test_chat_summary as daily
 from plugins.mention_chat import Plugin as ChatPlugin
 from wxbot_framework.conversation.slow_replies import SlowReplies
 from plugins.mention_chat.voice_reply import READ_PAUSE_FEATURE, READ_REVIEW_THRESHOLD, REPLY_FEATURE
-from plugins.personality import Plugin as PersonalityPlugin
+from support.commands import command
 from wxbot_framework.conversation.members import MemberError, PersonaSuperseded
 from wxbot_framework.conversation.mention_tools import ToolOutcome, ToolResult
 from wxbot_framework.integrations.jev import JevError
@@ -54,17 +54,18 @@ class FixedPersonalityTests(unittest.TestCase):
         self.ctx._llm = Mock(complete_text=provider or Mock(return_value="这是自然具体的回答。"))
         plugin = ChatPlugin()
         plugin.on_load(self.ctx)
+        # 本套用例随后逐项注入离线音色与合成器，初始化不得读宿主机资源。
+        with patch("plugins.mention_chat.voice_reply.LocalVoice.available_voices", return_value=()):
+            plugin._ensure_voice(self.ctx)
         plugin._slow.close()
         plugin._slow = None
         self.addCleanup(plugin.on_unload, self.ctx)
         return plugin
 
     def test_identity_is_the_same_for_all_speakers(self):
-        plugin = PersonalityPlugin()
-        plugin.on_load(self.ctx)
         initial = self.store.personality(ROOM)
-        plugin.on_message(self.message("/人格", sender=OTHER), self.ctx)
-        plugin.on_message(self.message("@机器人\u2005/人格 俏皮"), self.ctx)
+        command(self.message("/人格", sender=OTHER), self.knowledge, self.service)
+        command(self.message("@机器人\u2005/人格 俏皮"), self.knowledge, self.service)
         self.assertEqual(self.backend.sent, [(ROOM, "A 姐"), (ROOM, "A 姐")])
         self.assertEqual(self.store.personality(ROOM), initial)
         self.assertIn("/人格", COMMANDS)
@@ -73,15 +74,13 @@ class FixedPersonalityTests(unittest.TestCase):
         self.assertNotIn("/人格 <", help_text(True))
 
     def test_personality_command_scope_does_not_change_state(self):
-        plugin = PersonalityPlugin()
-        plugin.on_load(self.ctx)
         before = self.store.personality(ROOM)
         for message in (self.message("/人格 俏皮", is_self=True),
                         self.message("/人格 俏皮", data={"bot_generated": True}),
                         self.message("/人格 俏皮", data={"dispatch_to_plugins": False}),
                         self.message("/人格 俏皮", room="999@chatroom"),
                         self.message("/人格化 俏皮"), Message("/人格 俏皮", CAT, sender_id=CAT)):
-            plugin.on_message(message, self.ctx)
+            command(message, self.knowledge, self.service)
         self.assertEqual(self.backend.sent, [])
         self.assertEqual(self.store.personality(ROOM), before)
 
@@ -848,7 +847,7 @@ class FixedPersonalityTests(unittest.TestCase):
         provider.assert_called_once()
         self.assertIn("【引用】机器人：今晚吃啥", provider.call_args.args[1])
 
-    def test_unbound_member_gets_real_id_and_binding_reminder_once(self):
+    def test_unbound_member_is_mentioned_without_a_binding_prompt(self):
         plugin = self.setup_chat()
         plugin.on_message(self.chat(sender="wxid_unbound", sender_wechat_name="路人甲"), self.ctx)
         self.assertEqual(self.backend.sent[-1][2], ("wxid_unbound",))

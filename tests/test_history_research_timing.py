@@ -230,7 +230,7 @@ for request in sys.stdin.buffer:
                     scene.ctx._magpie = MagpieTools({"base_url": base_url, "timeout_seconds": 1})
                     token = CURRENT.set(budget)
                     try:
-                        with patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(True, "按需")):
+                        with patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(True, "按需")):
                             scene._reply(message, message.text)
                     finally:
                         CURRENT.reset(token)
@@ -272,7 +272,7 @@ for request in sys.stdin.buffer:
 
         judge = scene.ctx._jev = Mock()
         judge.noul.side_effect = assess
-        with patch("plugins.mention_chat.material_needs", return_value=MaterialIntent(False, "人物详析")):
+        with patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(False, "人物详析")):
             scene._reply(message, question)
         delivered = "\n".join(text for _, text in scene.fixture.backend.texts)
         self.assertIn(expanded, delivered)

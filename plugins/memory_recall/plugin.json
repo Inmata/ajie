@@ -1,0 +1,13 @@
+{
+  "name": "memory_recall",
+  "api": "v1",
+  "version": "1.0.0-rc.1",
+  "author": "Inmata",
+  "description": "对话中按需取用历史、长期记忆、人物和纠错记录。",
+  "default_enabled": false,
+  "provides": [
+    "memory.recall"
+  ],
+  "requires": [],
+  "options": {}
+}

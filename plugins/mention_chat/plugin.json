@@ -1,7 +1,50 @@
 {
   "api": "v1",
   "author": "Inmata",
-  "description": "真实艾特后，结合近期群聊、本人表达习惯和长期知识回复",
-  "services": ["llm"],
-  "requires": ["group.text.receive", "group.text.send", "group.text.mention"]
+  "description": "结合本轮提问、已启用的能力和群内人格回复艾特。关闭历史也能对话。",
+  "services": [
+    "llm"
+  ],
+  "requires": [
+    "group.text.receive",
+    "group.text.send",
+    "group.text.mention"
+  ],
+  "provides": [
+    "chat.mention"
+  ],
+  "options": {
+    "mention_aliases": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "艾特别名",
+      "default": []
+    },
+    "contextual_routing": {
+      "title": "按上下文判断回应对象",
+      "type": "boolean",
+      "default": false
+    },
+    "contextual_rooms": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "判断回应对象的群",
+      "default": []
+    },
+    "contextual_model": {
+      "type": "string",
+      "title": "上下文判断模型",
+      "default": "google/gemini-decision-1"
+    },
+    "tools": {
+      "type": "object",
+      "title": "工具判断阈值",
+      "default": {}
+    }
+  },
+  "version": "1.0.0-rc.1"
 }

@@ -54,8 +54,8 @@ class ReviewDeliveryProperties(unittest.TestCase):
                     judge.choices.return_value = {"scope": {"recent": 0.96, "profile": 0.04}, "history": {"none": 1},
                                                   "public": {"yes": 0}, "correction": {"yes": 0}}
                     judge.noul.side_effect = lambda state, questions, **options: [0.01] * len(questions)
-                    with (patch("plugins.mention_chat.resolve_request", side_effect=AssertionError("近期点评误进人物查询")),
-                          patch("plugins.mention_chat.prefetch_mention_context", side_effect=AssertionError("近期点评误读人物档案"))):
+                    with (patch("plugins.mention_chat.reply_sources.resolve_request", side_effect=AssertionError("近期点评误进人物查询")),
+                          patch("plugins.mention_chat.reply_writer.prefetch_mention_context", side_effect=AssertionError("近期点评误读人物档案"))):
                         evidence._reply(message, message.text)
                     model.complete_json.assert_not_called()
                     self.assertIn("西门下雨也有遮挡", model.complete_text.call_args.args[1])
@@ -118,7 +118,7 @@ class ReviewDeliveryProperties(unittest.TestCase):
                         "history": {"person": 1}, "public": {"yes": 0}, "correction": {"yes": 0},
                     }
                     judge.noul.side_effect = lambda state, questions, **opt: [0.01] * len(questions)
-                    with (patch("plugins.mention_chat.RESEARCH_ACK_DELAY", 0, create=True),
+                    with (patch("plugins.mention_chat.reply_sources.RESEARCH_ACK_DELAY", 0, create=True),
                           patch.object(status, "compose", side_effect=compose),
                           patch.object(evidence.fixture.backend, "send_text", side_effect=send)):
                         evidence._reply(message, message.text)

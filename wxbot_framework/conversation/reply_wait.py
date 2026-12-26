@@ -1,7 +1,7 @@
 """已受理回复的进度和一次收口；资源归艾特插件。"""
 from collections import OrderedDict
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +28,26 @@ _RESEND = re.compile(r"(?:我?(?:刚才|刚刚)?(?:那条|上一条|你的回复
                      r"(?:麻烦你?|请你?)?(?:(?:再|重新|重)(?:给我)?发(?:送)?"
                      r"(?:一下|一次|一遍|一遍给我|给我|上一条|刚才那条)?|补发(?:一下|一次|上一条)?)"
                      r"(?:刚才的回复|刚才那条|上一条|吧|好吗|可以吗)?|重试|再试一次")
+
+
+@dataclass
+class ReplyState:
+    """随原请求保留事实，同一次重写或多次取材共用。"""
+    lookups: set = field(default_factory=set)
+    notice: str = "none"
+    claim_notice: object = field(default_factory=threading.Lock)
+    expected: bool = False
+    reason: str = "unknown"
+    successor: int = 0
+    cancellable: bool = True
+
+    def facts(self, reason):
+        facts = {"结果": reason}
+        if "public" in self.lookups:
+            facts["联网"] = "本机能检索公开资料。这轮已发起检索，现已结束，没有可交付的核实结论。"
+        if "history" in self.lookups:
+            facts["群内取材"] = "这轮开始过本群取材，现已结束。"
+        return facts
 
 
 @dataclass
@@ -79,6 +99,7 @@ class ReplyWait:
         personality = ctx.personality(message)
         snapshot = ctx.members.conversation_snapshot(message)
         budget.source_id = snapshot.anchor_id
+        budget.reply_state = ReplyState()
         budget.origin = (ctx,snapshot,personality)
         turns = getattr(ctx.members, "turns", None)
         epoch = getattr(turns, "recovery_epoch", None)
@@ -286,13 +307,50 @@ class ReplyWait:
                 saved.budget.recovery_controls.add(identifier)
         return self._resume(key,saved)
 
-    def _cancel(self, budget):
+    def _closed(self, budget, *, interrupted=False, blocked=False):
+        state = budget.reply_state
+        emit("turn_closed", source_id=budget.source_id, submitted=budget.sent, stage=budget.stage,
+             interrupted=interrupted, blocked=blocked, reason=state.reason, progress=state.notice,
+             successor=state.successor or None, attempted=budget.attempted, revision=budget.revision)
+
+    @staticmethod
+    def _can_cancel(budget):
+        return (budget.reply_state.cancellable and not budget.reply_state.successor
+                and budget.recovery_valid and not budget.closed and not budget.sent
+                and not budget.attempted and not budget.sending and budget.clock() < budget.deadline)
+
+    def cancellable_tasks(self) -> set[str]:
+        refs = set()
+        with self.lock:
+            for budget, message, *_ in self.jobs.values():
+                with budget.lock:
+                    if message.trace_ref and self._can_cancel(budget):
+                        refs.add(message.trace_ref)
+        return refs
+
+    def cancel_task(self, trace_ref: str) -> bool:
+        if not trace_ref:
+            return False
+        with self.lock:
+            for budget, message, *_ in self.jobs.values():
+                if message.trace_ref != trace_ref:
+                    continue
+                # 与 delivery() 共用一把锁，提交前最后一次核对。
+                with budget.lock:
+                    if not self._can_cancel(budget):
+                        return False
+                    budget.cancel_research = True
+                    self.cancel(budget, "operator_cancelled")
+                    return True
+        return False
+
+    def cancel(self, budget, reason="cancelled"):
         with self.lock:
             if self.jobs.pop(id(budget), None) is not None:
                 budget.close()
-                _release_trace(budget, "cancelled")
-                emit("turn_closed", source_id=budget.source_id, submitted=budget.sent,
-                     stage=budget.stage, interrupted=True)
+                budget.reply_state.reason = reason
+                _release_trace(budget, reason)
+                self._closed(budget, interrupted=True)
 
     def cancel_research(self, message):
         """仅同一会话、同一人的停止请求；带引用时只取消指向原问题的那一轮。"""
@@ -310,8 +368,8 @@ class ReplyWait:
                         diag.emit("reply.cancel", link_ref=getattr(prior, "trace_ref", None),
                                   quoted=bool(target), selected=budget.deep_research)
                     budget.cancel_research = True
-                    if budget.deep_research:
-                        self._cancel(budget)
+                    if budget.deep_research or budget.reply_state.lookups:
+                        self.cancel(budget)
         return matched
 
     def wrap(self, turn, budget):
@@ -328,7 +386,7 @@ class ReplyWait:
                     step = next(turn)
                     if step is RESEARCH_WAIT:
                         if budget.cancel_research:
-                            self._cancel(budget)
+                            self.cancel(budget)
                             return
                         if not reserved:
                             reserved = self.research_slots.acquire(blocking=False)
@@ -341,6 +399,9 @@ class ReplyWait:
                         with budget.lock:
                             budget.public_queued = True
                 except StopIteration:
+                    state = budget.reply_state
+                    if state.lookups and not (budget.sent or budget.attempted or budget.closed):
+                        self.finish(budget, "这轮取材已经结束，未能给出核实过的答复", outcome="no_result")
                     return
                 finally:
                     CURRENT.reset(token)
@@ -349,17 +410,18 @@ class ReplyWait:
             if trace.enabled():
                 diag.emit("reply.interrupt", reason="call_budget")
             if budget.research_started is not None:
-                self.finish(budget, "这次给我的模型调用预算不够用，历史资料还没查完，不是不想查", quiet=False)
+                self.finish(budget, "这次给我的模型调用预算不够用，历史资料还没查完", outcome="call_limit")
             else:
-                self.finish(budget, timeout_reason(budget.stage), quiet=True)
+                self.finish(budget, "这轮可用的模型调用次数已用完，未取得可发送的答复", quiet=True, outcome="call_limit")
         except ReplyExpired:
             if trace.enabled():
                 diag.emit("reply.interrupt", reason="expired")
             if budget.research_started is not None:
-                self.finish(budget, "这次查历史资料的时间预算到了，还没查完，不是不想查", quiet=False)
+                self.finish(budget, "这次查历史资料的时间预算到了，还没查完", expired=True)
             else:
                 self.finish(budget, timeout_reason(budget.stage), quiet=True, expired=True)
         except (SnapshotExpired, ReplyCancelled) as exc:
+            budget.reply_state.reason = "snapshot_expired" if isinstance(exc, SnapshotExpired) else "cancelled"
             if trace.enabled():
                 diag.emit("reply.interrupt", reason="snapshot" if isinstance(exc, SnapshotExpired) else "cancelled")
             return
@@ -368,7 +430,7 @@ class ReplyWait:
                 job = self.jobs.get(id(budget))
             if job is not None:
                 job[2].logger.exception("回复任务失败：%s", type(error).__name__)
-            self.finish(budget, "处理这条消息时出错，未取得正文", quiet=True)
+            self.finish(budget, "处理这条消息时出错，未取得正文", quiet=True, outcome="error")
             raise
         finally:
             if reserved:
@@ -381,61 +443,86 @@ class ReplyWait:
                     if job is not None and budget.sent:
                         self.outcomes.pop(turn_key(job[1]), None)
             if job is not None:
-                _release_trace(budget, "released")
-                emit("turn_closed", source_id=budget.source_id, submitted=budget.sent, stage=budget.stage)
+                if budget.sent:
+                    budget.reply_state.reason = "submitted"
+                elif budget.attempted:
+                    budget.reply_state.reason = "unconfirmed"
+                _release_trace(budget, budget.reply_state.reason)
+                self._closed(budget)
 
-    def finish(self, budget, reason, *, blocked=False, quiet=False, expired=False):
+    def finish(self, budget, reason, *, blocked=False, quiet=False, expired=False, outcome="interrupted"):
         with self.lock:
             job = self.jobs.pop(id(budget), None)
             if job is None:
                 return
-            emit("turn_closed", source_id=budget.source_id, submitted=budget.sent, stage=budget.stage,
-                 interrupted=True, blocked=blocked)
             _, message, ctx, _, personality = job
             key = turn_key(message)
+            state = budget.reply_state
             with budget.lock:
                 budget.close()
+                state.reason = "blocked" if blocked else "expired" if expired else outcome
                 public_queue_expired = expired and budget.public_queued and budget.public_addressed
                 if public_queue_expired:
                     reason = "等待公开搜索的时间已超时，本轮没轮到启动这次搜索，没有查证结果"
+                    state.reason = "queue_expired"
                 draft = budget.ready
                 if blocked or (draft is not None and not budget.draft_is_current(draft)):
                     draft = None
                 if budget.sent or budget.sending or draft is not None:
                     self.outcomes.pop(key, None)
-                _release_trace(budget, "blocked" if blocked else "expired" if expired else "interrupted",
-                               draft=draft is not None)
-                if budget.sent or budget.sending:
-                    return
-                if budget.attempted:
+                if budget.attempted and not budget.sending:
                     draft = None
                     saved = self.saved_texts.get(key)
-                    reason = ("微信文字入口仍忙，这次没有接收文字"
-                              if saved and isinstance(saved.submission, TextNotSubmitted)
-                              else "回复发送结果未确认，已停止自动补发")
-            if draft is None:
-                facts = {"结果": reason}
+                    if saved and saved.budget is budget:
+                        rejected = isinstance(saved.submission, TextNotSubmitted)
+                        state.reason = "not_submitted" if rejected else "unconfirmed"
+                        reason = ("微信文字入口未接收这段文字" if rejected else "回复发送结果未确认")
+                    elif budget.sent:
+                        state.reason = "submitted"
+                    else:
+                        state.reason = "unconfirmed"
+                        reason = "回复发送结果未确认"
+                if budget.sending:
+                    state.reason = "sending"
+                # 同一人另起话题会作废旧稿补发。已接下的查询仍需交代结果，除非已撤回、取消或合并。
+                owes_update = (state.notice in ("submitted", "pending") and not state.successor
+                               and not budget.cancel_research)
+                if not budget.sent and not budget.attempted and not budget.recovery_valid:
+                    draft = None
+                    if not owes_update:
+                        state.reason = "superseded" if state.successor else "new_input"
+                if not budget.sent and not budget.attempted and not budget.authorization_current(strict=False):
+                    state.reason = "withdrawn"
+                    draft = None
+            cancelled = state.reason in ("withdrawn", "superseded", "new_input")
+            # 普通闲聊已连续拿到空答时，不再让同一接口接着写两次状态。
+            notify = (not cancelled and not budget.sent and not budget.attempted and not budget.sending and
+                      (not quiet or blocked or public_queue_expired or state.lookups
+                       or state.expected and outcome != "invalid_reply"))
+            if draft is None and not cancelled and not budget.sending and state.reason != "submitted":
+                facts = state.facts(reason) if not budget.attempted else {"结果": reason}
                 self.outcomes[key] = (job, facts, time.monotonic(), blocked)
                 self.outcomes.move_to_end(key)
                 if len(self.outcomes) > 64:
                     self.outcomes.popitem(last=False)
+            _release_trace(budget, state.reason, draft=draft is not None)
         if draft is not None:
             with trace.message_scope(message):
                 if trace.enabled():
                     diag.emit("reply.fallback", revision=draft.revision, chars=len(draft.text))
                 self._send(job, draft)
-        elif public_queue_expired and not budget.attempted:
+                state.reason = "draft_submitted" if budget.sent else "draft_unconfirmed"
+        elif notify:
             @contextmanager
             def current_request():
                 with self._guard(job)():
-                    if not budget.recovery_valid or not budget.authorization_current():
-                        raise SnapshotExpired("排队中的问题已被替换或撤回")
+                    if not (budget.recovery_valid or owes_update) or not budget.authorization_current(strict=False):
+                        raise SnapshotExpired("原问题已被替换或撤回")
                     yield
             with trace.message_scope(message):
-                self.status.submit(message, ctx, facts, personality=personality, guard=current_request, final=True)
-        elif blocked or (not quiet and not budget.attempted):
-            with trace.message_scope(message):
-                self.status.submit(message, ctx, facts, personality=personality, guard=self._guard(job), question="")
+                self.status.submit(message, ctx, facts, personality=personality, guard=current_request,
+                                   question="" if blocked else message.text, final=True, source_id=budget.source_id)
+        self._closed(budget, interrupted=True, blocked=blocked)
 
     def followup(self, message, ctx, question, *, addressed):
         key = turn_key(message)
@@ -478,7 +565,8 @@ class ReplyWait:
             return False
         if blocked_retry:
             facts = {**facts, "本次操作": "没有重新提交已拦截的请求"}
-        self.status.submit(message, ctx, facts, personality=job[4], guard=guard, question=question, at=addressed)
+        self.status.submit(message, ctx, facts, personality=job[4], guard=guard, question=question, at=addressed,
+                           source_id=ctx.members.message_id(message))
         return True
 
     def _guard(self, job):
@@ -542,7 +630,7 @@ class ReplyWait:
                     due = (draft is not None and draft.send_seconds > 0 and not budget.attempted and
                            now + draft.send_seconds + 0.5 >= budget.deadline)
                 if budget.deep_research and not budget.authorization_current(strict=False):
-                    self._cancel(budget)
+                    self.cancel(budget, "withdrawn")
                     continue
                 if expired or due:
                     self.finish(budget, timeout_reason(stage), quiet=True, expired=expired)
@@ -552,7 +640,9 @@ class ReplyWait:
         with self.lock:
             for job in self.jobs.values():
                 job[0].close()
+                job[0].reply_state.reason = "shutdown"
                 _release_trace(job[0], "shutdown")
+                self._closed(job[0], interrupted=True)
             self.jobs.clear()
             self.outcomes.clear()
             self.saved_texts.clear()

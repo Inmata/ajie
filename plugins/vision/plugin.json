@@ -1,0 +1,15 @@
+{
+  "name": "vision",
+  "api": "v1",
+  "version": "1.0.0-rc.1",
+  "author": "Inmata",
+  "description": "理解群友发来的照片、截图与图片问题。",
+  "default_enabled": false,
+  "provides": [
+    "tools.vision"
+  ],
+  "requires": [
+    "group.image.receive"
+  ],
+  "options": {}
+}

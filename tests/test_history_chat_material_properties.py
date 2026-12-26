@@ -62,7 +62,7 @@ class MaterialProperties(unittest.TestCase):
 
                     model.complete_json.side_effect = plan
                     model.complete_text.side_effect = write
-                    with patch("plugins.mention_chat.turn_intents", return_value=set()):
+                    with patch("plugins.mention_chat.reply_sources.turn_intents", return_value=set()):
                         evidence._reply(message, message.text)
                     texts = [text for _, text in evidence.fixture.backend.texts]
                     expected = {
@@ -116,7 +116,7 @@ class MaterialProperties(unittest.TestCase):
                     evidence.ctx._jev = Mock()
                     evidence.ctx._jev.noul.side_effect = judge
                     route = "人物详析" if mode == "人物详析" else "定向查找"
-                    with patch("plugins.mention_chat.material_needs",
+                    with patch("plugins.mention_chat.reply_sources.material_needs",
                                return_value=MaterialIntent(False, route)):
                         evidence._reply(message, message.text)
 
@@ -263,7 +263,7 @@ class MaterialProperties(unittest.TestCase):
 
             model.complete_json.side_effect = plan
             model.complete_text.side_effect = write
-            with patch("plugins.mention_chat.turn_intents", return_value=set()):
+            with patch("plugins.mention_chat.reply_sources.turn_intents", return_value=set()):
                 evidence._reply(message, message.text)
             actual_senders = {}
             for _, mid, _ in expected.values():

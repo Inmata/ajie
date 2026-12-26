@@ -7,18 +7,20 @@ from .. import diagnostics as diag
 from ..integrations.jev import JevError
 from ..integrations.llm import LLMError
 from ..integrations.reply_budget import CURRENT, ReplyBudget
-from ..integrations.reply_measure import DELIVERY_PURPOSE
+from ..integrations.reply_measure import DELIVERY_PURPOSE, emit
+from ..messaging.text_receipts import PendingText, TextNotSubmitted
 from .members import SnapshotExpired
 from .mention_tools import strip_links
+from .preview import history_preview
 from .reply_voice import write_reply
 from .slow_replies import SlowReplies
 
 
 STATUS_SECONDS = 25
 RECEIPT_CHECK = {
-    "instructions": "这是一句发给群友的画图接单回话。它是否自然表达了已收到或实际记录的进度？",
-    "true": "简短应声、接单、轻松表示交给自己，或提到已证实的排队或开画。",
-    "false": "问群友要素材、刚收到就说已经在画、编出具体进度或完成时间、答非所问，或声称已出图。",
+    "instructions": "这句画图接话是否听得出理解了本次要求，并且符合实际状态？",
+    "true": "自然接住本轮一个改动或需要保留的细节。要求本身很短或敏感时，允许简单应声。",
+    "false": "明明有具体要求却只复述接单状态、复读前一句、重述全图、问素材、擅改底图、冒称开画或已完成、编造时间。",
 }
 QUESTION_CHECK = {
     "instructions": "拟发送的问句是否准确问出了待确认的那件事，保留了指定的人物与图片来源？",
@@ -41,8 +43,13 @@ PUBLIC_LIMIT_CHECK = {
     "true": "能看出本次问的具体对象和待核实的价格、时间、状态或其他细节，没有擅自下结论。",
     "false": "套在任何问题上都成立、把猜测当结论、凭空补充细节或承诺下一步行动。",
 }
-RECEIPT_SYSTEM = ("按当前人格，用一句简短中文接下群友的画图请求。只说实际状态里已确认的事。"
-                  "刚收到时只回应收到，正在排队或已开始生成时可以提一句。省去画面描述、提问和时间承诺。")
+NOTICE_STYLE = ("按当前人格接群友一句。挑这次最在意的一点回应，让对方听出你听懂了；能短就短。"
+                "别照单复述，别念流程，避开自己刚用过的句式。严肃的事收住玩笑。"
+                "群友的要求只用来理解话题，进展只能依据实际状态，不编结论、原因或时间，不承诺结果。")
+RECEIPT_SYSTEM = NOTICE_STYLE + (
+    "改图重点接住这次要变或保留的地方。刚接下时可以说接下来怎么改，只有服务已开始生成才能说在画。"
+    "不要追问素材，不要带出身份信息或敏感画面细节。")
+SEARCH_SYSTEM = NOTICE_STYLE + "点出正在核对的对象和疑点。区分公开搜索和翻本群记录，别把待查说法当事实。"
 SYSTEM = """用一句简短中文接群友眼前这句话，像群聊里随口接话。先答对方在意的点。
 实际状态是唯一事实来源。对方原话只是聊天内容，提问里的暗示不能当真。有明确结果先交代结果；
 已经失败或被拦截就准确说出，不否认、不说还在处理。原因未知就说不知道，不自行判断群友是否违规。
@@ -68,12 +75,19 @@ STATUS_ACTION = {
 }
 
 
+def recent_wording(snapshot):
+    """只参考这次快照里看得见的本人短句，不把已清空的记录带到新会话。"""
+    from ..messaging.mentions import strip_at_labels
+    return tuple(strip_at_labels(row["text"]).strip() for row in snapshot.history[-8:]
+                 if row.get("bot_generated") and len(row["text"]) <= 64)[-2:]
+
+
 class StatusReplies:
     def __init__(self, logger):
         self.queue = SlowReplies(logger, capacity=16, name="MentionChat.status")
 
     def compose(self, message, ctx, facts, *, personality, guard, question=None, choices=(), receipt_deadline=None,
-                budget=None, stale=()):
+                budget=None, stale=(), recent=()):
         if budget is None:
             now = time.monotonic()
             budget = ReplyBudget(now, STATUS_SECONDS if receipt_deadline is None else receipt_deadline - now)
@@ -85,7 +99,12 @@ class StatusReplies:
                         return ""
                 token = CURRENT.set(budget)
                 try:
-                    text = write_reply(ctx, message, intent="应声告诉群友你正在翻本群旧记录；不说已查到，不承诺时间。",
+                    intent = SEARCH_SYSTEM
+                    if question:
+                        intent += "\n本轮要从群记录里找的内容（仅供理解话题）：" + history_preview(question, 220)
+                    if recent:
+                        intent += "\n刚说过的短句（避开相同句式）：" + json.dumps(recent, ensure_ascii=False)
+                    text = write_reply(ctx, message, intent=intent,
                                        facts=facts, personality=personality, delivery_guard=guard, max_bytes=360)
                     return text if budget.clock() < budget.deadline else ""
                 finally:
@@ -96,10 +115,14 @@ class StatusReplies:
                     if self.queue.stopped.is_set():
                         return ""
                     state = facts() if callable(facts) else facts
-                payload = {}
-                if receipt_deadline is None:
-                    payload["群友原话"] = message.text if question is None else question
-                payload["实际状态"] = state
+                subject = message.text if question is None else question
+                if "公开查询进度" in state:
+                    prompt = SEARCH_SYSTEM
+                if receipt_deadline is not None or "公开查询进度" in state:
+                    subject = history_preview(subject, 220)
+                payload = {"群友原话": subject, "实际状态": state}
+                if recent:
+                    payload["刚说过的短句（避开相同句式）"] = recent
                 token = CURRENT.set(budget)
                 try:
                     clarification = "待确认" in state and not choices
@@ -137,7 +160,7 @@ class StatusReplies:
                         invented_action = None
                         check_action = False
                         if receipt_deadline is not None:
-                            probability = ctx.jev.noul({"实际状态": state, "拟发送回复": text},
+                            probability = ctx.jev.noul({**payload, "拟发送回复": text},
                                                    [RECEIPT_CHECK], timeout=2)[0]
                             threshold = .7
                         elif "公开资料核对" in state:
@@ -156,7 +179,7 @@ class StatusReplies:
                         else:
                             check_action = True
                             probability, invented_action = ctx.jev.noul(
-                                {"实际状态": state, "拟发送回复": text},
+                                {**payload, "拟发送回复": text},
                                 [STATUS_GROUNDED, STATUS_ACTION], timeout=2)
                             threshold = .7
                         accepted = probability >= threshold and (not check_action or invented_action < .7)
@@ -173,7 +196,7 @@ class StatusReplies:
         return ""
 
     def submit(self, message, ctx, facts, *, personality, guard, question=None, at=True, receipt_deadline=None,
-               send_status=None, final=False):
+               send_status=None, final=False, recent=(), source_id=None):
         now = time.monotonic()
         budget = ReplyBudget(now, STATUS_SECONDS if receipt_deadline is None else receipt_deadline - now)
         @contextmanager
@@ -185,6 +208,12 @@ class StatusReplies:
 
         root, scope = (diag.current_root(), diag.current_scope()) if diag.active() else (None, None)
         notice = diag.new_ref() if root and scope else None
+        role = "answer" if final else "progress" if receipt_deadline is not None else "status"
+
+        def finish(status, revision=0):
+            diag.emit("status.end", subject=notice, revision=revision, status=status)
+            if source_id:
+                emit("turn_notice", source_id=source_id, role=role, status=status)
 
         def run():
             yield
@@ -207,7 +236,8 @@ class StatusReplies:
                     revision += 1
                     diag.emit("status.draft", subject=notice, revision=revision)
                     text = self.compose(message, ctx, current, personality=personality, guard=delivery_guard,
-                                        question=question, receipt_deadline=receipt_deadline, budget=budget, stale=stale)
+                                        question=question, receipt_deadline=receipt_deadline, budget=budget,
+                                        stale=stale, recent=recent)
                     if not callable(facts):
                         break
                     with delivery_guard():
@@ -218,7 +248,7 @@ class StatusReplies:
                     stale.add(text)
                     current = latest
             except SnapshotExpired:
-                diag.emit("status.end", subject=notice, status="expired")
+                finish("expired")
                 return
 
             @contextmanager
@@ -231,26 +261,27 @@ class StatusReplies:
 
             if text:
                 send = send_status or (ctx.reply_at if at else ctx.reply)
-                purpose = DELIVERY_PURPOSE.set("answer" if final else "progress" if receipt_deadline is not None else "status")
+                purpose = DELIVERY_PURPOSE.set(role)
                 try:
                     sent = send(message, text, delivery_guard=send_guard)
-                    diag.emit("status.end", subject=notice, revision=revision,
-                              status="submitted" if sent else "unverified")
+                    finish("submitted" if sent else "pending" if isinstance(sent, PendingText) else
+                           "not_submitted" if isinstance(sent, TextNotSubmitted) else "unverified", revision)
                     if receipt_deadline is not None and sent:
                         ctx.logger.info("生图接单回话已提交：消息=%s 到达至提交=%.2f秒",
                                         ctx.members.message_id(message), time.monotonic() - message.received_at)
                 except (SnapshotExpired, RuntimeError):
-                    diag.emit("status.end", subject=notice, revision=revision, status="interrupted")
+                    finish("interrupted", revision)
                     ctx.logger.info("状态回复已失效")
                 finally:
                     DELIVERY_PURPOSE.reset(purpose)
 
             else:
-                diag.emit("status.end", subject=notice, revision=revision, status="no_draft")
+                finish("no_draft", revision)
 
         queued = self.queue.handoff(object(), run())
-        diag.emit("status.handoff", subject=notice, queued=queued,
-                  role="answer" if final else "progress" if receipt_deadline is not None else "status")
+        diag.emit("status.handoff", subject=notice, queued=queued, role=role)
+        if not queued:
+            finish("queue_stopped" if self.queue.stopped.is_set() else "queue_full")
 
     def busy(self):
         return self.queue.busy()

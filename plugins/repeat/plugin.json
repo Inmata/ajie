@@ -1,0 +1,53 @@
+{
+  "name": "repeat",
+  "api": "v1",
+  "version": "1.0.0-rc.1",
+  "author": "Inmata",
+  "description": "不同群友连续发送相同文字时，允许跟一句。与主动接话共用间隔与预算。",
+  "default_enabled": false,
+  "provides": [
+    "chat.repeat"
+  ],
+  "requires": [
+    "group.text.receive",
+    "group.text.send"
+  ],
+  "options": {
+    "quiet_seconds": {
+      "type": "integer",
+      "title": "群聊停顿秒数",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 60
+    },
+    "max_wait_seconds": {
+      "type": "integer",
+      "title": "最长等待秒数",
+      "default": 8,
+      "minimum": 1,
+      "maximum": 120
+    },
+    "start_hour": {
+      "type": "integer",
+      "title": "开始时刻",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 23
+    },
+    "end_hour": {
+      "type": "integer",
+      "title": "结束时刻",
+      "default": 24,
+      "minimum": 1,
+      "maximum": 24
+    },
+    "mention_aliases": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "艾特别名",
+      "default": []
+    }
+  }
+}

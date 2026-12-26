@@ -44,7 +44,7 @@ class FakeDialogue:
 
 def use_dialogue(dialogue):
     """替换插件内的 Dialogue 构造，隔离 W2 的实现进度。"""
-    return patch("plugins.mention_chat.Dialogue", lambda client: dialogue)
+    return patch("plugins.mention_chat.reply_writer.Dialogue", lambda client: dialogue)
 
 
 def make_ctx(plugin, client):

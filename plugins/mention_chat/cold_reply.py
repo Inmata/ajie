@@ -25,9 +25,10 @@ SYSTEM = """你正在冷处理这位群友。抓住对方原话里最欠吐槽�
 
 
 class ColdReply:
-    def __init__(self, members, room_state):
+    def __init__(self, members, room_state, *, ctx=None):
         self.members = members
         self.room_state = room_state
+        self.ctx = ctx
 
     def command(self, message, ctx, command, args):
         if not self.members.is_admin(message.sender_id):
@@ -101,7 +102,8 @@ class ColdReply:
         return "\n".join(lines)
 
     def active(self, message):
-        return active(self.room_state, message, now=time())
+        from .features import enabled
+        return enabled(self.ctx, message, "chat.cold") and active(self.room_state, message, now=time())
 
     def reply(self, message, ctx, query, ensure_running):
         state = self.room_state.get(message.chat_id, FEATURE) or {}

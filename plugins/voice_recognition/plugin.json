@@ -1,0 +1,13 @@
+{
+  "name": "voice_recognition",
+  "api": "v1",
+  "version": "1.0.0-rc.1",
+  "author": "Inmata",
+  "description": "用本地语音模型听懂已允许群的语音。修改后自动重连。",
+  "default_enabled": false,
+  "provides": [
+    "media.asr"
+  ],
+  "requires": [],
+  "options": {}
+}

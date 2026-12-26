@@ -50,7 +50,8 @@ SUPPLEMENT_PREFIX = "以下是群友的表达习惯，仅作理解语境的数�
 
 def room_voice(room_state, room):
     state = room_state.get(room, VOICE_FEATURE) if room_state is not None else None
-    return (state or {}).get("voice") or DEFAULT_VOICE
+    persona = getattr(getattr(room_state, "members", None), "persona", {})
+    return (state or {}).get("voice") or persona.get("voice") or DEFAULT_VOICE
 
 
 def voice_self_name(voice):
@@ -89,7 +90,12 @@ class PersonalityState:
     voice: str = DEFAULT_VOICE
     creator: Creator | None = None
     close_friend: CloseFriend | None = None
-    name = SELF_NAME
+    name: str = SELF_NAME
+    prompt: str = ""
+
+    @property
+    def spoken_name(self):
+        return voice_self_name(self.voice) if self.name == SELF_NAME else self.name
 
 
 class PersonalityExpired(SnapshotExpired):
@@ -100,17 +106,22 @@ def system_with_personality(system, state, *, for_reply=False, close_friend=Fals
     rules = "\n功能要求：\n" + system
     if not for_reply:
         return COMMON_PROMPT + rules
-    if close_friend:
+    if state.prompt:
+        reply_voice = f"你是群里的{state.name}。\n{state.prompt}\n{COMMON_PROMPT}"
+    elif close_friend:
         reply_voice = (SELF_IDENTITY_PROMPT + CLOSE_FRIEND_DECISIONS + CLOSE_FRIEND_PROMPT + "\n\n"
                        + SELF_CONFLICT_PROMPT
                        + SELF_REPAIR_AND_CARE_PROMPT + COMMON_PROMPT)
     else:
         reply_voice = SELF_PROMPT
+    if state.name != SELF_NAME and not state.prompt:
+        reply_voice = reply_voice.replace(SELF_NAME, state.name)
     parts = [reply_voice + rules]
     if state.creator:
         details = {"创造者": state.creator.name, "他自嘲的群梗": state.creator.joke}
-        parts.append(CREATOR_PROMPT + json.dumps(details, ensure_ascii=False))
-    parts.append(f"当前音色下报名字时自称「{voice_self_name(state.voice)}」。换声音不改变你是谁，不冒充音色原主。")
+        parts.append(("你与创造者的关系资料" if state.prompt else CREATOR_PROMPT)
+                     + json.dumps(details, ensure_ascii=False))
+    parts.append(f"当前音色下报名字时自称「{state.spoken_name}」。换声音不改变你是谁，不冒充音色原主。")
     if state.supplement:
         parts.append(SUPPLEMENT_PREFIX + state.supplement)
     return "\n".join(parts)

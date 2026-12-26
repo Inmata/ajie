@@ -150,7 +150,7 @@ class VerifiedCorrectionTests(unittest.TestCase):
         )
         for question in lines:
             with (self.subTest(question=question),
-                    patch("plugins.mention_chat.turn_intents", return_value={"correction"}),
+                    patch("plugins.mention_chat.reply_sources.turn_intents", return_value={"correction"}),
                     patch.object(MentionTools, "search", return_value=ToolResult("search", True, "no attached link")),
                     patch.object(self.fixture.magpie, "fetch", return_value=MagpieResult(SOURCE)) as fetch):
                 self.send(question)
@@ -289,7 +289,7 @@ class VerifiedCorrectionTests(unittest.TestCase):
         self.model.proposal = {"范围": "本群", "对象": "夜骑", "关系": "集合地点", "事实": "这次夜骑在北门集合。",
                                "类别": "状态", "消息编号": 2, "依据类型": "群决定", "常见问法": ["夜骑在哪碰头"]}
         self.model.replies = ["是北门。", "夜骑到北门碰头。"]
-        with patch("plugins.mention_chat.gather_answer_material") as gather:
+        with patch("plugins.mention_chat.reply_sources.gather_answer_material") as gather:
             self.send("你刚才说错了，东门是旧方案，这次夜骑定北门。", sender="wxid_host")
             saved, = self.store.list(ROOM)
             self.members.reset_context(ROOM)

@@ -9,6 +9,7 @@ from ..commands import is_control
 from ..integrations.jev import JevError
 from ..messaging.mentions import strip_at_labels
 from ..timeutil import parse_utc
+from .preview import history_preview
 
 COLLECT_SECONDS = 5
 FOLLOW_SECONDS = 30
@@ -78,7 +79,7 @@ def judge_turn(jev, intent, question, *, previous="", new=""):
         "follow": ("同一人明确在对机器人追问上一轮，指向机器人的答复或同一件事里的未解问题。",
                    "纯感叹或评价、和其他人说话、另起话题，或不清楚是不是在问机器人。"),
         "status": ("发言正在询问机器人上一轮为什么没有正常回答、是否被拦截或处理结果如何。"
-                   "紧接着问‘为什么会这样’也算。",
+                   "对刚才没回音的搜索追问是否能查、是否还在进行，或紧接着问原因，也算。",
                    "纠正或质疑机器人已经发出的某句话、另起话题、询问原问题的具体内容、询问生图任务、要求重试、调侃或与别人说话。"
                    "催一句又接着问名称、事实或做法时，回答新的具体问题。"),
         "clarify": ("新话正好补齐机器人刚问的条件，例如地区、年份、型号、哪场比赛。允许另一位群友补充。",
@@ -128,8 +129,8 @@ def recent_exchange(history, now, *, verified_only=False):
             i -= 1
         if i == 0:
             break
-        reply = " ".join(strip_at_labels(row["text"]).strip() for row in rows[i:end])[:220]
-        return strip_at_labels(rows[i - 1]["text"]).strip()[:180], reply
+        reply = " ".join(strip_at_labels(row["text"]).strip() for row in rows[i:end])
+        return strip_at_labels(rows[i - 1]["text"]).strip()[:180], history_preview(reply, 220)
     return "", ""
 
 

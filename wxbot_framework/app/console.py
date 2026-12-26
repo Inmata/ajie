@@ -37,6 +37,9 @@ class ConsoleCommands:
             logger.info("维护结果：%s", result)
         elif action in ("quit", "exit", "stop") and len(words) == 1:
             app.stop_event.set()
+        elif action == "reconnect" and len(words) == 1:
+            if app._disconnect() and not app.stop_event.is_set():
+                app._connect()
         elif action == "help" and len(words) == 1:
             logger.info('命令：manage [--room 群ID] 帮助 / status / chats / send-voice 会话ID "语音路径" / members [群ID] / history 称呼 [条数] / persona [history|rollback|base|derive] [群ID] / plugins / enable 名称 / disable 名称 / reload [名称] / quit')
         elif action == "status" and len(words) == 1:
@@ -73,13 +76,15 @@ class ConsoleCommands:
             self.persona(words[1:])
         elif action == "plugins" and len(words) == 1:
             for row in app.plugins.status():
-                state = "运行" if row["active"] else "停用"
+                state = row.get("state") or ("运行" if row["active"] else "停用")
                 logger.info("%s [%s] 已处理=%s 异常=%s 丢弃=%s %s", row["name"], state,
                             row["handled"], row["errors"], row["dropped"], row["error"])
         elif action in ("enable", "disable") and len(words) == 2:
-            getattr(app.plugins, action)(words[1])
+            result = getattr(app.plugins, action)(words[1])
+            logger.info("插件操作结果 %s", json.dumps(result, ensure_ascii=False))
         elif action == "reload" and len(words) in (1, 2):
-            app.plugins.reload(words[1] if len(words) == 2 else None)
+            results = app.plugins.reload(words[1] if len(words) == 2 else None)
+            logger.info("插件重载结果 %s", json.dumps(results, ensure_ascii=False))
         else:
             raise ValueError("未知命令；输入 help 查看用法")
 

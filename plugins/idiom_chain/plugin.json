@@ -2,8 +2,49 @@
   "api": "v1",
   "author": "Inmata",
   "pull_request_author": "Acetab",
-  "contributors": ["Inmata", "Acetab"],
+  "contributors": [
+    "Inmata",
+    "Acetab"
+  ],
   "description": "全群成语接龙闯关：内置 29,502 条成语，出题保留常用接法，提供进度、提示、换题与结算；模型复核表外答案",
-  "services": ["llm"],
-  "requires": ["group.text.receive", "group.text.send", "group.text.mention"]
+  "services": [
+    "llm"
+  ],
+  "requires": [
+    "group.text.receive",
+    "group.text.send",
+    "group.text.mention"
+  ],
+  "commands": {
+    "/接龙": "发送成语作答。发「成语接龙」开局，支持提示、换题与退出。"
+  },
+  "options": {
+    "idle_seconds": {
+      "type": "integer",
+      "title": "闲置结束秒数",
+      "default": 1800,
+      "minimum": 60,
+      "maximum": 86400
+    },
+    "target_rounds": {
+      "type": "integer",
+      "title": "通关轮数",
+      "default": 10,
+      "minimum": 3,
+      "maximum": 30
+    },
+    "bot_rescues": {
+      "type": "integer",
+      "title": "机器人救场次数",
+      "default": 3,
+      "minimum": 0,
+      "maximum": 10
+    },
+    "member_names": {
+      "type": "object",
+      "title": "成员显示名",
+      "default": {}
+    }
+  },
+  "version": "1.0.0-rc.1"
 }

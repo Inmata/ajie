@@ -289,7 +289,7 @@ class PluginTests(unittest.TestCase):
         self.ctx.llm_for.return_value = self.model
 
     def consider(self):
-        with patch("plugins.proactive_chat.pick_speech_examples", return_value=[]):
+        with patch("plugins._shared.participation.pick_speech_examples", return_value=[]):
             return self.plugin.consider(ROOM, make_message(), self.ctx)
 
     def test_reply_sends_once_and_counts_quota(self):
@@ -329,7 +329,7 @@ class PluginTests(unittest.TestCase):
             {"id": 10, "sender_id": latest_sender, "text": "刚进群", "received_at": now},
         ]
         message = make_message("刚进群", sender=latest_sender)
-        with patch("plugins.proactive_chat.pick_speech_examples", return_value=[]):
+        with patch("plugins._shared.participation.pick_speech_examples", return_value=[]):
             self.assertTrue(self.plugin.consider(ROOM, message, self.ctx))
         self.ctx.llm_for.assert_called_once_with(message, personality=state, for_reply=True, speaker=target_sender)
         system, user = self.model.complete_json.call_args.args
@@ -349,7 +349,7 @@ class PluginTests(unittest.TestCase):
             {"id": 10, "sender_id": "wxid_b", "text": "这次真五分钟", "received_at": now},
         ]
         second = replace(make_message(rows[-1]["text"]), dispatch_sequence=10)
-        with patch("plugins.proactive_chat.pick_speech_examples", return_value=[]):
+        with patch("plugins._shared.participation.pick_speech_examples", return_value=[]):
             self.assertFalse(self.plugin.consider(ROOM, second, self.ctx))
             self.assertFalse(self.plugin.consider(ROOM, second, self.ctx, recheck=True))
             self.ctx.reply.assert_not_called()
@@ -406,7 +406,7 @@ class PluginTests(unittest.TestCase):
             self.plugin.on_message(make_message("@小助手 你好", is_at_self=True), self.ctx)
             return {"speak": True, "text": "在这呢"}
         self.model.complete_json.side_effect = mention
-        with patch("plugins.proactive_chat.pick_speech_examples", return_value=[]):
+        with patch("plugins._shared.participation.pick_speech_examples", return_value=[]):
             self.assertFalse(self.plugin.consider(room, message, self.ctx, version=version))
         self.ctx.reply.assert_not_called()
 
@@ -607,7 +607,7 @@ class PluginTests(unittest.TestCase):
 
     def test_options_are_validated(self):
         for config in ({"limit": 0}, {"threshold_percent": "60"}, {"start_hour": 10, "end_hour": 9},
-                       {"rooms": "x"}, {"quiet_seconds": 10, "max_wait_seconds": 5}):
+                       {"mention_aliases": "x"}, {"quiet_seconds": 10, "max_wait_seconds": 5}):
             with self.subTest(config=config), self.assertRaises(ValueError):
                 read_options(config)
 
@@ -622,7 +622,8 @@ class PlusOneTests(unittest.TestCase):
         daily.DailySummaryTests.setUp(self)
         self.clock = Clock()
         self.sequence = 0
-        self.speaker = Plugin()
+        from plugins.repeat import Plugin as Repeat
+        self.speaker = Repeat()
         self.speaker.active = True
         self.speaker.options = read_options({})
         self.speaker.members = self.store
@@ -668,7 +669,7 @@ class PlusOneTests(unittest.TestCase):
         observed_reply(self.store, daily.ROOM, "好耶")
         self.enqueue("好耶", daily.OTHER)
         self.assertEqual(self.consider_due(), [False])
-        self.assertEqual(self.speaker.planner.decide.call_count, 3)
+        self.speaker.planner.decide.assert_not_called()
         self.assertEqual(self.backend.sent, [])
 
     def test_commands_self_messages_and_direct_mentions_are_not_queued(self):

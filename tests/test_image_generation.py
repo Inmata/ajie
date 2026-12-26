@@ -320,7 +320,7 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertEqual([], self.backend.images)
         self.assertEqual(["generate_image", "generation_result"], [call["name"] for call in self.server.calls])
 
-    def test_image_service_connection_timeout_is_silent(self):
+    def test_image_service_connection_timeout_closes_the_accepted_request(self):
         def timeout(*args, **kwargs):
             self.wait_for(lambda: bool(self.backend.texts))
             raise MagpieToolsUnavailableError("连接失败或超时")
@@ -328,8 +328,10 @@ class ImageGenerationTests(unittest.TestCase):
         with patch.object(self.plugin.image_reply._client, "submit", side_effect=timeout):
             self.plugin.on_message(self.message(), self.ctx)
             self.wait_done()
-        self.assertEqual(len(self.backend.texts), 1)
+        self.assertEqual(len(self.backend.texts), 2)
         self.assertIn("生图受理", self.ctx._llm.calls[0]["实际状态"])
+        self.assertIn("没有拿到图片", self.backend.texts[-1][1])
+        self.assertIn("远端结果未知", self.backend.texts[-1][1])
         self.assertEqual(self.backend.images, [])
 
     def test_new_image_request_delivers_one_model_written_receipt(self):
@@ -1925,7 +1927,8 @@ class ImageGenerationTests(unittest.TestCase):
         past = self.message("/生图 画一张山谷跑团封面")
         picture = self.root / "valley.png"
         picture.write_bytes(PNG)
-        self.members.record_sent_image(ROOM, str(picture), "test-digest", self.members.message_id(past))
+        attempt = self.members.outbound.prepare(ROOM, "image", str(picture), self.members.message_id(past))
+        self.members.outbound.finish(attempt, True)
         with patch.object(self.ctx._llm, "complete_json", side_effect=[
             lookup("find_images", keyword="跑团"), {"绘图指令": "沿用山谷构图，改成雪景", "参考图": "I1"}
         ]):

@@ -11,7 +11,7 @@ from xml.sax.saxutils import escape
 
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 
-from plugins.member_identity import Plugin
+from support.commands import command
 from wxbot_framework.conversation.dialogue import Dialogue, resolve_reply_quote
 from wxbot_framework.memory.knowledge import KnowledgeStore
 from wxbot_framework.conversation.members import MemberError, MemberStore, name_key
@@ -233,15 +233,13 @@ class MemberTests(unittest.TestCase):
     def test_identity_plugin_binds_actual_message_author(self):
         kb = KnowledgeStore(self.store)
         kb.initialize()
-        ctx = Mock(members=self.store, knowledge=kb, logger=logging.getLogger("MembersTest"))
-        plugin = Plugin()
-        plugin.on_load(ctx)
+        service = Mock(session_id="first")
         # 非管理员群友尝试自助绑定时提示已自动识别微信昵称
-        plugin.on_message(self.message("/绑定 成员乙"), ctx)
-        self.assertIn("管理员", ctx.reply.call_args.args[1])
+        command(self.message("/绑定 成员乙"), kb, service)
+        self.assertIn("管理员", service.send_text.call_args.args[1])
         self.assertIsNone(self.store.resolve("成员乙").wxid)
         # 管理员使用 /绑定 @群友 人物名 完成统一绑定
-        plugin.on_message(self.message("/绑定 @乙 成员乙", sender=SMALL, data={"at_members": (JING,)}), ctx)
+        command(self.message("/绑定 @乙 成员乙", sender=SMALL, data={"at_members": (JING,)}), kb, service)
         self.assertEqual(self.store.resolve("成员乙").wxid, JING)
 
     def test_context_auto_mention_uses_group_name_instead_of_personal_alias(self):
@@ -463,16 +461,14 @@ class MemberTests(unittest.TestCase):
     def test_plugin_free_registration_and_usage(self):
         kb = KnowledgeStore(self.store)
         kb.initialize()
-        ctx = Mock(members=self.store, knowledge=kb, logger=logging.getLogger("MembersTest"))
-        plugin = Plugin()
-        plugin.on_load(ctx)
+        service = Mock(session_id="first")
         self.store.record(self.message("先发一句话", sender=JING, data={"sender_wechat_name": "示例微信名", "self_wxid": ROBOT}))
-        plugin.on_message(self.message("/绑定 示例微信名 测试成员", sender=SMALL), ctx)
+        command(self.message("/绑定 示例微信名 测试成员", sender=SMALL), kb, service)
         self.assertEqual(self.store.resolve("测试成员").wxid, JING)
         self.assertEqual(self.store.at_display_name(JING, ROOM), "示例微信名")
         self.assertEqual(self.store.display_name(JING, ROOM), "测试成员")
-        plugin.on_message(self.message("/绑定", sender=SMALL), ctx)
-        self.assertIn("用法：/绑定", ctx.reply.call_args.args[1])
+        command(self.message("/绑定", sender=SMALL), kb, service)
+        self.assertIn("用法：/绑定", service.send_text.call_args.args[1])
 
     def test_homoglyph_and_anti_impersonation_protection(self):
         kb = KnowledgeStore(self.store)

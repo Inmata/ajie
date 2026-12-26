@@ -696,7 +696,7 @@ class WebProgressContracts(TestCase):
             return handoff(key, timed())
 
         self.enterContext(patch.object(queue, "handoff", side_effect=schedule))
-        self.enterContext(patch("plugins.mention_chat.RESEARCH_ACK_DELAY", 0))
+        self.enterContext(patch("plugins.mention_chat.reply_sources.RESEARCH_ACK_DELAY", 0))
         self.addCleanup(self.notice_window.set)
         self.addCleanup(self.progress_wording_release.set)
         self.addCleanup(self.final_wording_release.set)

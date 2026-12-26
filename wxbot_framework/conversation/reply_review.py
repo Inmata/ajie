@@ -132,6 +132,31 @@ def correction_evidence(jev, members, snapshot, message, question, *, quote=None
     return [row for score, row in ranked if score >= 0.7]
 
 
+def repeated_action(members, snapshot, quote_id=""):
+    """用原轮次的回执识别自动加一。相同措辞本身无法区分手发、引用和自动跟读。"""
+    rows = snapshot.history[-8:]
+    if quote_id:
+        rows = [r for r in rows if r.get("bot_generated") and str(r.get("context_message_id")) == str(quote_id)]
+    sources = {r.get("reply_to") if r.get("bot_generated") else r.get("id")
+               for r in rows if r.get("bot_generated") or not r.get("is_self")}
+    sources = [i for i in sources if i]
+    if not sources or not callable(getattr(members, "transaction", None)):
+        return None
+    with members.transaction() as db:
+        result = db.execute(f"""SELECT r.source_id, r.output FROM reply_receipts r
+            JOIN reply_receipt_context c ON c.receipt_id=r.id
+            WHERE r.account=? AND r.room=? AND r.generation=? AND r.kind='text'
+            AND r.source_id IN ({','.join('?' for _ in sources)}) AND r.status='submitted'
+            AND c.purpose='repeat' ORDER BY r.id DESC LIMIT 1""",
+            (members.account, snapshot.room, snapshot.generation, *sources)).fetchone()
+    if result:
+        source, text = result
+        if any((row.get("reply_to") if row.get("bot_generated") else row["id"]) == source
+               and row["text"].strip() == text for row in rows):
+            return {"动作": "自动加一", "触发情况": "前面两位不同群友接连发了相同的话，随后自动跟了一句",
+                    "已提交的文字": text}
+
+
 @dataclass(frozen=True)
 class ReplyReview:
     status: str

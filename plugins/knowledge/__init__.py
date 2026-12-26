@@ -3,7 +3,7 @@ from contextlib import contextmanager
 import re
 
 from wxbot_framework import diagnostics as diag
-from wxbot_framework.commands import command_text, help_text, unknown_command_reply
+from wxbot_framework.commands import command_text, unknown_command_reply
 from wxbot_framework.conversation.members import MemberError, SnapshotExpired, parse_aliases
 from wxbot_framework.conversation.profiles import profile_messages, suggest_people, write_profile
 from wxbot_framework.conversation.reply_voice import reply_in_voice, write_reply
@@ -66,22 +66,14 @@ class Plugin:
             for part in split_text(self.format_items(items, self.knowledge.display_timezone)):
                 ctx.reply(message, part)
             return
-        if command not in ("/纠正", "/忘记", "/关联人物", "/help"):
-            if command.startswith("/") and not message.is_self:
-                hint = unknown_command_reply(command, is_admin=self.members.is_admin(message.sender_id))
-                if hint:
-                    suggestion = re.search(r"/[\w-]+", hint).group()
-                    facts = {"未识别的命令": command, "可尝试的准确命令": suggestion,
-                             "需保留原描述和原引用": suggestion != "/help"}
-                    reply_in_voice(ctx, message, intent="给出具体的命令纠正建议；没有可靠候选时就指向帮助。",
-                                   facts=facts, verbatim=(suggestion,))
-            return
-        try:
-            text = self.handle(command, argument, message)
-        except (MemberError, ValueError) as error:
-            text = str(error)
-        for part in split_text(text):
-            ctx.reply(message, part)
+        if command.startswith("/") and not message.is_self:
+            hint = unknown_command_reply(command, is_admin=self.members.is_admin(message.sender_id))
+            if hint:
+                suggestion = re.search(r"/[\w-]+", hint).group()
+                facts = {"未识别的命令": command, "可尝试的准确命令": suggestion,
+                         "需保留原描述和原引用": suggestion != "/help"}
+                reply_in_voice(ctx, message, intent="给出具体的命令纠正建议；没有可靠候选时就指向帮助。",
+                               facts=facts, verbatim=(suggestion,))
 
     def _profile_turn(self, message, ctx, argument):
         anchor = self.members.message_id(message) or self.members.latest_id(message.chat_id) + 1
@@ -182,36 +174,6 @@ class Plugin:
                                personality=personality, delivery_guard=guard)
             except SnapshotExpired:
                 pass
-
-    def handle(self, command, argument, message):
-        room, sender = message.chat_id, message.sender_id
-        if command == "/help":
-            return help_text(self.members.is_admin(sender))
-        if command == "/关联人物":
-            if not self.members.is_admin(sender):
-                raise MemberError("只有管理员可以关联人物")
-            targets = [wxid for wxid in message.data.get("at_members", ()) if wxid != self.members.account]
-            from wxbot_framework.messaging.mentions import strip_at_labels
-            if targets:
-                name = strip_at_labels(argument).strip()
-                if len(targets) != 1 or not name:
-                    raise MemberError("用法：/绑定 @群友 人物名")
-                target_wxid = targets[0]
-            else:
-                tokens = argument.split(maxsplit=1)
-                if len(tokens) != 2:
-                    raise MemberError("用法：/绑定 <@群友|M序号|微信昵称|wxid> <人物名>")
-                target_wxid = self.members.resolve_member_target(room, tokens[0])
-                name = tokens[1].strip()
-            entity = self.knowledge.link(room, target_wxid, name, sender, create_if_missing=True)
-            return f"已关联：{self.members.wechat_name(target_wxid) or self.members.display_name(target_wxid, room) or '该成员'} → {entity['name']}。"
-        if command in ("/纠正", "/忘记"):
-            values = argument.split(maxsplit=1)
-            if (not values or not values[0].isdigit() or len(values) != (1 if command == "/忘记" else 2)):
-                raise MemberError("用法：/忘记 编号" if command == "/忘记" else "用法：/纠正 编号 新内容")
-            self.knowledge.edit(room, int(values[0]), sender, forget=command == "/忘记",
-                                content=values[1] if len(values) == 2 else None)
-            return "已停用该记忆，聊天原文仍保留。" if command == "/忘记" else "已纠正并保存修订记录。"
 
     @staticmethod
     def format_group_profile(name, entity, items, is_admin=False):

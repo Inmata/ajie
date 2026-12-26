@@ -1,6 +1,14 @@
 {
   "api": "v1",
+  "default_enabled": false,
   "author": "Inmata",
   "description": "在群里用 /表情 发送内置表情包",
-  "requires": ["group.text.receive", "group.image.send"]
+  "requires": [
+    "group.text.receive",
+    "group.image.send"
+  ],
+  "commands": {
+    "/表情": "选择吃瓜、笑死或懂了"
+  },
+  "version": "1.0.0-rc.1"
 }

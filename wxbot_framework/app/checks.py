@@ -13,9 +13,9 @@ from .upgrades import read_upgrade
 
 
 def enabled_specs(specs, config):
-    """按发现顺序产出 (spec, 是否启用)；清单未声明的插件默认启用。"""
+    """沿用各插件的默认启动策略，本地插件须显式启用。"""
     for spec in specs.values():
-        yield spec, config.get("plugins", {}).get(spec.name, {}).get("enabled", True)
+        yield spec, config.get("plugins", {}).get(spec.name, {}).get("enabled", spec.default_enabled)
 
 
 def required_services(specs, config):
@@ -51,6 +51,11 @@ def check_runtime(app, store, config):
         if app.maintenance is None:
             raise ValueError("维护目标需要成员目录")
         app.maintenance.room()
+    greeting = app.maintenance_options.get("startup_greeting")
+    if greeting:
+        if app.maintenance is None:
+            raise ValueError("启动问候需要成员目录")
+        app.maintenance.room(explicit=greeting["room"])
     if app.maintenance_options["announcements"]:
         if app.maintenance is None:
             raise ValueError("更新公告需要成员目录")
@@ -60,10 +65,12 @@ def check_runtime(app, store, config):
 
 def check_plugins(app, store, config, specs):
     """编译启用插件源码，并按清单声明的服务需求解析配置。"""
+    from ..plugin_engine.manifest import validate_options
     if "llm" in required_services(specs, config):
         LLMClient.from_file(_llm_config(store, config))
     for spec, enabled in enabled_specs(specs, config):
         if enabled:
+            validate_options(spec, config.get("plugins", {}).get(spec.name, {}))
             for source in spec.path.parent.rglob("*.py"):
                 compile(source.read_bytes(), str(source), "exec")
 

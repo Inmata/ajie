@@ -40,9 +40,36 @@ ADMIN_HELP = ("—— 管理员命令 ——\n"
 HELP_TEXT = PUBLIC_HELP + "\n" + ADMIN_HELP
 
 
-def help_text(is_admin=False):
-    """普通成员只看到公开命令；管理员额外看到管理命令。"""
-    return HELP_TEXT if is_admin else PUBLIC_HELP
+def help_text(is_admin=False, plugins=None, room=None):
+    """群内帮助只显示本群可用命令，扩展插件通过清单注册说明。"""
+    if plugins is None:
+        return HELP_TEXT if is_admin else PUBLIC_HELP
+    commands = {"/人格": "查看本群机器人身份", "/help": "查看当前功能"}
+    admin = {}
+    capabilities = set()
+    enabled = []
+    for plugin in plugins:
+        options = plugin.get("options", {})
+        include, exclude = options.get("include_rooms"), options.get("exclude_rooms", ())
+        if plugin["active"] and room not in exclude and (not include or room in include):
+            enabled.append(plugin)
+            capabilities.update(plugin.get("provides", ()))
+    lines = []
+    if "chat.mention" in capabilities:
+        lines.append("艾特我，或引用我说过的话继续聊。")
+    for plugin in enabled:
+        features = set(plugin.get("provides", ()))
+        if features.intersection({"media.voice", "media.song", "tools.image", "chat.cold"}) and "chat.mention" not in capabilities:
+            continue
+        commands.update(plugin.get("commands", {}))
+        admin.update(plugin.get("admin_commands", {}))
+    lines.extend(f"{name}：{detail}" for name, detail in commands.items())
+    if is_admin:
+        lines.append("—— 管理员命令 ——")
+        lines.extend(f"{name}：{detail}" for name, detail in admin.items())
+        lines.extend(line for line in ADMIN_HELP.splitlines()[1:]
+                     if not line.startswith(("/冷处理", "/音色", "/语音回复", "/想听清单")))
+    return "\n".join(lines)
 
 
 def command_text(text):

@@ -93,7 +93,7 @@ IMAGE_NEXT = {
 }
 
 
-def read(scene,judge):
+def read(scene,judge, *, images=True, songs=True):
     exp=scene.explicit;qid=scene.scoped_quote
     vote_ref = diag.new_ref() if trace.enabled() else None
     def ret(mode,*,ref=0,why='',materials=(),ask='',prior='',contract=(),quoted_image=None,image_choice_audit=None,image_text=""):
@@ -133,12 +133,14 @@ def read(scene,judge):
             return ret("silent", why="other conversation")
         state["并行对话"] = ("也有真人在问发起人。按当前原话判断答的是哪一个。"
                          "只有明确在回答生图追问才执行；没引用不等于回答真人。")
-    choices = NEXT
+    from .features import allowed_action
+    choices = {name: rule for name, rule in NEXT.items() if allowed_action(name, images=images, songs=songs)}
     if pending:
         actions = (("image_picture", "image_words") if pending["约束"] == "等选图或文字" else
                    ("image_provide", "image_delegate", "image_revise_sources", "image_status"))
         actions = (*actions, "image_cancel", "image_new", "image_replace") if not offered else ()
-        choices = {**NEXT, **{key: IMAGE_NEXT[key] for key in actions}}
+        if images:
+            choices.update({key: IMAGE_NEXT[key] for key in actions})
     wait_instruction = ('先判断是不是在回答等待的那一项。本人可把创意交给你，但不等于免除必要素材；'
                         '闲聊、教程、进度、拒绝、另起不要当作补充。没有引用且说话对象不清时不要执行。') if pending else ''
     if picture_answer:

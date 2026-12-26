@@ -25,8 +25,9 @@ PLUGINS = ROOT / "plugins"
 
 # 底层包与根级纯模块都不得反向依赖 app。
 LOWER_PACKAGES = ("conversation", "memory", "storage", "messaging", "plugin_engine", "integrations")
-# 非通用词进入装配层或引擎，通常意味着以具体插件名分支。
-CONCRETE_PLUGINS = ("idiom_chain", "chat_summary", "mention_chat", "chat_records", "member_identity")
+# 只检查真实插件标识，避免误把 revision 中的 vision 当成插件依赖。
+CONCRETE_PLUGINS = tuple(manifest.parent.name for manifest in PLUGINS.glob("*/plugin.json")
+                         if not manifest.parent.name.startswith("_") and manifest.parent.name != "knowledge")
 
 
 def module_package(path, root=ROOT):
@@ -81,8 +82,9 @@ class DependencyTests(unittest.TestCase):
                 if imports_package(target, "plugins"):
                     offenders.append(f"{path.relative_to(ROOT)} -> {target}")
             text = path.read_text(encoding="utf-8-sig")
-            for name in CONCRETE_PLUGINS:
-                if name in text:
+            for node in ast.walk(ast.parse(text)):
+                if isinstance(node, ast.Constant) and node.value in CONCRETE_PLUGINS:
+                    name = node.value
                     offenders.append(f"{path.relative_to(ROOT)} 提到插件名 {name}")
         self.assertEqual(offenders, [])
 

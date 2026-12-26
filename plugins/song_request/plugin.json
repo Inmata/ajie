@@ -1,0 +1,21 @@
+{
+  "name": "song_request",
+  "api": "v1",
+  "version": "1.0.0-rc.1",
+  "author": "Inmata",
+  "description": "播放已配置本地曲库的片段，支持清唱、伴奏和待补录清单。",
+  "default_enabled": false,
+  "provides": [
+    "media.song"
+  ],
+  "requires": [
+    "voice.send"
+  ],
+  "options": {},
+  "commands": {
+    "/点歌": "从可用曲库选择歌曲和版本"
+  },
+  "admin_commands": {
+    "/想听清单": "查看待补录曲目"
+  }
+}

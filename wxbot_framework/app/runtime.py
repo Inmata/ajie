@@ -54,7 +54,8 @@ class BotApplication:
         capabilities = TEXT_CAPABILITIES if generic else CAPABILITIES
         self.plugins = PluginManager(root / "plugins", store, self.service, capabilities,
                                      self.config.get("plugin_queue_size", 128), member_store=self.members,
-                                     knowledge_store=self.knowledge, room_state_store=self.room_state)
+                                     knowledge_store=self.knowledge, room_state_store=self.room_state,
+                                     on_features_changed=self._features_changed if "ajie_version" in self.config else None)
         # 插件发现后复用与发送相同的署名快照校验公告长度。
         self.contributors = self.plugins.contributions()
         self.maintenance_options = maintenance_options(self.config, contributors=self.contributors)
@@ -63,6 +64,7 @@ class BotApplication:
         self.backend_factory = backend_factory or self._make_backend
         self.backend = None
         self.stop_event = threading.Event()
+        self.ready_event = threading.Event()
         self.commands = queue.Queue()
         self.last_cleanup = None
         self._connection_ready = False
@@ -78,7 +80,14 @@ class BotApplication:
         allowed = self.config.get("chat_allowlist") or rooms
         authorized = set(rooms).intersection(allowed)
         trace_rooms = authorized if self.members is not None and not self.members.daily_clear else ()
-        return NativeTextBackend(self.root, self.config, voice_rooms=authorized, trace_rooms=trace_rooms)
+        config = self.config
+        if "ajie_version" in config:
+            authorized = {room for room in authorized if self.plugins.has_feature("media.asr", room=room)}
+            directory = self.store.path.parent
+            media = dict(config["media"])
+            media["asr"] = media["asr"] or str(directory / "media" / "voice-asr")
+            config = {**config, "media": media, "image_directory": str(directory / "data" / "images")}
+        return NativeTextBackend(self.root, config, voice_rooms=authorized, trace_rooms=trace_rooms)
 
     def _log_connection_error(self, error):
         text = f"{type(error).__name__}: {error}"
@@ -158,7 +167,7 @@ class BotApplication:
         self._startup_messages_attempted = True
         # Local operator may explicitly request one silent maintenance restart.
         # Consume only after a successful connection; never suppress subsequent normal starts.
-        once = self.root / ".runtime" / "silent_start.once"
+        once = (self.store.path.parent if hasattr(self, "store") else self.root) / ".runtime" / "silent_start.once"
         try:
             once.replace(once.with_suffix(".consumed"))
         except FileNotFoundError:
@@ -179,6 +188,33 @@ class BotApplication:
         """后台读取标准输入；实现见 ``app/console.py``。"""
         return self.console.read_stdin()
 
+    def _features_changed(self, features):
+        if "media.asr" in features and self._connection_ready:
+            self.commands.put("reconnect")
+        if "media.voice" in features and self.ready_event.is_set():
+            for name, record in list(self.plugins.records.items()):
+                if "chat.mention" in record.spec.provides:
+                    row = self.plugins.reload(name)[0]
+                    if not row["ok"]:
+                        raise ValueError(row["error"])
+        if not features.intersection({"memory.learning", "timers.hourly"}):
+            return
+        with self._background_lock:
+            data = self.store.load()
+            self.config.update(memory=data["memory"], hourly_chat=data["hourly_chat"])
+            self.memory_options, self.hourly_options = feature_options(self.config)
+            for key, attr in (("memory.learning", "memory_worker"), ("timers.hourly", "hourly_scheduler")):
+                worker = getattr(self, attr)
+                if key in features and worker:
+                    worker.close()
+                    setattr(self, attr, None)
+            self._start_background()
+
+    def _service_rooms(self, feature):
+        allowed = self.config.get("chat_allowlist") or self.members.groups
+        return {room for room in self.members.groups.intersection(allowed)
+                if "ajie_version" not in self.config or self.plugins.has_feature(feature, room=room)}
+
     def _start_background(self):
         if self.stop_event.is_set():
             return
@@ -188,8 +224,9 @@ class BotApplication:
             raise ValueError("长期记忆和定时聊天需要成员记录，history_enabled=true、daily_clear=false")
         from ..integrations.llm import LLMClient
         path = self.store.path.parent / self.config.get("llm_config_file", "llm_config.json")
-        client = LLMClient.from_file(path)
-        if self.memory_options["enabled"] and not self.memory_worker:
+        memory_rooms = self._service_rooms("memory.learning")
+        hourly_rooms = self._service_rooms("timers.hourly")
+        if self.memory_options["enabled"] and not self.memory_worker and memory_rooms:
             from ..memory.worker import MemoryWorker
             self.memory_worker = MemoryWorker(self.knowledge, LLMClient.learning_from_file(path),
                                               batch_size=self.memory_options["batch_size"],
@@ -197,13 +234,14 @@ class BotApplication:
                                               display_timezone=self.display_timezone, jev=self._jev_client(),
                                               persona_refresh_hours=self.memory_options["persona_refresh_hours"],
                                               persona_days=self.memory_options["persona_days"])
+            self.memory_worker.enabled_rooms = memory_rooms
             self.memory_worker.start()
-        if self.hourly_options["enabled"] and not self.hourly_scheduler:
+        if self.hourly_options["enabled"] and not self.hourly_scheduler and hourly_rooms:
             from ..memory.hourly import HourlyScheduler
             options = {key: value for key, value in self.hourly_options.items() if key != "enabled"}
             self.hourly_scheduler = HourlyScheduler(
-                self.knowledge, self.service, client, jev=self._jev_client(), **options,
-                allowlist=self.config.get("chat_allowlist", []),
+                self.knowledge, self.service, LLMClient.from_file(path), jev=self._jev_client(), **options,
+                allowlist=hourly_rooms,
                 stale_minutes=lambda: self.hourly_options["stale_candidate_minutes"],
                 ready=lambda: self._connection_ready)
             self.hourly_scheduler.start()
@@ -220,6 +258,8 @@ class BotApplication:
             return None
 
     def update_feature(self, section, changes):
+        if hasattr(self, "settings_changed"):
+            return self.settings_changed(section, changes)
         with self._background_lock:
             if self.stop_event.is_set():
                 raise ValueError("机器人正在退出，未修改后台设置")
@@ -262,13 +302,15 @@ class BotApplication:
             startup_services(self)
             if run_trace:
                 diag.request_scope_refresh()
-            self._start_background()
+            if "ajie_version" not in self.config:
+                self._start_background()
             self.plugins.reload()
             if self.maintenance_router:
                 self.maintenance_router.start()
             if self.config.get("console", True):
                 threading.Thread(target=self._read_console, name="BotConsole", daemon=True).start()
-            logger.info("框架已启动；输入 help 查看插件管理命令，Ctrl+C 退出")
+            self.ready_event.set()
+            logger.info("机器人已启动")
             if run_trace:
                 diag.emit("app.lifecycle", root=run_trace, stage="runtime", status="framework_ready")
             while not self.stop_event.is_set():

@@ -49,7 +49,7 @@ class ModelHandler(BaseHTTPRequestHandler):
 
 class ModelDeliveryProperties(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}))
+        self.enterContext(patch("urllib.request.proxy_bypass", return_value=True))
 
     def server(self, *, reason="stop", content="模型完整正文", interval=None, status=200):
         server = ThreadingHTTPServer(("127.0.0.1", 0), ModelHandler)

@@ -285,7 +285,7 @@ class MentionTools:
     """一次艾特提问的工具调用；``magpie`` 是延迟取得 MagpieTools 的可调用对象（取不到时抛异常）。"""
 
     def __init__(self, *, router, magpie, images, image_supported, logger, clock=time.monotonic,
-                 budget=BUDGET_SECONDS, stopped=None, members=None):
+                 budget=BUDGET_SECONDS, stopped=None, members=None, enabled=lambda name: True):
         self.router = router
         self.magpie = magpie
         self.images = images
@@ -296,6 +296,7 @@ class MentionTools:
         self.budget = budget
         self.stopped = stopped
         self.public = None
+        self.enabled = enabled
 
     def run(self, **options):
         """在调用线程内完成一轮，供离线调用者使用。"""
@@ -308,6 +309,8 @@ class MentionTools:
 
     def search(self, query):
         """等待搜索结果，等待期间暂停本轮回复计时。"""
+        if not self.enabled(SEARCH):
+            return ToolResult(SEARCH, False, note="本群已关闭联网检索，未发起查询")
         from contextlib import nullcontext
         from ..integrations.reply_budget import CURRENT
 
@@ -394,7 +397,7 @@ class MentionTools:
         question = focus.question
         context = focus.context(previous_subject if focus.reference else "")
         outcome = ToolOutcome(context=context)
-        may_search = self.public is None or self.public.allowed
+        may_search = self.enabled(SEARCH) and (self.public is None or self.public.allowed)
         retry = _SEARCH_RETRY.search(question.strip()) if may_search else None
         if retry and (previous_search or retry[1] not in ("重试", "重试一下")):
             if not previous_search:
@@ -426,7 +429,9 @@ class MentionTools:
         quoted_image = ref_type in ("3", "47")
         image, candidates, ask_which = None, (), ASK_WHICH_IMAGE
         own_candidates = False
-        if quoted_asset is not None:
+        if not self.enabled(VISION):
+            explicit_vision = quoted_image = all_images = False
+        elif quoted_asset is not None:
             # Trust only the exact asset resolved for this reply, including an explicit miss.
             # Do not fall back to a newer upload, matching digest, or a conflicting sender.
             quoted_image = True
@@ -549,6 +554,8 @@ class MentionTools:
             return None
 
     def _vision(self, image, question, deadline):
+        if not self.enabled(VISION):
+            return ToolResult(VISION, False, note="本群已关闭识图")
         if image.status == PENDING:
             image = self.images.wait(image, min(PENDING_WAIT_SECONDS, max(0, deadline - self.clock())),
                                      stopped=self.stopped)
@@ -588,6 +595,8 @@ class MentionTools:
         """调用一次工具；``retries`` 次内遇到超时或服务连不上，且剩余时间够一次调用时再试。"""
         failed = ToolResult(tool, False, note="这轮时间不够，没来得及调用")
         for attempt in range(retries + 1):
+            if not self.enabled(tool):
+                return ToolResult(tool, False, note="本群已关闭该工具，本次未调用")
             if deadline is not None and deadline - self.clock() < MIN_CALL_SECONDS:
                 return failed
             client = self._client()

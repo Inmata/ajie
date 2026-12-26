@@ -77,7 +77,8 @@ class MessageIngress:
                     if message.trace_ref:
                         self._trace(message, "history_failed")
             if message.data.get("dispatch_to_plugins", True):
-                if cold_state.active(getattr(app, "room_state", None), message):
+                if (cold_state.active(getattr(app, "room_state", None), message)
+                        and ("ajie_version" not in app.config or app.plugins.cold_enabled(message.chat_id))):
                     if message.trace_ref:
                         self._trace(message, "cold_plugins")
                     app.plugins.dispatch(replace(message, data={**message.data, "cold_at_ingress": True}))
@@ -121,6 +122,7 @@ class MessageIngress:
         native = self._native_ref(scope, message.data.get("native_message_id"))
         diag.emit("ingress.received", root=root, scope=scope, subject=native,
                   msg_type=message.type, is_self=message.is_self, is_group=True,
+                  mentioned=bool(message.data.get("is_at_self")),
                   quoted=bool(message.data.get("quote")), key_present=native is not None,
                   source=message.trace_origin)
         return replace(message, trace_ref=root, trace_scope=scope)

@@ -190,19 +190,27 @@ class ForegroundTrace(unittest.TestCase):
         def fail(system, payload, **kwargs):
             if web.OPEN in payload:
                 raise LLMTimeoutError("do-not-copy-the-synthetic-provider-token")
+            if payload.startswith('{"群友原话"'):
+                facts = json.JSONDecoder().raw_decode(payload)[0]["实际状态"]
+                if "超时" in facts.get("结果", ""):
+                    return "这轮写答复超时了，还没能给你核实结果。"
             return original(system, payload, **kwargs)
 
         h.h.model.complete_text = fail
         started, progress, _ = h.run_blocked("查一下苏州博物馆本周五开不开？", *h.recorder())
         self.assertTrue(started and progress)
-        self.assertEqual([kind for *_, kind in h.h.sent], ["progress"])
+        self.assertEqual([kind for *_, kind in h.h.sent], ["progress", "answer"])
+        self.assertIn("超时", h.h.sent[-1][2])
         rows = self.events()
+        self.assertEqual([r["role"] for r in self.fields(rows, "status.handoff")], ["answer"])
+        self.assertEqual([r["status"] for r in self.fields(rows, "status.end")], ["submitted"])
         self.assertIn("submitted", [r["state"] for r in self.fields(rows, "reply.progress")])
         attempts = [r for r in rows if r["kind"] == "writer.attempt"]
         self.assertEqual([r["fields"]["reason"] for r in attempts], ["initial", "retry"])
         self.assertEqual(attempts[1]["parent"], attempts[0]["subject"])
         self.assertEqual([r["reason"] for r in self.fields(rows, "writer.failed")], ["timeout"] * 2)
         self.assertFalse(self.fields(rows, "reply.closed")[0]["submitted"])
+        self.assertEqual(self.fields(rows, "reply.closed")[0]["reason"], "timeout")
         self.assertFalse(self.fields(rows, "writer.part"))
         self.assertNotIn("synthetic-provider-token", json.dumps(rows))
 

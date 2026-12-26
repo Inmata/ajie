@@ -55,7 +55,7 @@ class RuntimeControl:
         return self._app.plugins.status()
 
     def set_plugin_enabled(self, name, enabled):
-        getattr(self._app.plugins, "enable" if enabled else "disable")(name)
+        return getattr(self._app.plugins, "enable" if enabled else "disable")(name)
 
     def reload_plugins(self, name=None):
         return self._app.plugins.reload(name)

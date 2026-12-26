@@ -1,7 +1,118 @@
 {
   "api": "v1",
+  "default_enabled": false,
   "author": "Inmata",
-  "description": "不同群友连续发相同文字时自动加一；其他停顿用 Jev 判断是否接话，共用主动发言配额与冷却",
-  "services": ["llm"],
-  "requires": ["group.text.receive", "group.text.send"]
+  "description": "在群聊停顿时判断是否适合接话，和定时发言共用预算。",
+  "services": [
+    "llm"
+  ],
+  "requires": [
+    "group.text.receive",
+    "group.text.send"
+  ],
+  "options": {
+    "quiet_seconds": {
+      "type": "integer",
+      "title": "群聊停顿秒数",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 60
+    },
+    "max_wait_seconds": {
+      "type": "integer",
+      "title": "最长等待秒数",
+      "default": 8,
+      "minimum": 1,
+      "maximum": 120
+    },
+    "wait_recheck_seconds": {
+      "type": "integer",
+      "title": "复判间隔秒数",
+      "default": 20,
+      "minimum": 5,
+      "maximum": 120
+    },
+    "threshold_percent": {
+      "type": "integer",
+      "title": "接话阈值（%）",
+      "default": 25,
+      "minimum": 1,
+      "maximum": 100
+    },
+    "streak_step_percent": {
+      "type": "integer",
+      "title": "连续发言阈值增量（%）",
+      "default": 10,
+      "minimum": 0,
+      "maximum": 50
+    },
+    "limit": {
+      "type": "integer",
+      "title": "窗口内发言上限",
+      "default": 5,
+      "minimum": 1,
+      "maximum": 30
+    },
+    "window_seconds": {
+      "type": "integer",
+      "title": "统计窗口秒数",
+      "default": 600,
+      "minimum": 60,
+      "maximum": 86400
+    },
+    "gap_seconds": {
+      "type": "integer",
+      "title": "两次间隔秒数",
+      "default": 60,
+      "minimum": 0,
+      "maximum": 3600
+    },
+    "max_streak": {
+      "type": "integer",
+      "title": "最多连续发言数",
+      "default": 2,
+      "minimum": 1,
+      "maximum": 10
+    },
+    "streak_reset_messages": {
+      "type": "integer",
+      "title": "重置连续次数所需消息",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 50
+    },
+    "context_limit": {
+      "type": "integer",
+      "title": "上下文条数",
+      "default": 15,
+      "minimum": 3,
+      "maximum": 50
+    },
+    "start_hour": {
+      "type": "integer",
+      "title": "开始时刻",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 23
+    },
+    "end_hour": {
+      "type": "integer",
+      "title": "结束时刻",
+      "default": 24,
+      "minimum": 1,
+      "maximum": 24
+    },
+    "mention_aliases": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "艾特别名",
+      "default": []
+    }
+  },
+  "provides": [
+    "chat.proactive"
+  ],
+  "version": "1.0.0-rc.1"
 }

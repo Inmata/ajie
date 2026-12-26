@@ -10,10 +10,11 @@ from wxbot_framework.conversation.personality import DEFAULT_VOICE, VOICE_FEATUR
 from wxbot_framework.conversation.members import MemberError
 from wxbot_framework.conversation.reply_voice import reply_in_voice
 from wxbot_framework.integrations.voice_synth import synthesize_voice
-from wxbot_framework.integrations.voice_local import LocalVoice
+from wxbot_framework.integrations.voice_local import INITIALISM, LocalVoice
 from wxbot_framework.integrations.voice_trace import parent_trace, trace_context, voice_event, voice_phase
 from wxbot_framework.integrations.jev import JevError
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyExpired
+from .features import enabled as feature_enabled
 
 COMMAND = "/音色"
 READ_COMMAND = "/语音"
@@ -63,6 +64,13 @@ def voice_parts(reply):
     while len(remaining) > _MAX_REQUEST_CHARS:
         end = max(remaining.rfind(mark, 0, _MAX_REQUEST_CHARS) for mark in "。！？!?；;，,、 ")
         end = end + 1 if end >= 0 else _MAX_REQUEST_CHARS
+        if end == _MAX_REQUEST_CHARS:
+            for abbreviation in INITIALISM.finditer(remaining):
+                if abbreviation.start() >= end:
+                    break
+                if abbreviation.end() > end:
+                    end = abbreviation.start()
+                    break
         parts.append(remaining[:end].strip())
         remaining = remaining[end:].strip()
     if remaining:
@@ -83,14 +91,17 @@ class VoiceReply:
         self._next = {}
         self._fixed_next = {}
         self._voices = ()
+        self._directory = None
         self._local = None
         self._stopped = False
         self._synthesis_lock = Lock()
 
-    def start(self, logger):
+    def start(self, logger, *, directory=None):
+        self._close_local()
         self._stopped = False
-        self._voices = LocalVoice.available_voices()
-        if self._voices:
+        self._directory = directory
+        self._voices = LocalVoice.available_voices(directory) if directory else LocalVoice.available_voices()
+        if self._voices and not directory:
             try:
                 self._local = LocalVoice(DEFAULT_VOICE if DEFAULT_VOICE in self._voices else self._voices[0])
             except OSError as error:
@@ -177,6 +188,8 @@ class VoiceReply:
                               "管理员可用": True, "到期自动恢复": True}, required=("/语音",))
 
     def reply_command(self, message, ctx, args):
+        if not feature_enabled(ctx, message, "media.voice"):
+            return
         room = message.chat_id
         state = ctx.room_state.get(room, REPLY_FEATURE) or {}
         if not args:
@@ -209,6 +222,8 @@ class VoiceReply:
         ctx.reply(message, f"本群对{name}的固定语音已{'开启' if enabled else '关闭'}。")
 
     def command(self, message, ctx, choice):
+        if not feature_enabled(ctx, message, "media.voice"):
+            return
         room = message.chat_id
         if not choice:
             available = "、".join(self._voices) or "未安装角色音色"
@@ -291,6 +306,8 @@ class VoiceReply:
 
     def send(self, message, ctx, reply, *, voice, guard, dispatch=None, automatic=False):
         """合成失败返回 None；已提交则返回微信发送结果。"""
+        if not feature_enabled(ctx, message, "media.voice"):
+            return None
         now = monotonic()
         budget = CURRENT.get()
         trace = parent_trace(ctx.logger)
@@ -316,7 +333,7 @@ class VoiceReply:
             if request:
                 diag.emit("voice.synthesized", subject=request, ready=wav is not None, target_ref=diag.ref(voice),
                           bytes=len(wav) if type(wav) is bytes else None)
-            if wav is None:
+            if wav is None or self._stopped or not feature_enabled(ctx, message, "media.voice"):
                 trace.event("交回文字发送", source_id=source_id)
                 return None
             ready = monotonic()
@@ -353,7 +370,7 @@ class VoiceReply:
                 try:
                     if self._local is None:
                         ctx.logger.info("本地音色进程重新启动：%s", voice)
-                        self._local = LocalVoice(voice)
+                        self._local = LocalVoice(voice, directory=self._directory) if self._directory else LocalVoice(voice)
                     if automatic and self._local.warming_up:
                         voice_event("跳过语音", reason="子进程正在预热")
                         diag.emit("voice.fallback", reason="warmup")

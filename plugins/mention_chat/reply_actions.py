@@ -47,27 +47,32 @@ def _review_image_intent(judge, text, quote, *, just_delivered, stopped):
 
 
 def choose_format(ctx, message, snapshot, text, previous_prompt, stopped, *, just_delivered=False):
+    from .features import enabled
+    images = enabled(ctx, message, "tools.image")
+    songs = enabled(ctx, message, "media.song")
     quote = message.data.get("quote") or {}
     cutoff = ctx.members.now() - timedelta(minutes=30)
     own_ids = {r["id"] for r in snapshot.messages if parse_utc(r["received_at"]) >= cutoff}
     recent = [{"作者": "机器人" if r["bot_generated"] else "请求人", "内容": r["text"][:240]}
               for r in snapshot.history if r["id"] in own_ids or r.get("reply_to") in own_ids]
-    context = {"可用操作": "可从正式曲库点歌，用微信语音唱，也可查看歌单。可用文字或本群现有的档案照创作新图，可按人物选择或全员合影；仅询问名单与能力时回复文字。",
+    capabilities = (("可从正式曲库点歌，用微信语音唱，也可查看歌单。" if songs else "")
+                    + ("可用文字或本群现有的档案照创作新图，可按人物选择或全员合影；仅询问名单与能力时回复文字。" if images else ""))
+    context = {"可用操作": capabilities,
                "引用": {"作者": quote.get("name"), "正文": (quote.get("text") or "")[:1000],
                       "是图片": quote.get("ref_type") == "3"}, "与请求人的近期往来": recent[-4:]}
     if quote.get("ref_type") == "34":
         resolved, _ = resolve_reply_quote(quote, lambda mid: ctx.members.context_text(message.chat_id, mid))
         context["引用"]["正文"] = resolved["text"] if resolved else ""
     previous = ctx.members.turns.continuation(message)
-    last_song = previous.text if previous and previous.voice_action == "点歌" and not previous.other_recipient else ""
+    last_song = previous.text if songs and previous and previous.voice_action == "点歌" and not previous.other_recipient else ""
     if last_song.startswith("唱了"):
         context["最近给请求人唱的歌"] = last_song
-    follow = follow_song(text, context["引用"]["正文"] if quote else last_song)
+    follow = follow_song(text, context["引用"]["正文"] if quote else last_song) if songs else None
     if follow:
         return follow, "切换点歌版本", ""
     if just_delivered:
         context["最近绘图回执"] = "已向本群这位请求人发出成品。对这张图换背景、改颜色等属于 edit。"
-    if not previous_prompt:
+    if images and not previous_prompt and enabled(ctx, message, "memory.recall"):
         commands = recent_image_commands(ctx.members, message, snapshot)
         if commands:
             parts = command_text(commands[-1]["text"]).split(maxsplit=1)
@@ -78,7 +83,7 @@ def choose_format(ctx, message, snapshot, text, previous_prompt, stopped, *, jus
         judge = None
     try:
         decision = _within(lambda: JevToolRouter(judge).reply_action(
-            text, context=context, previous_prompt=previous_prompt), 3, stopped)
+            text, context=context, previous_prompt=previous_prompt, images=images, songs=songs), 3, stopped)
     except TimeoutError:
         decision = ActionDecision("text", error="TimeoutError")
     ctx.logger.info("回复动作判断：消息=%s Jev=%s 异常=%s", snapshot.anchor_id,
@@ -111,14 +116,19 @@ class ReplyActions:
                 else (*turn_key(message), message.sequence, message.received_at))
 
     def intent(self, message, ctx, text, images, *, snapshot=None):
+        from .features import enabled
+        allow_images = enabled(ctx, message, "tools.image")
+        allow_songs = enabled(ctx, message, "media.song")
+        if not allow_images and not allow_songs:
+            return None
         if not text or len(text) > 2000:
             return None
-        identity = self._identity(message)
+        identity = (self._identity(message), allow_images, allow_songs)
         with self._intent_lock:
             if identity in self._intents:
                 return self._intents[identity]
         snapshot = snapshot or ctx.members.conversation_snapshot(message)
-        previous, just_delivered = images.routing_history(message)
+        previous, just_delivered = images.routing_history(message) if allow_images else ("", False)
         # 预判补话时可能身处上一轮预算；路由单独限时，正文仍有完整调用额度。
         outer = CURRENT.get()
         seconds = outer.remaining(FORMAT_SECONDS) if outer else FORMAT_SECONDS

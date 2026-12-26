@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from .. import diagnostics as diag
 from ..authorization import LOCAL_EDITOR
-from ..commands import command_text
+from ..commands import command_text, help_text
 from ..conversation.members import MemberError, parse_aliases
 from ..messaging.mentions import strip_at_labels
 from ..messaging.message import IdentifiedSubmission, Message
@@ -19,6 +19,7 @@ from ..conversation.summary import split_text
 from ..timeutil import format_local
 
 logger = logging.getLogger("Maintenance")
+PUBLIC_ROOTS = frozenset({"/人格", "/help"})
 ADMIN_ROOTS = frozenset({
     "/管理", "/绑定", "/解绑", "/别名", "/改名", "/成员", "/人物", "/记住",
     "/纠正", "/忘记", "/关联人物", "/清空",
@@ -476,6 +477,20 @@ class MaintenanceService:
             return self._bind_shortcut(room, [words[1], words[2]], editor)
         raise MemberError("用法：/成员 [未绑定|已绑定|同步] 或 /绑定 <@群友|M序号|微信昵称|wxid> <人物名>")
 
+    @staticmethod
+    def _plugin_results(action, rows):
+        if not rows:
+            return "尚未发现插件。"
+        lines = ["插件状态" if action == "列表" else f"插件{action}结果"]
+        for row in rows:
+            # 插件异常可能含文件路径或配置内容。群聊仅回执操作结果和实际状态。
+            status = {"busy": "忙碌", "failed": "失败", "missing": "未找到插件"}.get(row["state"], "")
+            configured = "已启用" if row["enabled"] else "已停用"
+            running = "运行中" if row["active"] else "未运行"
+            detail = "，".join(part for part in (status, configured, running) if part)
+            lines.append(f"· {row['name']} {detail}")
+        return "\n".join(lines)
+
     def _runtime(self, room, words):
         control = self.control
         if not control:
@@ -499,24 +514,13 @@ class MaintenanceService:
             return "已更新随机主动发言设置（作用于全部配置群），不补发已过时段。"
         if words[:1] == ["插件"]:
             if words == ["插件", "列表"]:
-                rows = control.plugin_status()
-                lines = ["插件状态："]
-                for row in rows:
-                    if not isinstance(row, dict):
-                        lines.append(f"· {row}")
-                        continue
-                    name = row.get("name", "未知")
-                    enabled = row.get("enabled", row.get("active"))
-                    state = "已启用" if enabled else "未启用"
-                    detail = row.get("error") or row.get("reason") or ""
-                    lines.append(f"· {name}：{state}" + (f"（{detail}）" if detail else ""))
-                return "\n".join(lines)
+                return self._plugin_results("列表", control.plugin_status())
             if len(words) == 3 and words[1] in ("启用", "停用"):
-                control.set_plugin_enabled(words[2], words[1] == "启用")
-                return "已更新插件状态，维护入口继续可用。"
+                result = control.set_plugin_enabled(words[2], words[1] == "启用")
+                return self._plugin_results(words[1], [result])
             if words[1:2] == ["重载"] and len(words) in (2, 3):
-                control.reload_plugins(words[2] if len(words) == 3 else None)
-                return "已重载插件。"
+                results = control.reload_plugins(words[2] if len(words) == 3 else None)
+                return self._plugin_results("重载", results)
         if words[:1] == ["公告"] and len(words) in (2, 3):
             if not control.announcements:
                 raise MemberError("尚未配置本次更新公告")
@@ -569,7 +573,9 @@ class MaintenanceRouter:
     def submit(self, message, *, private_trace=False):
         text = command_text(message.text)
         root = text.split(maxsplit=1)[0] if text else ""
-        if root not in ADMIN_ROOTS or message.type != 1:
+        if message.type != 1 or root not in ADMIN_ROOTS | PUBLIC_ROOTS:
+            return False
+        if root in PUBLIC_ROOTS and (not message.is_group or message.chat_id not in self.service.members.groups):
             return False
         if (message.is_self or message.data.get("bot_generated") or not message.data.get("dispatch_to_plugins", True) or
                 message.data.get("self_wxid", self.service.members.account) != self.service.members.account):
@@ -632,15 +638,28 @@ class MaintenanceRouter:
             logger.info("忽略已结束连接中的维护命令")
             stage("session", "rejected")
             return
+        text = command_text(message.text)
+        pieces = text.split(maxsplit=1)
+        root, argument = pieces[0], pieces[1] if len(pieces) == 2 else ""
+        if root in PUBLIC_ROOTS and message.is_group and message.chat_id in members.groups:
+            if root == "/人格":
+                if diag.active() and message.trace_ref:
+                    diag.emit("feature.identity", root=message.trace_ref, scope=message.trace_scope,
+                              stage="identity", status="selected")
+                text = members.personality(message.chat_id).name
+            else:
+                control = self.service.control
+                rows = control.plugin_status() if control else None
+                text = help_text(members.is_admin(message.sender_id), rows, message.chat_id)
+            for part in split_text(text):
+                self.facade.send_text(message.chat_id, part, expected_session=message.session_id)
+            return
         try:
             self.service.knowledge.require_editor(message.sender_id)
             stage("authorization", "allowed")
             if not message.is_group and message.chat_id != message.sender_id:
                 raise MemberError("私聊会话与真实发送者不匹配")
             authorized = True
-            text = command_text(message.text)
-            pieces = text.split(maxsplit=1)
-            root, argument = pieces[0], pieces[1] if len(pieces) == 2 else ""
             at_members = ()
             if root == "/管理":
                 command = argument
@@ -684,9 +703,11 @@ class MaintenanceRouter:
                     raise MemberError("请指定记忆编号")
                 command = shlex.join(["记忆", "修改" if root == "/纠正" else "停用", *values])
             elif root == "/清空":
+                if argument:
+                    raise MemberError("用法：/清空")
                 command = "上下文 清空"
             if root == "/清空" and message.data.get("context_reset"):
-                result = "已重置本群近期对话上下文，聊天原文和长期知识保留。"
+                result = "已重置本群近期对话上下文，聊天原文和长期知识仍保留。"
             else:
                 result = self.service.execute(command, message.sender_id,
                                               current_room=message.chat_id if message.is_group else None,

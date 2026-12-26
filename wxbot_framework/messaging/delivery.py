@@ -21,6 +21,8 @@ class _DeliveryEvidence:
     """Small immutable observations publish after the existing send lock has unwound."""
 
     def __init__(self, root, scope, medium):
+        from ..integrations.reply_measure import DELIVERY_PURPOSE
+        self.role = DELIVERY_PURPOSE.get()
         self.root, self.scope, self.medium = root, scope, medium
         self.subject = diag.new_ref()
         self.started = monotonic_ns()
@@ -66,7 +68,7 @@ class _DeliveryEvidence:
             attempt = diag.ref(f"ledger:{self.scope}:{ticket}") if ticket else self.subject
             diag.emit("delivery.attempt", root=self.root, scope=self.scope, parent=self.subject,
                       subject=attempt, medium=self.medium, ordinal=ordinal, status=proof,
-                      native_ref=native, boundary_ns=boundary)
+                      native_ref=native, boundary_ns=boundary, role=self.role)
 
 
 def _delivery_evidence(receipt, medium):
