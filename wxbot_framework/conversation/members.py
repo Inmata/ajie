@@ -256,11 +256,23 @@ class MemberStore:
             try:
                 db = self.database.connection()
                 initialize_base_schema(db)
+                self.prepare_directory(db)
                 self._seed_profiles(db)
             except BaseException:
                 self.database.discard()
                 raise
             self._prepared = True
+
+    @staticmethod
+    def prepare_directory(db):
+        """只在查询时隐藏隔离人物，恢复时沿用原来的绑定、别名和自设称呼。"""
+        db.execute("DROP VIEW IF EXISTS temp.visible_people")
+        if not any(row["name"] == "status" for row in db.execute("PRAGMA table_info(knowledge_entities)")):
+            db.execute("CREATE TEMP VIEW visible_people AS SELECT * FROM people")
+            return
+        db.execute("""CREATE TEMP VIEW visible_people AS SELECT p.* FROM people p
+            WHERE NOT EXISTS (SELECT 1 FROM knowledge_entities e
+                WHERE e.account=p.account AND e.room=p.room AND e.wxid=p.wxid AND e.status='quarantined')""")
 
     def _seed_profiles(self, db):
         with self.database.transaction():
@@ -457,7 +469,8 @@ class MemberStore:
             return None
         entity_id = setting.get("entity_id")
         wxid = setting.get("wxid")
-        if type(entity_id) is not int or not 0 < entity_id < 2**63 or not isinstance(wxid, str) or not wxid:
+        if (type(entity_id) is not int or not 0 < entity_id < 2**63
+                or not isinstance(wxid, str) or not wxid or wxid == self.account):
             return None
         return self.connection().execute("""SELECT id, name, wxid FROM knowledge_entities
             WHERE account=? AND room=? AND id=? AND wxid=? AND status='active' AND entity_key LIKE 'person:%'""",
@@ -581,7 +594,7 @@ class MemberStore:
             else:
                 setting = {"entity_id": entity["id"], "wxid": entity["wxid"]}
                 row = self._relationship_person(room, setting)
-                if row is None or row["wxid"] == self.account:
+                if row is None:
                     raise MemberError("请选择本群已绑定微信的有效人物")
                 creator = self._creator(room)
                 if creator and creator.wxid == row["wxid"]:
@@ -591,23 +604,24 @@ class MemberStore:
             self._touch_personality(db, room)
             return friend
 
-    def retire_invalid_close_friend(self, db, room):
+    def retire_invalid_relationships(self, db, room):
         """在已有身份维护事务内撤掉失效绑定；之后恢复档案不隐式给回关系。"""
         from .personality import CLOSE_FRIEND_FEATURE
         # 独立资料工具可能尚未初始化群状态表。不要在身份事务中触发惰性建表或隐式提交。
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_states'").fetchone():
             return
-        key = self.account, room, CLOSE_FRIEND_FEATURE
-        row = db.execute("SELECT payload FROM room_states WHERE account=? AND room=? AND feature=?", key).fetchone()
-        if row is None:
-            return
-        try:
-            setting = json.loads(row["payload"])
-        except ValueError:
-            setting = None
-        if not self._relationship_person(room, setting):
-            db.execute("DELETE FROM room_states WHERE account=? AND room=? AND feature=?", key)
-            self._touch_personality(db, room)
+        rows = db.execute("""SELECT feature,payload FROM room_states
+            WHERE account=? AND room=? AND feature IN ('creator',?)""",
+            (self.account, room, CLOSE_FRIEND_FEATURE)).fetchall()
+        for row in rows:
+            try:
+                setting = json.loads(row["payload"])
+            except ValueError:
+                setting = None
+            if not self._relationship_person(room, setting):
+                db.execute("DELETE FROM room_states WHERE account=? AND room=? AND feature=?",
+                           (self.account, room, row["feature"]))
+                self._touch_personality(db, room)
 
     def personality_is_current(self, state):
         return self.personality(state.room) == state
@@ -791,7 +805,7 @@ class MemberStore:
             raise MemberError(f"未找到群成员“{clean}”，可使用 @群友、/成员 中的 M序号、微信昵称或 wxid")
 
     def _row(self, name, room=None):
-        sql = """SELECT p.* FROM people p JOIN aliases a USING(account,room,person_key)
+        sql = """SELECT p.* FROM visible_people p JOIN aliases a USING(account,room,person_key)
                  WHERE a.account=? AND a.alias=?"""
         values = [self.account, name_key(name)]
         if room is not None:
@@ -812,7 +826,7 @@ class MemberStore:
                 raise MemberError(f"微信名 {name} 对应多个成员或群，请用本群绑定称呼查询")
             if not names:
                 raise MemberError(f"未登记称呼：{name}")
-            bound = self.connection().execute("SELECT * FROM people WHERE account=? AND room=? AND wxid=?",
+            bound = self.connection().execute("SELECT * FROM visible_people WHERE account=? AND room=? AND wxid=?",
                 (self.account, names[0]["room"], names[0]["wxid"])).fetchone()
             if bound:
                 return bound
@@ -844,7 +858,7 @@ class MemberStore:
 
     def list_members(self, room=None):
         with self.database.lock:
-            sql, values = "SELECT * FROM people WHERE account=?", [self.account]
+            sql, values = "SELECT * FROM visible_people WHERE account=?", [self.account]
             if room is not None:
                 sql += " AND room=?"
                 values.append(room)
@@ -852,7 +866,7 @@ class MemberStore:
 
     def find_by_wxid(self, wxid, room):
         with self.database.lock:
-            row = self.connection().execute("SELECT * FROM people WHERE account=? AND room=? AND wxid=?",
+            row = self.connection().execute("SELECT * FROM visible_people WHERE account=? AND room=? AND wxid=?",
                                              (self.account, room, wxid)).fetchone()
             return self._member(row) if row else None
 
@@ -875,7 +889,10 @@ class MemberStore:
 
     def register(self, name, room, wxid):
         """本人注册新称呼或改称呼；身份、旧称呼和记录仍由同一个 ID 关联。"""
+        from ..memory.knowledge import GROUP_NAME
         alias = name_key(name)
+        if alias == name_key(GROUP_NAME):
+            raise MemberError("「本群」用于群公共记忆，不能用作成员称呼")
         name = name.strip()
         validate_mentions(room, [wxid])
         if room not in self.groups:
@@ -888,6 +905,8 @@ class MemberStore:
                 WHERE a.account=? AND a.room=? AND a.alias=?""", (self.account, room, alias)).fetchone()
             by_id = db.execute("SELECT * FROM people WHERE account=? AND room=? AND wxid=?",
                                (self.account, room, wxid)).fetchone()
+            if by_id and self.find_by_wxid(wxid, room) is None:
+                raise MemberError("此人物已隔离，请先联系管理员核对")
             if by_name and by_name["wxid"] and by_name["wxid"] != wxid:
                 raise MemberError(f"称呼 {name} 已被其他成员绑定，请换一个昵称")
             if by_name and by_id and by_name["person_key"] != by_id["person_key"]:

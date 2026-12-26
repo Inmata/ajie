@@ -257,6 +257,7 @@ class Settings(ConfigStore):
         if groups is not None:
             update_groups(data, groups)
         if "members.history_enabled" in changes and not data["history_enabled"]:
+            data["daily_clear"] = False
             for name in HISTORY_PLUGINS:
                 data["plugins"].setdefault(name, {})["enabled"] = False
             for name in ("memory", "hourly_chat"):

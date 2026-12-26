@@ -325,6 +325,10 @@ class MaintenanceService:
         action, value = words[:2]
         if action == "新建" and len(words) == 2:
             entity = k.entity(room, value, pinned=True)
+            if entity["entity_key"].startswith("group:"):
+                raise MemberError("「本群」用于群公共记忆，不能用作人物名")
+            if entity["status"] == "quarantined":
+                raise MemberError(f"该人物已隔离，请先核对并恢复 #{entity['id']}")
             with k.database.transaction():
                 k.entity_audit(room, entity["id"], editor, "create", {}, entity)
             return f"人物已就绪：#{entity['id']} {entity['name']}。"

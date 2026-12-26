@@ -60,8 +60,8 @@ def private(knowledge, room, rows, *, allow_grants=True):
     limits = learning_limits(knowledge, room, {row["sender_id"] for row in rows})
     visible = []
     for row in rows:
-        floor, revoked = limits.get(row["sender_id"], (0, False))
-        if row["id"] <= max(context_floor, floor) or (revoked and not allow_grants):
+        floor, revoked, status = limits.get(row["sender_id"], (0, False, "active"))
+        if status != "active" or row["id"] <= max(context_floor, floor) or (revoked and not allow_grants):
             continue
         item = dict(row)
         if revoked:

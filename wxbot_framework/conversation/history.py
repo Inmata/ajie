@@ -49,14 +49,15 @@ class ConversationHistory:
                 if self._active_day is None and db.execute(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_cursors'").fetchone():
                     self._legacy_cursor = db.execute("SELECT COALESCE(MAX(cursor_id),0) FROM memory_cursors").fetchone()[0]
+                clear_daily = members.history_enabled and members.daily_clear
                 for room in members.groups:
                     previous = db.execute("SELECT local_day FROM chat_buffers WHERE account=? AND room=?",
-                                          (members.account, room)).fetchone() if members.daily_clear else None
+                                          (members.account, room)).fetchone() if clear_daily else None
                     db.execute("""INSERT INTO chat_buffers(account,room,local_day) VALUES(?,?,?)
                         ON CONFLICT(account,room) DO UPDATE SET local_day=excluded.local_day,
                         generation=chat_buffers.generation+? WHERE chat_buffers.local_day<>excluded.local_day""",
-                               (members.account, room, day, int(members.daily_clear)))
-                    if members.daily_clear:
+                               (members.account, room, day, int(clear_daily)))
+                    if clear_daily:
                         if previous is not None and day != previous[0]:
                             members.outbound.scrub(db, room, old_generations_only=True)
                         self._delete_messages(db, room, before=start)
@@ -127,7 +128,7 @@ class ConversationHistory:
             state = db.execute("SELECT generation FROM chat_buffers WHERE account=? AND room=?",
                                (members.account, room)).fetchone()
             rows = db.execute("""SELECT m.*, p.name AS speaker_name FROM messages m
-                LEFT JOIN people p ON p.account=m.account AND p.room=m.room AND p.wxid=m.sender_id
+                LEFT JOIN visible_people p ON p.account=m.account AND p.room=m.room AND p.wxid=m.sender_id
                 WHERE m.account=? AND m.room=?
                 AND replace(m.received_at,'+00:00','Z')>=? AND replace(m.received_at,'+00:00','Z')<?
                 AND m.bot_generated=0 ORDER BY m.id""", (members.account, room, start, end)).fetchall()

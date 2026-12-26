@@ -36,7 +36,10 @@ class KnowledgeAdminMixin:
                            (self.account, room))
 
     def assert_person_names(self, room, name, aliases=(), entity_id=None):
+        from .knowledge import GROUP_NAME
         names = {name_key(name), *(name_key(value) for value in aliases)}
+        if name_key(GROUP_NAME) in names:
+            raise MemberError("「本群」用于群公共记忆，不能用作人物名或别名")
         for entity in self._entities(room):
             if entity["id"] == entity_id or not entity["entity_key"].startswith("person:"):
                 continue
@@ -65,7 +68,7 @@ class KnowledgeAdminMixin:
              json.dumps(previous, ensure_ascii=False), json.dumps(replacement, ensure_ascii=False), self.now()))
         if invalidate:
             if action in {"identity", "link", "quarantine", "merge-person"}:
-                self.members.retire_invalid_close_friend(self.connection(), room)
+                self.members.retire_invalid_relationships(self.connection(), room)
             self.invalidate(room)
 
     def blocked_aliases(self, entity_id):

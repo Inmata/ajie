@@ -22,14 +22,14 @@ def learning_limits(knowledge, room, senders):
         return {}
     placeholders = ",".join("?" for _ in senders)
     rows = db.execute(f"""
-        SELECT e.wxid, e.learning_floor, EXISTS(
+        SELECT e.wxid, e.learning_floor, e.status, EXISTS(
             SELECT 1 FROM knowledge_items i
             WHERE i.entity_id=e.id AND i.epoch=e.epoch AND i.status='forgotten'
         ) AS revoked
         FROM knowledge_entities e
         WHERE e.account=? AND e.room=? AND e.wxid IN ({placeholders})
     """, (knowledge.account, room, *senders))
-    return {row["wxid"]: (row["learning_floor"], row["revoked"]) for row in rows}
+    return {row["wxid"]: (row["learning_floor"], row["revoked"], row["status"]) for row in rows}
 
 
 def original_rows(knowledge, room, item_id):

@@ -100,6 +100,7 @@ class KnowledgeStore(KnowledgeAdminMixin):
         """建表与自愈；迁移文件、种子和启动公告由装配方按次序调用。"""
         with self.lock:
             initialize_database(self.members.connection(), self.members.path)
+            self.members.prepare_directory(self.connection())
             self._heal_json_columns()
             with self.members.transaction() as db:
                 for entity in db.execute("""SELECT e.* FROM knowledge_entities e WHERE e.account=? AND EXISTS
@@ -134,7 +135,7 @@ class KnowledgeStore(KnowledgeAdminMixin):
         if room not in self.members.groups:
             raise MemberError("这个群尚未启用知识库")
 
-    def entity(self, room, name, *, aliases=(), pinned=False, reactivate=True):
+    def entity(self, room, name, *, aliases=(), pinned=False, reactivate=False):
         """人物档案只在管理员确认后建档；自动提炼、随口提及都不再自动创建。"""
         self._room(room)
         if name_key(name) == name_key(GROUP_NAME):
@@ -258,7 +259,9 @@ class KnowledgeStore(KnowledgeAdminMixin):
             except MemberError:
                 member = None
             if member and member.wxid:
-                return self.member_entity(room, member.wxid)
+                entity = self.member_entity(room, member.wxid)
+                if entity["status"] == "active":
+                    return entity
             if len(matches) != 1:
                 raise MemberError("没有找到唯一人物，请使用更完整的名字或先绑定称呼")
             return matches[0]
@@ -308,7 +311,7 @@ class KnowledgeStore(KnowledgeAdminMixin):
             if anchor is not None:
                 seen_sql += " AND seen_after_id<:anchor"
             if for_search:
-                seen_sql += " UNION SELECT wxid FROM people WHERE account=:account AND room=:room AND wxid IS NOT NULL AND wxid<>''"
+                seen_sql += " UNION SELECT wxid FROM visible_people WHERE account=:account AND room=:room AND wxid IS NOT NULL AND wxid<>''"
             seen = self.connection().execute(seen_sql + " ORDER BY wxid", {"account": self.account, "room": room, "anchor": anchor}).fetchall()
             observed = {}
             if for_search:
@@ -434,35 +437,46 @@ class KnowledgeStore(KnowledgeAdminMixin):
         validate_mentions(room, [wxid])
         with self.lock:
             self._room(room)
+            # 关联目标只取人物档案，不按刚绑定的同名微信昵称替换。
+            token = str(name).strip()
+            entities = self._entities(room)
+            current = next((e for e in entities if e["wxid"] == wxid), None)
+            if current and current["status"] == "quarantined":
+                raise MemberError("这个微信 ID 对应的档案已隔离，请先核对并恢复档案")
+            if current and current["entity_key"].startswith("group:"):
+                raise MemberError("这个微信 ID 已误绑群公共档案，请先核对原有资料")
+            by_id = token.startswith("#") and token[1:].isdigit()
+            if by_id:
+                matches = [e for e in entities if e["entity_key"].startswith("person:") and e["id"] == int(token[1:])]
+            else:
+                key = name_key(token)
+                if key == name_key(GROUP_NAME):
+                    raise MemberError("「本群」用于群公共记忆，不能绑定个人微信")
+                matches = [e for e in entities if e["entity_key"].startswith("person:") and
+                           key in {name_key(e["name"]), *parse_aliases(e["aliases"])}]
+            if (current and current["entity_key"].startswith("person:") and not replace
+                    and (not matches or matches[0]["id"] != current["id"])):
+                raise MemberError("该成员已关联另一人物，请先核对，不能自动合并")
+            if not matches and create_if_missing and not by_id:
+                matches = [self.entity(room, token, pinned=True)]
+            if len(matches) != 1:
+                raise MemberError("请指定唯一的已有空间人物或高频人物")
+            target = matches[0]
+            if target["status"] == "quarantined":
+                raise MemberError("该人物已隔离，请先核对并恢复档案")
+            if target["wxid"] and target["wxid"] != wxid:
+                if not replace:
+                    raise MemberError("该人物已关联其他 ID，未修改原关联")
             now = self.now()
             with self.connection() as db:
                 db.execute("""INSERT INTO room_members(account,room,wxid,first_seen,last_seen) VALUES(?,?,?,?,?)
                     ON CONFLICT(account,room,wxid) DO UPDATE SET first_seen=COALESCE(room_members.first_seen,excluded.first_seen)""",
                     (self.account, room, wxid, now, now))
-            # 关联目标只取人物档案，不按刚绑定的同名微信昵称替换。
-            token = str(name).strip()
-            if token.startswith("#") and token[1:].isdigit():
-                matches = [e for e in self._entities(room) if e["entity_key"].startswith("person:") and e["id"] == int(token[1:])]
-            else:
-                key = name_key(token)
-                matches = [e for e in self._entities(room) if e["entity_key"].startswith("person:") and
-                           key in {name_key(e["name"]), *parse_aliases(e["aliases"])}]
-            if not matches and create_if_missing:
-                matches = [self.entity(room, token, pinned=True)]
-            if len(matches) != 1:
-                raise MemberError("请指定唯一的已有空间人物或高频人物")
-            target = matches[0]
-            if target["wxid"] and target["wxid"] != wxid:
-                if not replace:
-                    raise MemberError("该人物已关联其他 ID，未修改原关联")
             old = self.member_entity(room, wxid)
             if old["id"] == target["id"]:
                 with self.connection():
                     self.sync_person_member(room, target["id"])
                 return self.member_entity(room, wxid)
-            if old["entity_key"].startswith("person:"):
-                if not replace:
-                    raise MemberError("该成员已关联另一人物，请先核对，不能自动合并")
             with self.connection() as db:
                 previous_target_wxid = target["wxid"]
                 if old["entity_key"].startswith("person:"):
@@ -496,7 +510,7 @@ class KnowledgeStore(KnowledgeAdminMixin):
         with self.lock:
             entity = self.member_entity(room, wxid)
             wechat = self.members.safe_wechat_name(wxid, room)
-            if entity["entity_key"].startswith("person:"):
+            if entity["status"] == "active" and entity["entity_key"].startswith("person:"):
                 return {
                     "bound": True,
                     "name": entity["name"],
@@ -834,6 +848,8 @@ class KnowledgeStore(KnowledgeAdminMixin):
     def style(self, room, wxid):
         with self.lock:
             entity = self.member_entity(room, wxid)
+            if entity["status"] != "active":
+                return None
             row = self.connection().execute("SELECT * FROM member_styles WHERE entity_id=?", (entity["id"],)).fetchone()
             item = self.connection().execute("SELECT content FROM knowledge_items WHERE entity_id=? AND epoch=? AND slot='表达习惯' AND status='active'",
                                       (entity["id"], entity["epoch"])).fetchone()
