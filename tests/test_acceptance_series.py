@@ -62,6 +62,15 @@ class SequentialAcceptanceTest(unittest.TestCase):
         self.assertEqual([row["ok"] for row in rounds], [True, False, False])
         self.assertTrue(any(row["case_id"] == "T2" and row.get("write_attempt") and row["status"] == "failed"
                             for row in events))
+        notice, = (e for e in events if e["case_id"] == "T2" and e["kind"] == "received")
+        self.assertEqual(notice["purpose"], "status")
+        self.assertTrue(notice["verified"])
+        self.assertNotRegex(notice["body"], "最后阶段|正文|LLM|HTTP|422")
+        self.assertEqual(rounds[1]["received_parts"], [])
+        self.assertIsNone(rounds[1]["elapsed_ms"])
+        self.assertEqual(rounds[1]["end_status"], "failed")
+        self.assertEqual(rounds[2]["end_status"], "blocked")
+        self.assertEqual(rounds[2]["reasons"], ["上一轮未完成写作和正文交付"])
         self.assertFalse(any(row["case_id"] == "T3" and row["kind"] == "ingress" for row in events))
 
     def test_echo_first_does_not_replace_the_write_or_its_actual_receipt(self):

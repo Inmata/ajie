@@ -11,6 +11,7 @@ import wave
 
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 from tools.acceptance.replay import CASE, Events, VoiceStages, arrival_offsets, bound, expectation, text_fixture_verdict
+from wxbot_framework.integrations.reply_measure import DELIVERY_PURPOSE
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +37,7 @@ class AcceptanceReplayTest(unittest.TestCase):
         case = dict(receipts=[
             dict(kind="text", status="submitted", output="第一段"),
             dict(kind="text", status="submitted", purpose="progress", output="已收到"),
+            dict(kind="text", status="submitted", purpose="status", output="进展说明"),
             dict(kind="text", status="submitted", output="第二段"),
         ])
         self.assertEqual(expectation(case), "answer")
@@ -48,6 +50,30 @@ class AcceptanceReplayTest(unittest.TestCase):
         planned = dict(case, expectation=["text", "text"])
         self.assertEqual(expectation(planned), ["text", "text"])
         self.assertEqual(text_fixture_verdict(planned, [("text", "第一段第二段")]), {})
+
+    def test_identical_bodies_keep_delivery_roles_and_only_verified_writing_advances_series(self):
+        stream = StringIO()
+        case = sample(0, "")
+        key = case["case_id"]
+        events = Events([case], stream, series=True)
+        body = "我去翻翻群里的旧记录。"
+        events.emit(key, "model", purpose="写回复", status="failed")
+        for role in ("progress", "status"):
+            with bound(DELIVERY_PURPOSE, role):
+                events.delivery(key, case["room"], body, "text")
+        self.assertEqual(events.answers[key], [])
+        events.emit(key, "model", purpose="写回复", status="ok")
+        events.emit(key, "candidate", write_attempts=[1, 2], body=body)
+        self.assertFalse(events.delivered_write(key))
+        with bound(DELIVERY_PURPOSE, "answer"):
+            events.delivery(key, case["room"], body, "text")
+        self.assertEqual(events.answers[key], [("text", body)])
+        self.assertTrue(events.delivered_write(key))
+        rows = [json.loads(s) for s in stream.getvalue().splitlines()]
+        self.assertEqual([e["purpose"] for e in rows if e["kind"] == "received"],
+                         ["progress", "status", "answer"])
+        events.emit(key, "model", purpose="写回复", status="failed")
+        self.assertFalse(events.delivered_write(key))
 
     def test_worker_phase_is_attributed_to_parent_request(self):
         stream = StringIO()
@@ -110,11 +136,14 @@ class AcceptanceReplayTest(unittest.TestCase):
         self.assertTrue(all(event["case_id"] == "case-1" and event["usage_source"] == "fixture"
                             and "usage" not in event for event in fixtures))
         self.assertTrue(any(event["case_id"] == "case-4" and event["kind"] == "ingress" for event in events))
+        self.assertTrue(any(e["case_id"] == "case-4" and e["status"] == "blocked" for e in calls))
+        self.assertFalse(any(e["case_id"] == "case-4" and e["kind"] == "submitted" for e in events))
 
     def test_recorded_reply_is_opt_in(self):
         records = self.run_replay([sample(0, "请讲保密输入的问题。", "mention")])
         self.assertEqual([event["status"] for event in records if event["kind"] == "end"], ["blocked"])
-        self.assertFalse(any(event["kind"] == "received" for event in records))
+        self.assertTrue(any(e["kind"] == "model" and e["status"] == "blocked" for e in records))
+        self.assertFalse(any(event["kind"] in ("received", "submitted") for event in records))
 
     def test_recorded_song_requires_catalog_audio_and_native_voice_receipt(self):
         case = sample(0, "给我唱首歌", "mention", receipts=("voice",))

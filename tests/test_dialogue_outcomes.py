@@ -238,7 +238,8 @@ class ToolClosureTests(TestCase):
         finally:
             released.set()
         h.flush()
-        self.assertEqual([kind for *_, kind in h.sent], ["progress", "answer"])
+        self.assertEqual([kind for *_, kind in h.sent], ["progress", "status"])
+        self.assertFalse(h.answers())
         self.assertIn("超时", h.sent[-1][2])
         self.assertNotIn(web.OPEN, h.sent[-1][2])
 
@@ -276,15 +277,16 @@ class ToolClosureTests(TestCase):
         self.assertTrue(notified.is_set())
         self.assertEqual(len(writes), 2)
         self.assertTrue(all(wall-left > 9 for left, wall in writes))
-        self.assertEqual([kind for *_, kind in h.sent], ["progress", "answer"])
+        self.assertEqual([kind for *_, kind in h.sent], ["progress", "status"])
+        self.assertFalse(h.answers())
         self.assertIn("北园", notices[0])
         self.assertIn("超时", final[0]["结果"])
         self.assertIn("已发起", final[0]["联网"])
         records = [json.loads(entry.getMessage().split(" ", 1)[1]) for entry in captured.records]
         closed = [r for r in records if r["kind"] == "turn_closed"]
         self.assertEqual([(r["reason"], r["progress"]) for r in closed], [("timeout", "submitted")])
-        self.assertEqual([(r["role"], r["status"], r["source_id"]) for r in records
-                          if r["kind"] == "turn_notice"], [("answer", "submitted", closed[0]["source_id"])])
+        self.assertEqual([(r["role"], r["status"], r["source_id"], r["final"]) for r in records
+                          if r["kind"] == "turn_notice"], [("status", "submitted", closed[0]["source_id"], True)])
         self.assertEqual(sum(r["kind"] == "stage" and r["stage"] == "写回复" for r in records), 2)
         queries = list(h.web.queries)
         h.say("所以你根本没有检索能力吗？")

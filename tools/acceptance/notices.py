@@ -126,7 +126,7 @@ def compose_case(case, writer, ctx, calls, recent):
         CURRENT_CASE.reset(token)
     attempts = calls.attempts[count:]
     return dict(id=case.name, task=case.task, question=case.question, facts=case.facts,
-                purpose="answer" if final else "progress", candidate=text,
+                purpose="status" if final else "progress", candidate=text,
                 compose_ms=elapsed, first_candidate_ms=elapsed if text else None,
                 deadline_ms=round((budget.deadline - budget.arrived) * 1000),
                 attempts=attempts, extra_calls=max(0, len(attempts) - 1),

@@ -211,7 +211,8 @@ class Measurements(logging.Handler):
         if row["kind"] == "turn_closed":
             self.record("end", stage=row["stage"], status=row["reason"])
         elif row["kind"] == "turn_notice":
-            self.record("trace", stage="notice", purpose=row["role"], status=row["status"])
+            self.record("trace", stage="final_notice" if row["final"] else "notice",
+                        purpose=row["role"], status=row["status"])
 
 
 class Replay:
@@ -287,7 +288,10 @@ class Replay:
         self.record(purpose, text=strip_at_labels(text).strip(), medium="text", status="submitted")
         number = str(7700000000 + self.sequence + len(self.sent))
         self.sent.append((number, text))
-        (self.model.notice_sent if purpose == "progress" else self.model.answer_sent).set()
+        if purpose == "progress":
+            self.model.notice_sent.set()
+        elif purpose == "answer":
+            self.model.answer_sent.set()
         return IdentifiedSubmission("text", number)
 
     def send_at_text(self, room, text, members):

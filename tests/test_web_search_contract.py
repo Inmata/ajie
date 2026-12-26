@@ -635,7 +635,7 @@ class PublicQueueContracts(TestCase):
 
         h.web.answer = blocked
         h.on_send = lambda body: final.set() if (
-            h.purpose.get() == "answer" and "超时" in body and "没" in body) else None
+            h.purpose.get() == "status" and "超时" in body and "没" in body) else None
         self.enterContext(patch.object(slow, "_handoff_public", side_effect=record_handoff))
         try:
             for sender, topic in zip((A, B, "wxid_search_queue_c"), topics):
@@ -651,10 +651,11 @@ class PublicQueueContracts(TestCase):
         finally:
             release.set()
         h.flush()
-        self.assertTrue(got_final, "排队到期、实际没联网也要有一条最终正文")
+        self.assertTrue(got_final, "排队到期、实际没联网也要有一条最终交代")
         self.assertFalse(any("丁展馆" in query for query in h.web.queries))
-        self.assertEqual(4, len(h.answers()))
-        self.assertEqual(1, sum("超时" in body and "公开" in body for body in h.answers()))
+        self.assertEqual(3, len(h.answers()))
+        self.assertEqual(1, sum("超时" in body and "公开" in body
+                                for _, _, body, kind in h.sent if kind == "status"))
         self.assertFalse(any(kind == "progress" and "丁展馆" in body for _, _, body, kind in h.sent))
 
 

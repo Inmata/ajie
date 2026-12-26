@@ -162,7 +162,8 @@ class ResolutionTests(TestCase):
         wait_for(lambda: not queue.busy() and not self.status.busy())
         self.assertFalse(ran.is_set())
         self.assertEqual(budget.reply_state.reason, "queue_expired")
-        self.assertEqual([role for role, _ in self.calls], ["answer"])
+        self.assertEqual([role for role, _ in self.calls], ["status"])
+        self.assertFalse(budget.sent)
         self.assertIn("排队", self.calls[0][1])
 
     def test_writer_timeout_followed_by_status_timeout_still_resolves_direct_request(self):
@@ -170,9 +171,10 @@ class ResolutionTests(TestCase):
         budget.stage = "写回复"
         self.wait.finish(budget, "写回复超时，未取得正文", quiet=True, outcome="timeout")
         wait_for(lambda: not self.status.busy())
-        self.assertEqual([kind for kind, _ in self.calls], ["answer"])
+        self.assertEqual([kind for kind, _ in self.calls], ["status"])
+        self.assertFalse(budget.sent)
         self.assertIn("超时", self.calls[0][1])
-        self.assertNotIn("仅测试", self.calls[0][1])
+        self.assertNotRegex(self.calls[0][1], "仅测试|正文|最后阶段|模型")
 
     def test_progress_and_status_do_not_replace_final_outcome(self):
         for sequence, roles in enumerate((("progress",), ("status",), ("progress", "status")), 2):
@@ -200,7 +202,8 @@ class ResolutionTests(TestCase):
                 rows = self.members.connection().execute(
                     """SELECT c.purpose FROM reply_receipts r JOIN reply_receipt_context c ON c.receipt_id=r.id
                        WHERE r.source_id=? AND r.status='submitted' ORDER BY r.id""", (budget.source_id,))
-                self.assertEqual([r[0] for r in rows], [*roles, "answer"])
+                self.assertEqual([r[0] for r in rows], [*roles, "status"])
+                self.assertFalse(budget.sent)
                 self.assertIn("超时", self.calls[-1][1])
 
     def test_unaddressed_or_no_longer_current_never_gets_a_late_answer(self):

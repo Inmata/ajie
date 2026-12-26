@@ -54,6 +54,7 @@ class NoticeChecks(unittest.TestCase):
         self.assertEqual(len(self.payloads), report["calls"])
         for n, (case, row, payload) in enumerate(zip(notices.CASES, report["cases"], self.payloads, strict=True), 1):
             self.assertFalse(row["sent"])
+            self.assertEqual(row["purpose"], "status" if case.task == "failure" else "progress")
             self.assertEqual(row["candidate"], f"合成候选{n}。")
             self.assertIn(case.question, payload["messages"][-1]["content"])
             self.assertEqual(row["offline_reviews"], 0 if case.task == "history" else 1)

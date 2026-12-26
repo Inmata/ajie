@@ -199,10 +199,11 @@ class ForegroundTrace(unittest.TestCase):
         h.h.model.complete_text = fail
         started, progress, _ = h.run_blocked("查一下苏州博物馆本周五开不开？", *h.recorder())
         self.assertTrue(started and progress)
-        self.assertEqual([kind for *_, kind in h.h.sent], ["progress", "answer"])
+        self.assertEqual([kind for *_, kind in h.h.sent], ["progress", "status"])
+        self.assertFalse(h.h.answers())
         self.assertIn("超时", h.h.sent[-1][2])
         rows = self.events()
-        self.assertEqual([r["role"] for r in self.fields(rows, "status.handoff")], ["answer"])
+        self.assertEqual([r["role"] for r in self.fields(rows, "status.handoff")], ["status"])
         self.assertEqual([r["status"] for r in self.fields(rows, "status.end")], ["submitted"])
         self.assertIn("submitted", [r["state"] for r in self.fields(rows, "reply.progress")])
         attempts = [r for r in rows if r["kind"] == "writer.attempt"]

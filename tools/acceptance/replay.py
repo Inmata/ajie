@@ -71,7 +71,6 @@ def original_parts(case):
     return [
         item for item in case.get("receipts", ())
         if item["status"] == "submitted" and item.get("purpose", "answer") == "answer"
-        and item["output"] != "我去翻翻群里的旧记录。"
     ]
 
 
@@ -141,7 +140,7 @@ class Events:
         self.answers = {key: [] for key in self.cases}
         self.planned = {key: [] for key in self.cases}
         self.blocked = {key: set() for key in self.cases}
-        self.progress_bodies = {key: set() for key in self.cases}
+        self.candidates = {}
         self.sequence = 0
 
     def emit(self, key, kind, **fields):
@@ -170,6 +169,8 @@ class Events:
             if self.capture_http and purpose == "写回复":
                 fields["write_attempt"] = len(self.write_models[key]) + 1
                 self.write_models[key].append(fields)
+        elif kind == "candidate" and fields["write_attempts"]:
+            self.candidates[key] = fields["write_attempts"][-1]
         self.stream.write(json.dumps({
             "case_id": key, "cohort": self.cases[key]["cohort"], "source": "offline",
             "kind": kind, "at_ns": monotonic_ns(), **fields,
@@ -180,14 +181,17 @@ class Events:
         with self.lock:
             self.blocked[key].add(reason)
 
+    def delivered_write(self, key):
+        attempts = self.write_models[key]
+        return bool(self.answers[key] and attempts and attempts[-1]["status"] == "ok"
+                    and self.candidates.get(key) == attempts[-1]["write_attempt"])
+
     def delivery(self, key, room, payload, medium, **details):
         if key is None or self.cases[key]["room"] != room:
             raise RuntimeError("隔离收件端拒绝未绑定请求或不匹配的会话")
         with self.lock:
             measure = sys.modules.get("wxbot_framework.integrations.reply_measure")
             purpose = measure.DELIVERY_PURPOSE.get() if measure is not None else "answer"
-            if payload in self.progress_bodies[key]:
-                purpose = "progress"
             self.sequence += 1
             fields = dict(purpose=purpose, medium=medium, fixture="隔离收件端", delivery_id=self.sequence, **details)
             if medium == "text" and (self.capture_http or self.cases[key].get("cohort") == "synthetic"):
@@ -330,8 +334,7 @@ def wrap_send(original, events):
                 result = original(ctx, message, *args, **kwargs)
                 if events.capture_http and key is not None and original.__name__ in {"reply", "reply_at"}:
                     from wxbot_framework.integrations.reply_measure import DELIVERY_PURPOSE
-                    purpose = "progress" if args[0] in events.progress_bodies[key] else DELIVERY_PURPOSE.get()
-                    events.emit(key, "send_result", purpose=purpose, body=args[0],
+                    events.emit(key, "send_result", purpose=DELIVERY_PURPOSE.get(), body=args[0],
                                 status="submitted" if result else "unconfirmed")
                 return result
         finally:
@@ -413,7 +416,7 @@ def install_adapters(stack, events, anchors, recorded, local_voice, song_assets,
     from wxbot_framework.conversation.reply_wait import ReplyWait
     from wxbot_framework.conversation.status_replies import StatusReplies
     from wxbot_framework.integrations.llm import LLMError
-    from wxbot_framework.integrations.reply_budget import ReplyBudget
+    from wxbot_framework.integrations.reply_budget import ReplyBudget, ReplyCancelled
     from wxbot_framework.integrations import voice_local
     from wxbot_framework.plugin_engine.context import PluginContext
 
@@ -542,7 +545,8 @@ def install_adapters(stack, events, anchors, recorded, local_voice, song_assets,
                 if not body:
                     events.block(key, "没有启用已登记正文或历史实质答复缺失")
                     events.emit(key, "model", stage="回复模型", start_ns=start, status="blocked")
-                    raise LLMError("隔离回放缺少已登记正文")
+                    # 缺少回放输入，终止这道题；不要让生产失败提示变成模拟收件。
+                    raise ReplyCancelled("隔离回放缺少已登记正文")
                 events.emit(key, "model", stage="回复模型", start_ns=start,
                             fixture=True, usage_source="fixture", replacement="历史已提交正文", status="fixture")
                 return body
@@ -575,14 +579,7 @@ def install_adapters(stack, events, anchors, recorded, local_voice, song_assets,
     def status_text(self, message, ctx, facts, *args, **kwargs):
         key = message.data.get("acceptance_id")
         with bound(CASE, key):
-            result = compose(self, message, ctx, facts, *args, **kwargs)
-        if result and key is not None and (
-            kwargs.get("receipt_deadline") is not None
-            or isinstance(facts, dict) and "本群取材受理" in facts
-        ):
-            with events.lock:
-                events.progress_bodies[key].add(result)
-        return result
+            return compose(self, message, ctx, facts, *args, **kwargs)
 
     stack.enter_context(patch.object(StatusReplies, "compose", status_text))
     return voice_available
@@ -847,7 +844,7 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                 plugin.instance.on_message = observe
 
             pending = []
-            halted = False
+            halted = ""
             batch = 0
             base = monotonic_ns()
             offsets = arrival_offsets(cases, args.time_scale or 0, args.max_gap)
@@ -858,8 +855,7 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                     expected = "answer"
                 at = timestamp(case["arrived_at"])
                 if halted:
-                    events.emit(key, "end", status="blocked", expectation=expected,
-                                reasons=["先前请求仍未退出隔离队列"])
+                    events.emit(key, "end", status="blocked", expectation=expected, reasons=[halted])
                     continue
                 if args.time_scale is not None:
                     target = offsets[sequence - 1]
@@ -922,10 +918,9 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                 if args.time_scale is None and batch == args.batch_size:
                     if not wait_idle(app, args.timeout):
                         events.block(key, "隔离回放等待超时")
-                        halted = True
-                    if events.capture_http and not events.answers[key]:
-                        events.block(key, "隔离收件端未收到本轮答复")
-                        halted = True
+                        halted = "先前请求仍未退出隔离队列"
+                    elif events.capture_http and not events.delivered_write(key):
+                        halted = "上一轮未完成写作和正文交付"
                     batch = 0
             if not halted and not wait_idle(app, args.timeout):
                 for key, _ in pending:
@@ -954,6 +949,9 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                         matched = text_details["text_matches_fixture"]
                 if reasons:
                     status = "blocked"
+                elif events.capture_http and not events.delivered_write(key):
+                    status = "failed"
+                    reasons.append("未取得已交付的写作模型正文")
                 else:
                     status = "ok" if matched else "failed"
                 events.emit(key, "end", status=status, expectation=expected, reasons=reasons,

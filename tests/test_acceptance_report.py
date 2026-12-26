@@ -13,6 +13,24 @@ def event(case, kind, ms, **fields):
 
 
 class AcceptanceReportTest(unittest.TestCase):
+    def test_acknowledged_failure_never_counts_as_a_fast_answer(self):
+        events = [
+            event("case", "ingress", 0),
+            event("case", "received", 2, purpose="progress", medium="text", verified=True),
+            event("case", "submitted", 5, purpose="status", medium="text", status="submitted"),
+            event("case", "received", 6, purpose="status", medium="text", verified=True),
+            event("case", "end", 7, status="failed", expectation="text"),
+        ]
+        pair = build_report({"case": events}, {"case": events})["pairs"][0]
+        self.assertFalse(pair["comparable"])
+        row = pair["baseline"]
+        self.assertEqual(row["state"], "failed")
+        self.assertEqual(row["first_progress_ms"], 2)
+        self.assertEqual(row["confirmed_answers"], 0)
+        self.assertIsNone(row["first_backend_answer_ms"])
+        self.assertIsNone(row["first_answer_ms"])
+        self.assertIsNone(row["final_answer_ms"])
+
     def test_accounting_preserves_failed_retried_and_background_calls_and_unknown_input(self):
         known_usage = {"prompt_tokens": 20, "prompt_tokens_details": {"cached_tokens": 0}}
         events = [

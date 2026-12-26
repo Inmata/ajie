@@ -239,12 +239,13 @@ class StatusReplies:
 
         root, scope = (diag.current_root(), diag.current_scope()) if diag.active() else (None, None)
         notice = diag.new_ref() if root and scope else None
-        role = "answer" if final else "progress" if receipt_deadline is not None else "status"
+        # 已向群友交代失败也不应占用正文的首答计时。
+        role = "progress" if receipt_deadline is not None else "status"
 
         def finish(status, revision=0):
             diag.emit("status.end", subject=notice, revision=revision, status=status)
             if source_id:
-                emit("turn_notice", source_id=source_id, role=role, status=status)
+                emit("turn_notice", source_id=source_id, role=role, status=status, final=final)
 
         def run():
             yield

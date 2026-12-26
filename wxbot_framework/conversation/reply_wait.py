@@ -21,7 +21,9 @@ from .utterance import Interjected
 
 
 def timeout_reason(stage):
-    return f"本轮等待时间或调用额度用完；最后阶段为{stage}"
+    if stage in ("写回复", "点名后的文字答复"):
+        return "刚才写回复超时了，这条我没答上。"
+    return "刚才超时了，没拿到能发给你的结果。"
 
 
 _RESEND = re.compile(r"(?:我?(?:刚才|刚刚)?(?:那条|上一条|你的回复)?(?:没收到|没看到|没看见))?"
@@ -483,6 +485,10 @@ class ReplyWait:
                 elif expired and state.expected and budget.stage == "排队":
                     reason = "刚才排队超时了，你这条我还没来得及处理。"
                     state.reason = "queue_expired"
+                elif outcome == "timeout":
+                    reason = timeout_reason(budget.stage)
+                elif outcome == "model_error":
+                    reason = "刚才没能写出回复，你这条我还没答上。"
                 draft = budget.ready
                 # 发送入口可能正在等待后端回执，截止时不能再交付一次同稿。
                 if (blocked or budget.attempted or budget.sending or budget.sent
@@ -542,9 +548,6 @@ class ReplyWait:
                     yield
             with trace.message_scope(message):
                 fallback = reason if state.notice == "submitted" or state.expected else ""
-                if fallback and state.reason in ("timeout", "expired"):
-                    fallback = ("刚才写回复超时了，这条我没答上。" if budget.stage in ("写回复", "点名后的文字答复")
-                                else "刚才超时了，没拿到能发给你的结果。")
                 self.status.submit(message, ctx, facts, personality=personality, guard=current_request,
                                    question="" if blocked else message.text, final=True, source_id=budget.source_id,
                                    failure_notice=fallback)
