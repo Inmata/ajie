@@ -1,10 +1,13 @@
 """使用临时库验证现场取样、分组和回放的边界。"""
 from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
 import sqlite3
 import unittest
 
 from eval.field import body, freeze, load, replay_groups, summarize
 from tools.acceptance.run import schedule
+from support.recyclable_tempdir import RecyclableTemporaryDirectory
 
 
 class FieldTests(unittest.TestCase):
@@ -65,6 +68,25 @@ class FieldTests(unittest.TestCase):
         dependent = sections["development"][-1][0]
         self.assertEqual([x["source_id"] for x in dependent["snapshot"]], [7])
         self.assertEqual(dependent["reply_to"], 7)
+
+    def test_reviewed_dialogue_followups_and_linked_questions_become_development(self):
+        from eval.field import reviewed_sources
+
+        self.add(1, 0, "姐来一下")
+        self.add(2, 5, "这是谁", "b")
+        self.add(3, 180, "这是谁？")
+        self.add(4, 350, "换个问法", reply_to=3)
+        self.add(5, 520, "下一个话题")
+        groups = freeze(self.index, [], load(self.db, self.index))["holdout"]
+        base = Path(self.enterContext(RecyclableTemporaryDirectory()))
+        (base / "holdout.jsonl").write_text("".join(json.dumps(g) + "\n" for g in groups), encoding="utf8")
+        (base / "review-sample.json").write_text(json.dumps([[q["case_id"] for q in groups[0]]]), encoding="utf8")
+        self.db.rollback()
+        used = reviewed_sources(base)
+        self.assertEqual(used, {1, 2})
+        result = freeze(self.index, [], load(self.db, self.index), used)
+        self.assertEqual([[r["source_id"] for r in g] for g in result["development"]], [[1, 2], [3], [4]])
+        self.assertEqual([[r["source_id"] for r in g] for g in result["holdout"]], [[5]])
 
     def test_history_separates_rooms_and_keeps_both_halves_of_a_conversation(self):
         self.add(1, 0, "先说你")
@@ -174,6 +196,25 @@ class GroupReplayTests(unittest.TestCase):
                     self.assertFalse(row["is_self"])
                     self.assertNotIn("expect", row)
 
+    def test_local_comparison_rejects_smoothed_out_style_even_if_totals_match(self):
+        from eval.group_chat import check_sources, requests
+        from itertools import groupby
+
+        rows = []
+        links = []
+        for key, group in groupby(requests(), key=lambda q: q["case_id"].rsplit("-", 1)[0]):
+            entries = [dict(reply_to=0) | q for q in group]
+            links.append({"id": key, "sources": [q["source_id"] for q in entries]})
+            rows.append(entries)
+        first = rows[0][0]
+        second = next(q for g in rows for q in g if not q["body"])
+        first["body"], second["body"] = second["body"], first["body"]
+        base = Path(self.enterContext(RecyclableTemporaryDirectory()))
+        (base / "adaptation.json").write_text(json.dumps(links), encoding="utf8")
+        (base / "development.jsonl").write_text("".join(json.dumps(g) + "\n" for g in rows), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "特征与原轮不符"):
+            check_sources(base)
+
     def test_reserved_group_sample_is_separate_and_retains_the_frozen_turn_mix(self):
         from eval.field import profile
         from eval.group_chat import cases, requests, sequence
@@ -183,11 +224,11 @@ class GroupReplayTests(unittest.TestCase):
         development = {c["id"] for c in cases()}
         self.assertEqual(len(cards), 32)
         self.assertFalse(development & {c["id"] for c in cards})
-        self.assertEqual(len({r["case_id"] for r in messages}), 52)
-        self.assertEqual(sum(bool(r.get("reply_to")) for r in messages), 1)
-        self.assertEqual(sum(len(c["between"]) for c in cards), 11)
+        self.assertEqual(len({r["case_id"] for r in messages}), 51)
+        self.assertFalse(any(r.get("reply_to") for r in messages))
+        self.assertEqual(sum(len(c["between"]) for c in cards), 16)
         self.assertEqual(profile([r["body"] for r in messages]), {
-            "条数": 52, "空艾特": 0, "不超过八字": 18, "无常用标点": 35, "含英文字母": 7, "重复原句": 1})
+            "条数": 51, "空艾特": 2, "不超过八字": 13, "无常用标点": 36, "含英文字母": 14, "重复原句": 2})
         for c in cards:
             part = [r for r in messages if r["case_id"].startswith(c["id"] + "-")]
             self.assertEqual(c["split"], "holdout")
@@ -201,9 +242,6 @@ class GroupReplayTests(unittest.TestCase):
     def test_roles_cannot_be_swapped_without_invalidating_replay(self):
         from eval.from_replay import convert
         from eval.group_chat import requests
-        from pathlib import Path
-        import json
-        from support.recyclable_tempdir import RecyclableTemporaryDirectory
         root = Path(self.enterContext(RecyclableTemporaryDirectory()))
         (root / "report").mkdir()
         (root / "synthetic-1-baseline").mkdir()

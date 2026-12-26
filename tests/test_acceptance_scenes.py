@@ -92,6 +92,16 @@ with series.fixture(d, require_previous=False) as (config, name):
                     if other.rsplit("-", 1)[0] != story:
                         self.assertNotIn(body, prompt)
 
+    def test_search_followup_gets_an_explicit_empty_result_for_its_own_turn(self):
+        cases = [c for c in scenarios() if c["case_id"].startswith("KEEP21-")]
+        cases[0].update(body="新发布的篮球联赛赛程有消息吗", snapshot=[])
+        cases[1].update(body="你去搜一下呗", search_fixture="empty")
+        events = self.replay(cases, captured=True)
+        self.assertEqual([e["case_id"] for e in events if e.get("stage") == "模拟搜索未返回内容"],
+                         [cases[1]["case_id"]])
+        final = [e["http_request"]["messages"] for e in events if e.get("write_attempt")][-1]
+        self.assertIn("工具没有返回内容", str(final))
+
     def test_classroom_history_and_wire_are_checked_in_isolation(self):
         case = next(c for c in scenarios() if c["case_id"] == "COMPLETE01-1")
         events = self.replay([case])

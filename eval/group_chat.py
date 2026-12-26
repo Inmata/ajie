@@ -21,10 +21,10 @@ def cases(split="development"):
                     or any(not 1 < turn <= len(turns) for turn, _, _ in row["between"])):
                 raise ValueError(f'{row["id"]} 插话或轮次时间不符')
             names = set(speakers) | {a for _, a, _ in row["between"]}
-            if not names <= {"甲", "乙", "丙"} or not 0 <= row["quote"] <= len(row["prelude"]):
+            if not names <= {"甲", "乙", "丙", "丁"} or not 0 <= row["quote"] <= len(row["prelude"]):
                 raise ValueError(f'{row["id"]} 角色或引用缺失')
             row.update(split=split, kind="positive" if row["issue"] == "KEEP" else "dialogue",
-                       context="甲乙丙表示不同群友，空白消息是单独艾特。", turns=list(turns))
+                       context="甲乙丙丁表示不同群友，空白消息是单独艾特。", turns=list(turns))
             yield row
 
 
@@ -33,7 +33,7 @@ def requests(split="development"):
     for n, case in enumerate(cases(split), 1):
         at = start + timedelta(minutes=10 * n)
         base = 910000 + n * 100
-        role = {"甲": "a", "乙": "b", "丙": "c", "姐": "bot"}
+        role = {"甲": "a", "乙": "b", "丙": "c", "丁": "d", "姐": "bot"}
         actors = {name: f"wxid_test_{key}{n}" for name, key in role.items()}
         for turn, (name, text) in enumerate(case["chat"], 1):
             if turn == 1:
@@ -50,6 +50,8 @@ def requests(split="development"):
                            arrived_at=at.isoformat(), room=f"70240{n:03d}@chatroom",
                            sender=actors[name], mode="mention", body=text, expectation="text_reply",
                            snapshot=history)
+            if turn == case.get("empty_search_turn"):
+                message["search_fixture"] = "empty"
             if turn == 1 and case["quote"]:
                 message["reply_to"] = history[case["quote"] - 1]["source_id"]
             yield message
@@ -93,7 +95,7 @@ def check_sources(directory, split="development"):
     if split == "holdout":
         sources = {r["case_id"]: i for i, r in reference.items()}
         chosen = json.loads((directory / "review-sample.json").read_text(encoding="utf8"))
-        links = {f"GRPH{n:02}": [sources[key] for key in group] for n, group in enumerate(chosen, 1)}
+        links = {case["id"]: [sources[key] for key in group] for case, group in zip(cases(split), chosen, strict=True)}
     else:
         with (directory / "adaptation.json").open(encoding="utf8") as stream:
             links = {r["id"]: r["sources"] for r in json.load(stream)}
@@ -106,7 +108,10 @@ def check_sources(directory, split="development"):
                 or [bool(r["reply_to"]) for r in rows] != [bool(case["quote"]), *([False] * (len(rows) - 1))]):
             raise ValueError(f'{case["id"]} 发言人、节奏、插话或引用与本机片段不符')
         for row, rewrite in zip(rows, case["turns"], strict=True):
-            if row["source_id"] in used or (rewrite and body(row["body"]) == rewrite):
+            original = body(row["body"])
+            if profile([original]) != profile([rewrite]):
+                raise ValueError(f'{case["id"]} 空艾特、短句、标点或字母特征与原轮不符')
+            if row["source_id"] in used or (rewrite and original == rewrite):
                 raise ValueError(f'{case["id"]} 来源复用或未经改写')
             used.add(row["source_id"])
         episodes = {c["case_id"].rsplit("-", 1)[0] for c in rows}
@@ -116,7 +121,10 @@ def check_sources(directory, split="development"):
         variants.extend(case["turns"])
     if links:
         raise ValueError("本机还有未对应的来源")
-    return profile(originals), profile(variants)
+    before, after = profile(originals), profile(variants)
+    if before["重复原句"] != after["重复原句"]:
+        raise ValueError("改写后的重复提问次数发生变化")
+    return before, after
 
 
 if __name__ == "__main__":

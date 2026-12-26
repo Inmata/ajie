@@ -462,7 +462,8 @@ def install_adapters(stack, events, anchors, recorded, local_voice, song_assets,
     from wxbot_framework.conversation.reply_wait import ReplyWait
     from wxbot_framework.conversation.status_replies import StatusReplies
     from wxbot_framework.integrations.llm import LLMError
-    from wxbot_framework.integrations.reply_budget import ReplyBudget, ReplyCancelled
+    from wxbot_framework.integrations.magpie_tools import DEFAULT_RESULT_CHARS, MagpieToolsNoText
+    from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget, ReplyCancelled
     from wxbot_framework.integrations import voice_local
     from wxbot_framework.plugin_engine.context import PluginContext
 
@@ -531,13 +532,19 @@ def install_adapters(stack, events, anchors, recorded, local_voice, song_assets,
                                    staticmethod(lambda directory=None: ("星瞳",) if voice_available else ())))
 
     class NoExternal:
+        max_result_chars = DEFAULT_RESULT_CHARS
         base_url = "http://offline.invalid"
         token = ""
 
         def __getattr__(self, name):
             def unavailable(*args, **kwargs):
-                key = CASE.get()
+                budget = CURRENT.get()
+                key = CASE.get() or (anchors.get(budget.source_id) if budget else None)
                 if key is not None:
+                    plan = events.cases[key]
+                    if name == "search" and plan["cohort"] == "synthetic" and plan.get("search_fixture") == "empty":
+                        events.emit(key, "stage", stage="模拟搜索未返回内容", start_ns=monotonic_ns(), status="empty")
+                        raise MagpieToolsNoText("工具没有返回内容")
                     events.block(key, "外部调用缺少替身")
                 raise LLMError("隔离回放缺少外部响应")
             return unavailable

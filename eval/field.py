@@ -122,8 +122,8 @@ def load(db, index):
     return cases
 
 
-def freeze(index, scenes, cases):
-    split = episodes(cases, earlier_sources(index, scenes))
+def freeze(index, scenes, cases, reviewed=()):
+    split = episodes(cases, earlier_sources(index, scenes).union(reviewed))
     protected = {c["source_id"] for side, group in split if side == "holdout" for c in group}
     result = {"development": [], "holdout": []}
     floors = {}
@@ -190,11 +190,18 @@ def replay_groups(groups):
     return selected
 
 
-def run(source, database, out):
+def reviewed_sources(directory):
+    chosen = {key for group in read(directory / "review-sample.json") for key in group}
+    with (directory / "holdout.jsonl").open(encoding="utf8") as stream:
+        sources = {q["case_id"]: q["source_id"] for line in stream for q in json.loads(line)}
+    return {sources[key] for key in chosen}
+
+
+def run(source, database, out, reviewed=()):
     index = read(source / "index.json")
     with diagnostic_reader(database.resolve()) as db:
         cases = load(db, index)
-    result = freeze(index, read(source / "scenes.json")["cases"], cases)
+    result = freeze(index, read(source / "scenes.json")["cases"], cases, reviewed)
     out.mkdir(parents=True, exist_ok=False)
     for side, groups in result.items():
         print(side, summarize(groups))
@@ -213,8 +220,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True, help="已核验的本机收件索引目录")
     parser.add_argument("--database", type=Path, required=True, help="对应的未裁剪历史库，只读打开")
+    parser.add_argument("--reviewed", type=Path, action="append", default=[], help="同一份记录中已盲评的冻结目录，可多次传入")
     parser.add_argument("--name", required=True, help="在本仓库 .runtime 下新建一个本机目录")
     args = parser.parse_args()
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.name):
         parser.error("目录名只使用字母、数字、下划线或连字符")
-    run(args.source, args.database, HERE.parent / ".runtime" / args.name)
+    used = {source for directory in args.reviewed for source in reviewed_sources(directory)}
+    run(args.source, args.database, HERE.parent / ".runtime" / args.name, used)
