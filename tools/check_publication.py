@@ -8,6 +8,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_DLLS = {'native/build_text/text_bridge.dll', 'native/build/selftest_bridge.dll'}
+PROFILE_FILES = {
+    'ajie.json', 'avatar.png', 'backup.json', 'archived_notices.json', 'group_knowledge_seed.json',
+    'knowledge_seed.json', 'applied_upgrade.json', '曲库.json', '.env',
+    'bot_config.json', 'members_config.json', 'llm_config.json',
+    'bot_config.example.json', 'members_config.example.json', 'llm_config.example.json', 'knowledge_seed.example.json',
+}
 SECRET_PATTERNS = {
     'possible_api_key': re.compile(r'(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}'),
     'possible_github_token': re.compile(r'(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,})'),
@@ -34,40 +40,22 @@ def inspect(root, private_markers=()):
         raw = path.read_bytes()
         total += len(raw)
         label = relative.as_posix()
+        if path.name.lower() in PROFILE_FILES:
+            findings.append({'file': label, 'kind': 'instance_data'})
         if path.suffix.lower() in ('.pyc','.obj','.pdb','.lib','.exp','.exe','.dmp','.db','.sqlite','.sqlite3','.bak','.zip'):
             findings.append({'file':label,'kind':'unnecessary_or_private_artifact'})
         if path.suffix.lower() == '.dll' and label not in ALLOWED_DLLS:
             findings.append({'file':label,'kind':'unexpected_binary'})
+        # 原生文件中的标记也可能是 UTF-16，起点不一定对齐。
+        variants = (raw.decode('utf-8', errors='ignore'), raw.decode('utf-16le', errors='ignore'),
+                    raw[1:].decode('utf-16le', errors='ignore'))
         for kind, pattern in SECRET_PATTERNS.items():
-            # DLLs and other native files can also carry UTF-16 paths or credentials.
-            variants = (raw.decode('utf-8',errors='ignore'),raw.decode('utf-16le',errors='ignore'),
-                        raw[1:].decode('utf-16le',errors='ignore'))
             if any(pattern.search(text) for text in variants):
                 findings.append({'file':label,'kind':kind})
         if any(marker and (marker.encode('utf-8') in raw or marker.encode('utf-16le') in raw)
                for marker in private_markers):
             findings.append({'file':label,'kind':'known_private_marker'})
     findings.extend({'file':name,'kind':'runtime_or_legacy_directory'} for name in sorted(forbidden_dirs))
-    for name in ('bot_config','members_config','llm_config'):
-        template = root / (name + '.example.json')
-        if not template.is_file():
-            findings.append({'file':template.name,'kind':'missing_config_template'})
-    for filename in ('bot_config.json','bot_config.example.json'):
-        path = root / filename
-        if path.exists():
-            data=json.loads(path.read_text(encoding='utf-8'))
-            if data.get('wechat_account') not in (None,'wxid_example_robot') or data.get('wechat_pid') is not None or data.get('chat_allowlist'):
-                findings.append({'file':filename,'kind':'nonempty_account_or_chat_binding'})
-            if data.get('plugins',{}).get('idiom_chain',{}).get('member_names'):
-                findings.append({'file':filename,'kind':'nonempty_member_names'})
-    for filename in ('members_config.json','members_config.example.json'):
-        path=root/filename
-        if path.exists() and json.loads(path.read_text(encoding='utf-8')).get('groups'):
-            findings.append({'file':filename,'kind':'nonempty_group_bindings'})
-    for filename in ('llm_config.json','llm_config.example.json'):
-        path=root/filename
-        if path.exists() and json.loads(path.read_text(encoding='utf-8')).get('api_key'):
-            findings.append({'file':filename,'kind':'nonempty_api_key'})
     return {'passed':not findings,'files_scanned':count,'bytes_scanned':total,'findings':findings}
 
 
