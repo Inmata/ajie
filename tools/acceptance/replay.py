@@ -295,33 +295,58 @@ def write_json(path, value):
 
 def replay_plugins(source):
     if (source / "plugins/_shared/songs.py").is_file():
-        return PLUGINS | {"song_request", "voice_reply", "image_generation", "web_search", "vision", "cold_reply"}
+        return PLUGINS | {"song_request", "voice_reply", "image_generation", "web_search", "vision", "cold_reply", "memory_recall"}
     return PLUGINS
 
 
 def setup(source, cases, home, gateway_config=None):
+    from wxbot_framework.config import ConfigStore
+
     rooms = sorted({case["room"] for case in cases})
-    config = json.loads((source / "bot_config.example.json").read_text(encoding="utf-8"))
     selected = replay_plugins(source)
-    if "song_request" in selected:
+    managed = (source / "ajie/settings.py").is_file()
+    if managed:
+        from ajie.settings import Settings, update_groups
+        from wxbot_framework.settings_file import protect
+
+        store = Settings(home)
+        config = store.load()
+        config.update(wechat_account=BOT, owner_wxid="wxid_acceptance_owner", history_enabled=True)
+        update_groups(config, [{"id": room, "enabled": True} for room in rooms])
         directory = home / "songs"
         directory.mkdir()
         write_json(directory / "曲库.json", {"songs": []})
-        config["media"] = {"songs": str(directory)}
+        config["media"]["songs"] = str(directory)
+        if gateway_config is not None:
+            model = json.loads(gateway_config.read_text(encoding="utf-8-sig"))
+            for section in (model, model.get("jev", {})):
+                if section.get("api_key"):
+                    section["api_key"] = protect(section["api_key"])
+            for name, value in model.items():
+                if name in ("jev", "magpie_tools", "learning"):
+                    config["llm"][name].update(value)
+                else:
+                    config["llm"][name] = value
+    else:
+        config = json.loads((source / "bot_config.example.json").read_text(encoding="utf-8"))
+        store = ConfigStore(home / "bot_config.json")
+        config.update(backend="native_text", chat_allowlist=rooms, wechat_account=BOT)
+        config["plugins"].setdefault("mention_chat", {})["tools"] = {"enabled": False}
+        if gateway_config is not None:
+            config["llm_config_file"] = str(gateway_config)
+        write_json(home / "members_config.json", dict(database_file="snapshot.db", history_enabled=True,
+                   daily_clear=False, owner_wxid="wxid_acceptance_owner", groups={room: [] for room in rooms}))
     for path in (source / "plugins").glob("*/plugin.json"):
         name = path.parent.name
         if not name.startswith("_"):
-            config["plugins"].setdefault(name, {})["enabled"] = name in selected
-    config["plugins"]["mention_chat"]["tools"] = {"enabled": False}
-    config.update(backend="native_text", chat_allowlist=rooms, wechat_account=BOT,
-                  console=False, log_level="CRITICAL")
+            options = config["plugins"].setdefault(name, {})
+            options["enabled"] = name in selected
+            if managed and options["enabled"]:
+                options["include_rooms"] = rooms
+    config.update(console=False, log_level="CRITICAL")
     config["text_send_delay"].update(min_seconds=0.2, max_seconds=0.2)
-    if gateway_config is not None:
-        config["llm_config_file"] = str(gateway_config)
-    write_json(home / "bot_config.json", config)
-    write_json(home / "members_config.json", dict(database_file="snapshot.db", history_enabled=True,
-               daily_clear=False, owner_wxid="wxid_acceptance_owner", groups={room: [] for room in rooms}))
-    return home / "bot_config.json"
+    store.save(config)
+    return store
 
 
 def wrap_send(original, events):
@@ -629,7 +654,6 @@ def replay(args, source, cases, events, home, *, echo_first=False):
     from wxbot_framework.app.bootstrap import startup_services
     from wxbot_framework.app.runtime import BotApplication
     from wxbot_framework.app.maintenance import MaintenanceRouter
-    from wxbot_framework.config import ConfigStore
     from wxbot_framework.conversation.tool_router import ActionDecision
     from wxbot_framework.messaging.message import Message
     selected = replay_plugins(source)
@@ -658,7 +682,8 @@ def replay(args, source, cases, events, home, *, echo_first=False):
 
         stack.enter_context(patch.object(MaintenanceRouter, "process", maintenance_process))
         sqlite_connect = sqlite3.connect
-        database = (home / "snapshot.db").resolve()
+        store = setup(source, cases, home, args.gateway_config)
+        database = (home / store.load().get("database_file", "snapshot.db")).resolve()
 
         def memory_connect(path, *args, **kwargs):
             if Path(path).resolve() != database:
@@ -675,8 +700,7 @@ def replay(args, source, cases, events, home, *, echo_first=False):
             root_logger.addHandler(voice_stages)
             stack.callback(root_logger.setLevel, previous_level)
             stack.callback(root_logger.removeHandler, voice_stages)
-        app = BotApplication(source, ConfigStore(setup(source, cases, home, args.gateway_config)),
-                             backend_factory=lambda: receiver)
+        app = BotApplication(source, store, backend_factory=lambda: receiver)
         try:
             startup_services(app)
             if echo_first:
