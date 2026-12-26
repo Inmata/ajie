@@ -1,5 +1,7 @@
 # 第三方组件
 
+管理台随包提供 [Noto Sans SC](https://fontsource.org/fonts/noto-sans-sc) 和 [DM Sans](https://fontsource.org/fonts/dm-sans)，许可均为 SIL Open Font License 1.1。原始许可随安装文件保存在 `_internal/licenses/@fontsource-variable/`。
+
 A 姐是基于 helper 的修改版，调整了运行宿主、插件、管理界面、对话流程及数据存放位置。保留原项目已有的 [非商业使用许可](native/UPSTREAM-LICENSE.txt) 与各组件单独的授权。
 
 原生桥接使用 MinHook 1.3.4，并保留构建所需的源码、头文件、作者信息及原始许可证：

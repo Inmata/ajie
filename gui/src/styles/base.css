@@ -1,30 +1,30 @@
 :root {
   color-scheme: light dark;
-  --canvas: light-dark(#f4f7f8, #101b21);
-  --paper: light-dark(#fff, #18272e);
-  --rail: light-dark(#ecf1f2, #132129);
-  --input: light-dark(#fff, #14232a);
-  --ink: light-dark(#172f39, #e1eeee);
-  --muted: light-dark(#576d76, #a4bdc3);
-  --hair: light-dark(#dce5e7, #2d434b);
-  --border: light-dark(#c8d5d8, #425c65);
-  --hover: light-dark(#eff4f5, #20333d);
-  --button: light-dark(#08766e, #84ddce);
-  --button-hover: light-dark(#05645e, #a0e6db);
-  --on-button: light-dark(#fff, #0c322f);
-  --brand: light-dark(#056e68, #85dece);
-  --wash: light-dark(#e2f4ef, #1b3b39);
-  --alert: light-dark(#ac3348, #ff9cae);
-  --alert-paper: light-dark(#fbecef, #462930);
-  --warn: light-dark(#91501b, #ffc189);
-  --warn-paper: light-dark(#fff0df, #433221);
-  --signal: light-dark(#e79965, #ffb785);
-  --focus: light-dark(#006dac, #7ec9ff);
-  --radius: 14px;
-  --pad: clamp(16px, 1.8vw, 24px);
-  --gap: clamp(14px, 1.45vw, 20px);
-  font: 14px/1.58 'Segoe UI Variable Text', 'Microsoft YaHei UI', 'PingFang SC',
-    'Noto Sans CJK SC', sans-serif;
+  --canvas: light-dark(#fefdfc, #1b1921);
+  --paper: light-dark(#fff, #23212b);
+  --rail: light-dark(#f3f1f4, #16151b);
+  --input: light-dark(#fff, #1c1a23);
+  --ink: light-dark(#282534, #f4f0f4);
+  --muted: light-dark(#6a6574, #b5afbf);
+  --hair: light-dark(#e8e5ea, #383541);
+  --border: light-dark(#d7d3dc, #504c5b);
+  --hover: light-dark(#f3f1f5, #33303e);
+  --button: light-dark(#ab2947, #ff9ab1);
+  --button-hover: light-dark(#91203b, #ffc0cc);
+  --on-button: light-dark(#fff, #36111e);
+  --brand: light-dark(#982643, #ffa9bd);
+  --wash: light-dark(#faedf1, #412735);
+  --alert: light-dark(#b32416, #ff9f91);
+  --alert-paper: light-dark(#fff0ed, #402923);
+  --warn: light-dark(#8b4e13, #ffca90);
+  --warn-paper: light-dark(#fff4e6, #433226);
+  --signal: light-dark(#8c80b6, #b4a6dc);
+  --focus: light-dark(#6755a4, #c6b5ff);
+  --radius: 10px;
+  --pad: clamp(17px, 2vw, 26px);
+  --gap: clamp(17px, 1.7vw, 24px);
+  font: 400 15px/1.6 'DM Sans Variable', 'Noto Sans SC Variable', 'Microsoft YaHei UI', sans-serif;
+  font-synthesis: none;
   color: var(--ink);
   background: var(--canvas);
   font-variant-numeric: tabular-nums;
@@ -41,15 +41,15 @@
 body, h1, h2, h3, p, dl, dd, ol, ul, fieldset { margin: 0; }
 body, #app { height: 100dvh; }
 body { overflow: hidden; }
-h1, h2, h3 { font-weight: 650; line-height: 1.36; letter-spacing: -.02em; }
-h1 { font-size: 20px; }
-h2 { font-size: 17px; }
+h1, h2, h3 { font-weight: 620; line-height: 1.42; letter-spacing: -.012em; }
+h1 { font-size: 21px; }
+h2 { font-size: 18px; }
 h3 { font-size: 15px; }
 strong, label { font-weight: 600; }
 ol, ul { padding-inline-start: 1.35em; }
 p, small, code, dd, h2, h3, span, strong, dt, label { overflow-wrap: anywhere; }
 p, small, .muted { color: var(--muted); }
-small { font-size: 12.5px; line-height: 1.55; }
+small { font-size: 13px; line-height: 1.55; }
 code, .mono, .json textarea, .path input {
   font-family: 'Cascadia Mono', Consolas, 'Microsoft YaHei UI', monospace;
   font-size: 13px;
@@ -73,9 +73,9 @@ button {
   background: var(--paper);
   color: var(--ink);
   text-align: center;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.45;
-  font-weight: 550;
+  font-weight: 525;
   cursor: pointer;
   transition: background-color .14s, border-color .14s, color .14s;
 }
@@ -128,7 +128,7 @@ input.toggle {
   border-radius: 14px;
   width: 39px;
   height: 22px;
-  background: light-dark(#7e9198, #5e7782);
+  background: light-dark(#97919f, #756f80);
   transition: background .18s;
 }
 input.toggle::after {
@@ -142,8 +142,8 @@ input.toggle::after {
   background: white;
   transition: transform .19s;
 }
-input.toggle:checked { background: var(--button); }
-input.toggle:checked::after { transform: translateX(17px); background: var(--on-button); }
+input.toggle:checked { background: light-dark(#494159, #c3b7db); }
+input.toggle:checked::after { transform: translateX(17px); background: light-dark(white, #292333); }
 label.check { display: flex; align-items: center; gap: 10px; font-weight: 500; cursor: pointer; }
 .row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .row > *, .stack > *, .split > * { min-width: 0; }
@@ -166,20 +166,20 @@ label.check { display: flex; align-items: center; gap: 10px; font-weight: 500; c
 .item:last-child { padding-bottom: 0; }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 11px 14px; font-size: 13px; }
 .facts dt { color: var(--muted); }
-.facts dd { font-weight: 550; }
+.facts dd { font-weight: 525; }
 .mark, .badge {
   display: inline-flex;
   align-items: center;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.5;
-  font-weight: 550;
+  font-weight: 525;
   flex: none;
   gap: 7px;
 }
 .badge { font-size: 12px; padding: 1px 6px; border-radius: 5px; background: var(--hover); }
 .mark::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.mark:is(.active,.running,.success), .badge.active { color: var(--brand); }
+.mark:is(.active,.running,.success), .badge.active { color: var(--focus); }
 .mark:is(.failed,.missing), .badge.failed { color: var(--alert); }
 .mark:is(.pending,.busy,.ready) { color: var(--warn); }
 .badge.failed { background: var(--alert-paper); }
@@ -189,7 +189,7 @@ label.check { display: flex; align-items: center; gap: 10px; font-weight: 500; c
   color: var(--brand);
   padding: 12px 15px;
   border-radius: 10px;
-  font-size: 13.5px;
+  font-size: 14px;
   overflow-wrap: anywhere;
 }
 .callout.error { color: var(--alert); background: var(--alert-paper); }
@@ -200,11 +200,11 @@ label.check { display: flex; align-items: center; gap: 10px; font-weight: 500; c
   gap: 10px;
   align-items: center;
   padding: 8px 10px 8px 15px;
-  font-size: 13.5px;
+  font-size: 14px;
   border-radius: 11px;
   color: var(--brand);
   border: 1px solid currentColor;
-  box-shadow: 0 8px 24px #0e30371a;
+  box-shadow: 0 8px 24px #241a351a;
   animation: appear .16s ease;
 }
 .notice > span { max-height: 35dvh; overflow-y: auto; }

@@ -42,17 +42,17 @@ async function cancel() {
   <div v-if="items.length" class="tasks divided" :class="{compact}">
     <button v-for="task in items" :key="task.id" class="task-row" @click="open(task.id)">
       <span class="task-main">
-        <strong class="ellipsis">{{ task.summary || task.stage }}</strong>
+        <strong class="ellipsis" :title="task.summary">{{ task.summary || task.stage }}</strong>
         <small v-if="task.issue" class="negative ellipsis">{{ task.issue }}</small>
         <small class="ellipsis">{{ stamp(task.time, !compact) }} · {{ task.stage }}{{ task.room ? ' · ' + groupName(task.room) : '' }}</small>
       </span>
       <span v-if="!compact" class="task-model muted ellipsis" :title="task.model">{{ task.model || '—' }}</span>
       <span class="mark" :class="task.status">{{ taskLabels[task.status] }}</span>
-      <span class="task-time muted">{{ duration(task.duration_ms) }}</span>
+      <span v-if="!compact || task.first_answer_ms !== task.duration_ms" class="task-time muted" title="任务总时长">{{ duration(task.duration_ms) }}</span>
       <ChevronRight/>
     </button>
   </div>
-  <Empty v-else title="暂时没有任务" hint="新任务会在这里显示。"/>
+  <Empty v-else title="暂时没有任务" :hint="compact ? '有群友艾特我后，可以在这里看进度和首答耗时。' : '可以换个筛选条件，或在系统设置中检查任务记录。'"/>
   <Sheet v-if="selected" wide title="任务详情" @close="open('')">
     <div v-if="error" class="callout error" role="alert">{{ error }}</div>
     <template v-if="result">

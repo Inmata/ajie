@@ -26,7 +26,8 @@ for name in ("bottle", "cffi", "clr_loader", "miniaudio", "numpy", "pefile", "pi
     for item in dist.files:
         if item.name.lower().startswith(("license", "licence", "copying", "notice")):
             assets.append((str(dist.locate_file(item)), str(Path("licenses", name, item.parent))))
-for module in ("vue", "@lucide/vue", "@vue/runtime-core", "@vue/runtime-dom", "@vue/shared", "@vue/reactivity"):
+for module in ("vue", "@lucide/vue", "@vue/runtime-core", "@vue/runtime-dom", "@vue/shared", "@vue/reactivity",
+               "@fontsource-variable/dm-sans", "@fontsource-variable/noto-sans-sc"):
     assets.append((str(root / "gui/node_modules" / module / "LICENSE"), "licenses/" + module))
 
 options = dict(pathex=[str(root)], excludes=["pytest", "playwright", "tkinter", "PyQt5", "PySide6"],

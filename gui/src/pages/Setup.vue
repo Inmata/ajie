@@ -29,7 +29,7 @@ async function submit() {
 <template>
   <div class="setup-grid">
     <section class="welcome stack">
-      <div class="welcome-portrait"><Portrait/></div>
+      <Portrait/>
       <h2>你好，我是 A 姐</h2>
       <p>可以先填模型，和我聊两句。等你选好群、按下启动，再去微信里见。</p>
       <div class="stack compact">

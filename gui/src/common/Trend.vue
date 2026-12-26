@@ -18,31 +18,28 @@ const label = (index: number) => stamp(trend.value[index]?.time, true)
 </script>
 
 <template>
-  <div class="trend">
+  <div v-if="hasMessages" class="trend">
     <div class="row between wrap">
       <h3>最近 24 小时</h3>
       <div class="row legends"><small>收到</small><small>回复</small></div>
     </div>
-    <template v-if="trend.length">
-      <small class="readout" role="status">
-        {{ current ? label(selected) : hasMessages ? '按小时统计，指向柱形或按左右键查看数量' : '这段时间没有消息' }}
+    <small class="readout" role="status">
+      {{ current ? label(selected) : '指向柱形或按左右键查看每小时的收发量' }}
+    </small>
+    <div ref="chart" class="bars" role="group" aria-label="每小时收发量，用左右方向键切换"
+      @mouseleave="selected = -1" @focusout="selected = -1">
+      <button v-for="(point, index) in trend" :key="point.time" type="button"
+        :tabindex="index === 0 ? 0 : -1" @keydown.left.prevent="move(index - 1)" @keydown.right.prevent="move(index + 1)"
+        :aria-label="label(index)" :class="{selected: selected === index}" @focus="selected = index"
+        @click="selected = index" @mouseenter="selected = index">
+        <span :style="{height: point.messages / max * 100 + '%'}"/>
+        <span :style="{height: point.replies / max * 100 + '%'}"/>
+      </button>
+    </div>
+    <div class="row between axis">
+      <small v-for="point in trend.filter((_, i) => i === 0 || i === trend.length - 1 || i % 6 === 0)" :key="point.time">
+        {{ stamp(point.time).slice(0, 5) }}
       </small>
-      <div ref="chart" class="bars" role="group" aria-label="每小时收发量，用左右方向键切换"
-        @mouseleave="selected = -1" @focusout="selected = -1">
-        <button v-for="(point, index) in trend" :key="point.time" type="button"
-          :tabindex="index === 0 ? 0 : -1" @keydown.left.prevent="move(index - 1)" @keydown.right.prevent="move(index + 1)"
-          :aria-label="label(index)" :class="{selected: selected === index}" @focus="selected = index"
-          @click="selected = index" @mouseenter="selected = index">
-          <span :style="{height: point.messages / max * 100 + '%'}"/>
-          <span :style="{height: point.replies / max * 100 + '%'}"/>
-        </button>
-      </div>
-      <div class="row between axis">
-        <small v-for="point in trend.filter((_, i) => i === 0 || i === trend.length - 1 || i % 6 === 0)" :key="point.time">
-          {{ stamp(point.time).slice(0, 5) }}
-        </small>
-      </div>
-    </template>
-    <p v-else class="muted">还没有小时统计。</p>
+    </div>
   </div>
 </template>

@@ -63,7 +63,7 @@ async function toggle(item: Plugin) {
       <option v-for="(_, key) in filters" :key="key" :value="key">{{ key }}</option>
     </select>
   </div>
-  <section class="panel padded">
+  <section class="plugin-catalog">
     <div v-if="plugins.length" class="divided">
       <div v-for="item in plugins" :key="item.name" class="plugin-item row">
         <button class="plugin-link grow" @click="selected = item.name">
@@ -73,7 +73,7 @@ async function toggle(item: Plugin) {
           <span class="plugin-copy grow">
             <span class="row wrap">
               <strong>{{ item.title }}</strong>
-              <small>{{ item.version }} · {{ item.category }}{{ item.source === 'local' ? ' · 本地' : '' }}</small>
+              <small>{{ item.category }}{{ item.source === 'local' ? ' · 本地' : '' }}</small>
             </span>
             <small class="block">{{ item.description }}</small>
             <small v-if="item.error" class="negative block">{{ item.error }}</small>
