@@ -203,6 +203,43 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(self.attempts()[0][1:3],("conflict",""))
         self.assertEqual(self.sql("SELECT native_id FROM observed_events WHERE kind='voice' ORDER BY id"),[(N,),(M,)])
 
+    def test_late_submission_and_server_receipts_cleanup_follow_the_callers_policy(self):
+        for keep in (False, True):
+            folder = self.base / str(keep)
+            folder.mkdir()
+            submit = folder / "pending.json"
+            ack = folder / "pending.json.server.json"
+            tracker = RecentTextSubmissions()
+            ticket = tracker.add(R, "临时回执文字", [], monotonic(), {"report_path": str(submit)},
+                                 watch_server=True, preserve_report=keep)
+            confirmed = []
+            ticket.on_confirmation(lambda: confirmed.append("submitted"))
+            ticket.on_server_confirmation(confirmed.append)
+            submit.write_text(json.dumps(dict(completion_success=True, target=R, text="临时回执文字", local_id=3)))
+            tracker.check_reports(force=True)
+            self.assertEqual(confirmed, ["submitted"])
+            self.assertEqual(submit.exists(), keep)
+            ack.write_text(json.dumps(dict(local_id=3, server_id=N)))
+            tracker.check_reports(force=True)
+            tracker.check_reports(force=True)
+            self.assertEqual(confirmed, ["submitted", N])
+            self.assertEqual(set(folder.rglob("*.json")), {submit, ack} if keep else set())
+
+    def test_late_failure_clears_only_finished_matching_receipt_and_never_confirms(self):
+        path = self.base / "pending-failure.json"
+        tracker = RecentTextSubmissions()
+        ticket = tracker.add(R, "未发出的文字", [], monotonic(), {"report_path": str(path)})
+        for result in [dict(target=R, text="未发出的文字"),
+                       dict(completion_success=False, target=R, text="另一条文字"),
+                       dict(completion_success=False, target=R, text="未发出的文字", at_members="other")]:
+            path.write_text(json.dumps(result))
+            tracker.check_reports(force=True)
+            self.assertTrue(path.exists())
+        path.write_text(json.dumps(dict(completion_success=False, target=R, text="未发出的文字")))
+        tracker.check_reports(force=True)
+        self.assertFalse(path.exists())
+        self.assertFalse(ticket.confirmed)
+
     def test_real_number_in_delayed_report_confirms_submission_only(self):
         tracker=RecentTextSubmissions(); p=self.base/"report.json"
         pending=tracker.add(R,"收到",[],monotonic(),{"report_path":str(p)})

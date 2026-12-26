@@ -385,20 +385,8 @@ class NativeTextService(NativeFileHelperService):
                 data["dispatch_to_plugins"] = False
             elif data["is_at_self"]:
                 data["dispatch_to_plugins"] = True
-            if "WXBOT_AT_CHAT_PROBE" in data["msg"]:
-                import json
-                from pathlib import Path
-                path = Path(__file__).resolve().parents[1] / ".runtime/at_receive_probe.json"
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps({"room": data["chat_id"], "sender": data["sender_id"],
-                                            "at_members": data["at_members"], "is_at_self": data["is_at_self"],
-                                            "source": source}, ensure_ascii=False, indent=2), encoding="utf-8")
-                logger.info("艾特接收探针：at_members=%s is_at_self=%s", data["at_members"], data["is_at_self"])
             self.chats[data["chat_id"]] = {"chat_id": data["chat_id"],
                                            "is_group": bool(data["room_wxid"])}
-            if data["msg"].startswith(("WXBOT_", "echo WXBOT_")):
-                logger.info("测试消息已接收：chat_id=%s sender_id=%s group=%s marker=%s",
-                            data["chat_id"], data["sender_id"], bool(data["room_wxid"]), data["msg"])
             if message.type == 3:
                 return self._map_image(data, body)
         elif self.router.unparsed_groups > previous_unparsed:
@@ -557,8 +545,4 @@ class NativeTextService(NativeFileHelperService):
             watch_server = self.wechat_version == "4.2.0.13" and to_wxid.endswith("@chatroom")
             item = self._sent_texts.add(to_wxid, content, mentions, started, self.last_result,
                                         watch_server=watch_server, preserve_report=self.preserve_reports)
-            if content.startswith("WXBOT_"):
-                logger.info("测试文本发送完成：chat_id=%s marker=%s success=%s native_thread=%s",
-                            to_wxid, content, self.last_result["success"],
-                            self.last_result.get("report", {}).get("thread_id"))
             return True if self.last_result["success"] and not item.server_ack_path else item

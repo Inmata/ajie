@@ -449,7 +449,10 @@ class DownloadRunEntryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "配套的新文本桥接 DLL"):
                         run_selftest.run("--download-image", **options)
                 self.assertEqual(addresses, [])
-                result = run_selftest.run("--download-image", **options)
+                result = run_selftest.run("--download-image", preserve_report=False, **options)
+            self.assertFalse(result["report_retained"])
+            self.assertFalse(Path(result["report_path"]).exists())
+            self.assertFalse(list(report_directory.rglob("*.json")))
             self.assertEqual(result["mode"], "--download-image")
             self.assertEqual(result["wechat_version"], self.VERSION)
             self.assertEqual(addresses[0], 0x20000000 + self.EXPORTS[b"WxDownloadImage"])

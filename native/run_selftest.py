@@ -407,17 +407,14 @@ def run(mode, *, pid=None, text="WXNATIVE_TEST_3", keep_loaded=False, preserve_r
                                      and report.get("message_type") == 34
                                      and report.get("duration_ms") == duration_ms
                                      and report.get("bytes") == len(audio))
-            if not preserve_report and result["success"]:
-                # 长期运行只保留内存中的完成结果；已结束的临时报告归档而不是删除。
+            if not preserve_report and (result["success"] or report.get("completion_success") is False):
+                # 完成报告可能包含正文。尚待核实的文字留给迟到回执检查。
                 try:
-                    archive = report_path.parent / "done"
-                    archive.mkdir(parents=True, exist_ok=True)
-                    report_path.replace(archive / report_path.name)
+                    report_path.unlink(missing_ok=True)
                     result["report_retained"] = False
                 except OSError as error:
-                    # 临时文件被占用不应把已经成功的发送变成失败。
                     result["report_retained"] = True
-                    result["report_cleanup_error"] = str(error)
+                    result["report_cleanup_error"] = type(error).__name__
         return result
     except TimeoutError:
         # A timed-out remote thread may still be using these buffers. Keep them

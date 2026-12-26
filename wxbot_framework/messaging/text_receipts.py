@@ -84,14 +84,23 @@ class PendingText:
             return {}
         return value if isinstance(value, dict) else {}
 
+    def _consume_report(self, path):
+        if not self.preserve_server_ack:
+            try:
+                Path(path).unlink(missing_ok=True)
+            except OSError as error:
+                logging.getLogger(__name__).warning("临时文字回执清理失败（%s）", type(error).__name__)
+
     def check_report(self):
         if not self.confirmed and self.report_path:
             report = self._read_report(self.report_path)
-            if (report.get("completion_success") is True and report.get("target") == self.target
+            if (isinstance(report.get("completion_success"), bool) and report.get("target") == self.target
                     and report.get("text") == self.content
                     and (report.get("at_members") or "") == ",".join(self.mentions)):
-                self.local_id = report.get("local_id") or 0
-                self.confirm()
+                if report["completion_success"]:
+                    self.local_id = report.get("local_id") or 0
+                    self.confirm()
+                self._consume_report(self.report_path)
         if not self.server_ack_path or not self.confirmed or not self.local_id or self._server_id:
             return
         from ..conversation.outbound import native_key
@@ -109,14 +118,8 @@ class PendingText:
             except Exception:
                 stored = False
                 logging.getLogger(__name__).exception("微信文字服务器编号未能登记")
-        if stored and not self.preserve_server_ack:
-            path = Path(self.server_ack_path)
-            try:
-                archive = path.parent / "done"
-                archive.mkdir(exist_ok=True)
-                path.replace(archive / path.name)
-            except OSError:
-                logging.getLogger(__name__).debug("微信文字服务器编号回执未能归档", exc_info=True)
+        if stored:
+            self._consume_report(self.server_ack_path)
 
 
 class RecentTextSubmissions:
