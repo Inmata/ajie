@@ -22,7 +22,7 @@ from wxbot_framework.timeutil import parse_utc
 from plugins._shared.availability import room_enabled
 from plugins._shared.images import MAX_REFERENCES, SELF_AVATAR_HINT, recent_image_commands
 from .portraits import RoomPortraits, wants_room_cast
-from .picture_selection import resolve_materials
+from .picture_selection import resolve_materials, resolve_own_edit
 
 
 SOURCE_RULES = """根据原话、最新补充、引用和实际清单决定素材。群聊图片和本群档案照可以单独使用，也可以组合。修改素材来源时以最新补充为准。
@@ -41,7 +41,7 @@ PROFILE_GUIDE = """只有本次明确承接旧任务时才沿用请求人近期�
 
 SYSTEM = """负责本群的生图和改图。结合当前发言、明确引用及近期对话理解整项任务。当前发言可能只修改前文的一项，要继承其余已定要求。分清正在并行聊的话题。
 征婚启事、海报、请柬等带字图片，把中文标题和简短正文直接写进绘图指令，要求生图模型把字、人物和背景一起画进成品。标题醒目，正文有层次，字体和排版跟画风一致。引用图片补字时，把要加的字和保留的画面一起写进绘图指令。
-本次有两张参考图时，依输入顺序理解第一张和第二张。明确引用的图在前，其次是刚发的图。在绘图指令中说清各用哪张的哪些部分。
+本次有两张参考图时，依输入顺序理解第一张和第二张。以明确引用的图片编号核对引用对象，在绘图指令中说清各用哪张的哪些部分。
 优先自行补齐创意细节。只有缺了会改变交付的关键条件才问一句。明确改图时写清改动、保留项和图片编号；引用图缺失时请重发，别换成别的图。
 最终输出一个 JSON 对象。需要澄清时输出 {"澄清问题":"一句群友能回答的问题"}。
 可以画时输出含绘图指令、档案照片、群聊参考图数的 JSON。绘图指令最多1500字，带字时包含图上的文案。
@@ -217,14 +217,17 @@ class ImageProfiles:
         return {"状态": "找到", "档案": brief}
 
 
-def image_sources(job, profiles, references):
+def image_sources(job, profiles, references, *, numbered_pair):
     quote = job.message.data.get("quote") or {}
+    quoted_id = next((f"I{i}" for i, r in enumerate(references, 1)
+                      if r.native_message_id and r.native_message_id == quote.get("svrid")), "")
     return {"本次请求": job.prompt, "已收到的补充": list(job.revisions),
             "本轮承接的上次绘图要求": job.previous_prompt,
             "当前引用": (quote.get("text") or "")[:1000], "指定群聊图片": job.quoted_image or job.previous_image,
             "引用原话的发言人": quote.get("name") or "",
             "正文指定上图": job.previous_image,
             "本条直接引用群图": quote.get("ref_type") == "3",
+            "明确引用的图片编号": quoted_id, "双图按上传顺序分工": numbered_pair,
             "候选群图编号（从早到晚）": [f"I{i}" for i in range(1, len(references) + 1)], "指定的群图缺失": job.missing_reference,
             "可接收群聊图片": "group.image.receive" in job.ctx.capabilities,
             "本群别称": list(profiles.portraits.room_aliases),
@@ -274,6 +277,19 @@ def prepare_image(ctx, message, snapshot, sources, references, guard, profiles, 
                 answers[name] = record.path
         return profiles.portraits.apply(pending.plan, pending.names, request=pending.request, portrait_answers=answers)
     request = "\n".join((sources["本轮承接的上次绘图要求"], sources["本次请求"], *sources["已收到的补充"]))
+    if job is not None and job.own_edit:
+        try:
+            paths, question = resolve_own_edit(job, request.strip())
+        except (JevError, MagpieToolsError, TimeoutError):
+            paths, question = (), "没能核实要用的图片，请引用目标图。"
+        # 未确认的候选不能算已收到的底图，后续本人引用图片仍需能补上这一项。
+        job.references = tuple(r for r in job.references if r.path in paths)
+        job.missing_reference = bool(question)
+        if question:
+            return None, question
+        job.required_references = len(paths)
+        guide = "两张图按本人上传顺序排列，依照各自分工。" if len(paths) == 2 else "只修改所附的这一张图。"
+        return ImagePlan(guide + "保留未要求改动的内容。\n" + request.strip(), paths, True), ""
     if job is not None and job.bind_delivered:
         if not references:
             return None, "你想改哪张图？请引用那张图回复「就用这张」。"
@@ -281,8 +297,9 @@ def prepare_image(ctx, message, snapshot, sources, references, guard, profiles, 
         if not (profiles.mentioned or SELF_AVATAR_HINT.search(request) or CHAT_PHOTO_SOURCE.search(request)):
             return ImagePlan(request.strip(), references, True), ""
     additions = sources["已收到的补充"]
-    if job is not None and (job.recent_pictures or job.quoted_image or job.previous_image or profiles.mentioned
-                            or (profiles.bot_portrait and SELF_AVATAR_HINT.search(request))):
+    if (job is not None and not sources["双图按上传顺序分工"] and
+            (job.recent_pictures or job.quoted_image or job.previous_image or profiles.mentioned
+             or (profiles.bot_portrait and SELF_AVATAR_HINT.search(request)))):
         try:
             binding = resolve_materials(job, profiles)
         except (JevError, ValueError) as exc:
@@ -483,7 +500,7 @@ def _parse_plan(result, references, images, portraits, sources, *, missing_refer
         raise LLMFormatError("生图计划的群聊图片数无效")
     diag.emit("image.plan_requested", count=count, required=required_references, fixed=bool(pinned),
               available=len(references), matched=bool(replace_quote), limit=2)
-    count = max(count, int(bool(pinned)))
+    count = max(count, 2 if sources["双图按上传顺序分工"] else int(bool(pinned)))
     selected = result.get("参考图")
     if not pinned and isinstance(selected, str) and selected in images and count < 2:
         if count or "群聊参考图数" not in result:
@@ -500,6 +517,8 @@ def _parse_plan(result, references, images, portraits, sources, *, missing_refer
     instruction = result.get("绘图指令")
     if not isinstance(instruction, str) or not instruction.strip():
         raise LLMFormatError("生图计划缺少可用画法")
+    if sources["双图按上传顺序分工"] and sources["明确引用的图片编号"]:
+        instruction = f"两张图按上传顺序排列，本次引用第{sources['明确引用的图片编号'][1:]}张。\n" + instruction
     request = "\n".join(filter(None, (sources["本轮承接的上次绘图要求"], sources["本次请求"], *sources["已收到的补充"])))
     if portraits.people and "档案照片" not in result:
         names, question = portraits.fallback_names(request)

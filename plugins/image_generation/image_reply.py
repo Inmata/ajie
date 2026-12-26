@@ -31,6 +31,7 @@ from plugins._shared.availability import cold_active, enabled
 from plugins._shared.image_choice import ImageChoice
 from plugins._shared.images import EDIT_HINT, MAX_REFERENCES, PROGRESS_WORDS
 from .portraits import MissingPortrait
+from .picture_selection import own_edit_candidates
 from .image_plan import (CHAT_PHOTO_SOURCE, ImageProfiles, SubjectQuestion, fallback_image, image_sources, prepare_image,
                          select_image_sources, uses_previous_picture)
 
@@ -136,6 +137,7 @@ class ImageJob:
     read_recovered: bool = False
     observation_check: int = 0
     bind_delivered: bool = False
+    own_edit: bool = False
     raw_create: bool = False
     subject_question: bool = False
     plan: object = None
@@ -896,6 +898,7 @@ class ImageReply:
         target = plan.quoted_image
         create = plan.mode == "create"
         previous = ""
+        own_pictures = ()
         if not create and target is None:
             quoted = scene.rows.get(scene.scoped_quote) or {}
             own = quoted.get("context_kind") == "image" and quoted.get("sender_id") == message.sender_id
@@ -906,7 +909,11 @@ class ImageReply:
                 previous, recent = self.routing_history(message)
                 missing_target = scene.scoped_quote or source == "contextual" or not (recent and previous)
             if missing_target:
-                return "要改的是哪张图、需要怎样改；让对方引用目标图"
+                if not scene.scoped_quote and source != "contextual":
+                    own_pictures = own_edit_candidates(ctx, message, scene)
+                if not own_pictures:
+                    return "要改的是哪张图、需要怎样改；让对方引用目标图"
+                previous = ""
         if create and source == "contextual":
             return "对方是在讨论，还是明确要我现在画一张新图"
 
@@ -929,12 +936,12 @@ class ImageReply:
         if target is not None:
             ctx.logger.info("生图引用处理：消息=%s 决定=%s", scene.anchor, plan.mode)
         self.request(message, ctx, prompt, mode=plan.mode, previous_prompt=previous,
-                     raw_create=raw_create, image_quote=target)
+                     raw_create=raw_create, image_quote=target, own_pictures=own_pictures)
         return ""
 
     def request(self, message, ctx, prompt, *, mode="command", prior=None, supplement="", previous_prompt="",
                 edit_job=None, portrait_answer=None, raw_create=False, recovery_epoch=None, recovery_refs=(),
-                image_quote=None, waiting_question=None):
+                image_quote=None, waiting_question=None, own_pictures=()):
         if (not enabled(ctx, message, "tools.image") or message.is_self or self.stopped.is_set()
                 or cold_active(ctx, message)):
             return
@@ -950,9 +957,13 @@ class ImageReply:
         accepted_epoch = (recovery_epoch if recovery_epoch is not None else
                           prior.question.epoch if prior and prior.question else epoch(message.chat_id)) if callable(epoch) else None
         current = getattr(turns,"recovery_current",None)
+        if (prior and prior.own_edit and mode != "replace"
+                and (message.data.get("quote") or {}).get("ref_type") != "3"):
+            own_pictures = prior.recent_pictures
         refs = set(filter(None,(native_key(message.data.get("native_message_id")),
                                 native_key((message.data.get("quote") or {}).get("svrid")),
                                 prior.question.native_number if prior and prior.question else "", *recovery_refs)))
+        refs.update(r.native_message_id for r in own_pictures)
 
         @contextmanager
         def guard():
@@ -1038,14 +1049,17 @@ class ImageReply:
         references = prior.references if prior else ()
         recent_pictures = prior.recent_pictures if prior else ()
         receive_images = mode != "replace" and "group.image.receive" in ctx.capabilities
-        if receive_images and (not prior or supplement):
+        if own_pictures:
+            references = recent_pictures = own_pictures
+            required_references, previous_image = 1, False
+        elif receive_images and (not prior or supplement):
             recent_pictures = RECENT_IMAGES.preceding(message.chat_id, before=message.received_at, within=120)
         missing_reference = prior.missing_reference if prior else False
         if quoted and "group.image.receive" not in ctx.capabilities:
             diag.emit("image.reject", reason="unsupported_receive")
             inform({"原因": "当前连接收不到引用的群图", "可用操作": "可使用本群档案照或文字描述"})
             return
-        if (portrait_answer is None and receive_images
+        if (not own_pictures and portrait_answer is None and receive_images
                 and (prior is None or quoted or (required_references == 2 and prior.stage == "needs_input"))):
             candidates = RECENT_IMAGES.recent(message.chat_id, message.sender_id, before=message.received_at,
                                                within=120) if required_references == 2 or not quoted else ()
@@ -1163,6 +1177,7 @@ class ImageReply:
                                missing_reference=missing_reference,
                                quoted_image=quoted or bool(prior and prior.quoted_image),
                                previous_image=previous_image, bind_delivered=bind_delivered,
+                               own_edit=bool(own_pictures),
                                recent_pictures=recent_pictures,
                                replacement_role=replacement_role,
                                portrait_question=portrait_question,
@@ -1291,6 +1306,15 @@ class ImageReply:
                     elif index == 0 and (job.message.data.get("quote") or {}).get("ref_type") == "3":
                         job.missing_reference = True
                 job.references = tuple(ready_references)
+            # 引用核验始终以原消息为准。两张图按上传顺序分工时，绘图输入也按该顺序排列。
+            numbered_pair = False
+            if (job.quoted_image and len(ready_references) == 2
+                    and FIRST_IMAGE.search(job.prompt) and SECOND_IMAGE.search(job.prompt)):
+                order = {r.native_message_id: i for i, r in enumerate(job.recent_pictures)
+                         if r.sender == job.message.sender_id and r.native_message_id}
+                numbered_pair = all(r.native_message_id in order for r in ready_references)
+                if numbered_pair:
+                    ready_references.sort(key=lambda r: order[r.native_message_id])
             references = tuple(record.path for record in ready_references)
             job.stage = "planning"
             quote = job.message.data.get("quote") or {}
@@ -1298,7 +1322,7 @@ class ImageReply:
                                      quote=(quote.get("text") or "")[:1000])
             options = {"missing_reference": job.missing_reference, "required_references": job.required_references,
                        "edit": job.edit}
-            sources = image_sources(job, profiles, references)
+            sources = image_sources(job, profiles, ready_references, numbered_pair=numbered_pair)
             request = "\n".join(filter(None, (job.previous_prompt, job.prompt, *job.revisions)))
             photo_topic = PHOTO_TOPIC.search(request)
             recover_sources = bool(profiles.portraits.people or photo_topic) and (not job.missing_reference or bool(job.revisions))
@@ -1314,10 +1338,10 @@ class ImageReply:
                         budget.remaining(PLAN_SECONDS, until=prepare_until), job.cancelled)
             except (LLMConnectionError, LLMFormatError, TimeoutError) as error:
                 diag.emit("image.plan_fallback", subject=job.trace_ref,
-                          accepted=not (job.material_sources or job.raw_create), available=recover_sources,
+                          accepted=not (job.material_sources or job.raw_create or job.own_edit), available=recover_sources,
                           reason="timeout" if isinstance(error, TimeoutError) else
                           "format" if isinstance(error, LLMFormatError) else "connection")
-                if job.material_sources or job.raw_create:
+                if job.material_sources or job.raw_create or job.own_edit:
                     raise
                 job.ctx.logger.info("生图整理回退：task=%s error=%s", job.filename, type(error).__name__)
                 selection = {}

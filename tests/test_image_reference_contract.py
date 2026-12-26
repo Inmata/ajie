@@ -4,6 +4,7 @@ from datetime import timedelta
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -734,6 +735,131 @@ class QuotedImageContracts(TestCase):
         self.ask("把刚才那张图换个浅色背景", with_quote=False)
         self.assertFalse(self.assets())
         self.assertRegex(self.reply_text(), r"哪张|引用|要改")
+
+    def own_materials(self, choice, visual_scores=()):
+        self.inspected = []
+        def select(state, instruction, options, **kwargs):
+            self.assertIn("本人的改图委托", state)
+            return {key: float(key == choice) for key in options}
+        def inspect(path, *args, **kwargs):
+            self.inspected.append(path)
+            return SimpleNamespace(text=f"合成素材画面 {len(self.inspected)}")
+        original = self.f.ctx._jev.noul
+        def verify(state, questions, **kwargs):
+            if "逐张读取的画面" in state:
+                self.assertEqual(len(questions), len(visual_scores))
+                return list(visual_scores)
+            return original(state, questions, **kwargs)
+        self.f.ctx._jev.choice = select
+        self.f.ctx._jev.noul = verify
+        self.f.ctx.media["tools.vision"] = SimpleNamespace(analyze_image=inspect)
+
+    def test_two_owned_inputs_keep_their_roles_when_someone_else_posts_after_them(self):
+        first = self.picture(sender=A)
+        second = self.picture(OTHER, sender=A, digest="b" * 32)
+        self.case.prior = "第一张取窗框形状"
+        self.f.message("我发的两份草图，第一张取窗框形状，第二张取屋顶轮廓。", sender=A)
+        self.picture("7483257944120071003", sender=B, digest="c" * 32)
+        self.own_materials("both")
+        request = self.ask("就按刚才定的组合，窗台再加盆花。", with_quote=False)
+        self.assertEqual(len(self.case.draws), 1)
+        prompt, paths = self.case.draws[0]
+        self.assertEqual(tuple(paths), (str(first), str(second)))
+        self.assertIn("第一张取窗框形状，第二张取屋顶轮廓", prompt)
+        self.assertIn("窗台再加盆花", prompt)
+        self.assertEqual([row["source_id"] for row in self.f.members.sent_images(ROOM)],
+                         [self.f.members.message_id(request)])
+
+    def test_quoted_later_input_retains_its_chronological_number_even_on_planning_timeout(self):
+        first = self.picture(sender=A)
+        second = self.picture(OTHER, sender=A, digest="b" * 32)
+        self.case.prior = "第一张取窗框形状"
+        self.f.message("我上传的图第一张取窗框形状，第二张取屋顶轮廓。", sender=A)
+        self.f.ctx._llm.complete_json.side_effect = TimeoutError
+        self.ask("保留这些要求，把檐口缩短。", owner=A, number=OTHER, digest="b" * 32)
+        task = json.loads(self.f.ctx._llm.complete_json.call_args_list[0].args[1])["任务"]
+        self.assertEqual(task["明确引用的图片编号"], "I2")
+        self.assertEqual(len(self.case.draws), 1)
+        prompt, paths = self.case.draws[0]
+        self.assertEqual(tuple(paths), (str(first), str(second)))
+        self.assertIn("第一张取窗框形状，第二张取屋顶轮廓", prompt)
+        self.assertIn("檐口缩短", prompt)
+
+    def test_visual_edit_checks_only_the_requesters_uploads_and_keeps_one_target(self):
+        selected = self.picture(sender=A)
+        other = self.picture(OTHER, sender=A, digest="b" * 32)
+        self.picture("7483257944120071003", sender=B, digest="c" * 32)
+        self.own_materials("visual", [.98, .02])
+        request = self.ask("我上传的草稿里只改有月牙的那幅，把月牙换成圆月。", with_quote=False)
+        self.assertEqual(self.inspected, [str(selected), str(other)])
+        self.assertEqual(self.assets(), [{str(selected)}])
+        self.assertEqual(self.f.members.sent_images(ROOM)[0]["source_id"], self.f.members.message_id(request))
+        self.assertIn("月牙换成圆月", self.case.draws[0][0])
+
+    def test_multiple_visual_matches_require_an_explicit_target(self):
+        self.picture(sender=A)
+        self.picture(OTHER, sender=A, digest="b" * 32)
+        self.own_materials("visual", [.93, .94])
+        self.ask("把我发的有水滴图案的稿子改成深蓝色。", with_quote=False)
+        self.assertEqual(len(self.inspected), 2)
+        self.assertFalse(self.assets())
+        self.assertIn("引用", self.reply_text())
+
+    def test_owner_position_is_counted_without_interleaved_posters(self):
+        self.picture(sender=A)
+        self.picture("7483257944120071003", sender=B, digest="c" * 32)
+        selected = self.picture(OTHER, sender=A, digest="b" * 32)
+        self.own_materials("I2")
+        self.ask("只改我上传的第二幅，把湖面压暗些。", with_quote=False)
+        self.assertFalse(self.inspected)
+        self.assertEqual(self.assets(), [{str(selected)}])
+
+    def test_ambiguous_edit_cannot_assume_the_requesters_recent_photo_is_authorized(self):
+        self.picture(sender=A)
+        self.picture(OTHER, sender=B, digest="b" * 32)
+        self.own_materials("unclear")
+        self.ask("把刚才那张底色调淡。", with_quote=False)
+        self.assertFalse(self.inspected)
+        self.assertFalse(self.assets())
+        self.assertIn("引用", self.reply_text())
+
+    def test_unquoted_owner_request_never_revives_a_cleared_picture(self):
+        self.picture(sender=A)
+        self.f.members.clear(ROOM)
+        self.f.message("今天是晴天。", sender=B)
+        self.own_materials("I1")
+        self.ask("把我发的第一幅草稿里的松树挪开。", with_quote=False)
+        self.assertEqual(len(self.plan_calls), 1)
+        self.assertFalse(self.assets())
+        self.assertFalse(self.inspected)
+
+    def test_ambiguous_owned_material_can_be_resolved_by_the_requesters_later_quote(self):
+        self.picture(sender=A)
+        selected = self.picture(OTHER, sender=A, digest="b" * 32)
+        self.own_materials("unclear")
+        request = self.ask("把图里的路灯换成暖光。", with_quote=False)
+        self.assertFalse(self.assets())
+        self.route = "image_revise_sources"
+        self.ask("就改我这张。", owner=A, number=OTHER, digest="b" * 32)
+        self.assertEqual(self.assets(), [{str(selected)}])
+        self.assertIn("路灯换成暖光", self.case.draws[0][0])
+        self.assertEqual(self.f.members.sent_images(ROOM)[0]["source_id"], self.f.members.message_id(request))
+
+    def test_revoking_a_requested_upload_during_selection_stops_delivery(self):
+        self.picture(sender=A)
+        self.own_materials("visual", [.98])
+        select = self.f.ctx._jev.choice
+        def withdraw(*args, **kwargs):
+            self.case.ingress.submit(Message(
+                f"<revokemsg><newmsgid>{BASE}</newmsgid></revokemsg>", ROOM, sender_id=A,
+                type=10002, is_group=True, sequence=self.sequence_next(), session_id=self.f.backend.session_id))
+            return select(*args, **kwargs)
+        with patch.object(self.f.ctx._jev, "choice", side_effect=withdraw) as check:
+            self.ask("把我发的那幅海景图中的帆船移到右边。", with_quote=False)
+        check.assert_called_once()
+        self.assertFalse(self.inspected)
+        self.assertFalse(self.assets())
+        self.assertFalse(self.f.members.sent_images(ROOM))
 
     def waiting_for_base(self):
         self.ask("/生图 参考上图画蓝色纸风筝，保留原构图", with_quote=False)

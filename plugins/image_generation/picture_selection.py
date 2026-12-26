@@ -25,6 +25,44 @@ def _winner(scores):
     return max(scores, key=scores.get)
 
 
+def own_edit_candidates(ctx, message, scene):
+    """只冻结本次明确点名、未引用其他消息时，发起人在当前上下文刚上传的图。"""
+    if (not scene.address.direct or scene.address.shared or scene.native_reply or message.data.get("quote")
+            or "group.image.receive" not in ctx.capabilities or not ctx.members.outbound.enabled(message.chat_id)):
+        return ()
+    recent = RECENT_IMAGES.preceding(message.chat_id, before=message.received_at, within=120)
+    own = tuple(r for r in recent if r.sender == message.sender_id and not r.outgoing)
+    if not 1 <= len(own) <= 4 or any(r.used or not r.native_message_id or
+            (r.account, r.generation) != (ctx.members.account, scene.generation) for r in own):
+        return ()
+    return own
+
+
+def resolve_own_edit(job, request):
+    records = job.recent_pictures
+    if len(job.references) != len(records):
+        return (), "本轮图片没有收齐，请引用要用的原图。"
+    options = {"unclear": "未明确指向本人本轮上传的图，或还要借用其他图、旧作品、档案照等材料。"}
+    options.update({f"I{i}": f"明确只改本人本轮第{i}张，能仅凭顺序确定。" for i in range(1, len(records)+1)})
+    if len(records) == 2:
+        options["both"] = "本人明确指定同时使用本轮两张图，且交代了各自用途。只挑其中一张不选此项。"
+    options["visual"] = "明确从本人本轮图片中按可见的画面特征挑一张，需查看图片才能辨认。"
+    state = {"本人的改图委托": request, "本人本轮上传图数": len(records)}
+    scores = job.ctx.jev.choice(state,
+        "只核对本人是否明确授权用本轮上传的图完成本次修改。仅依据原话判断，不凭候选数量补足指代。"
+        "若可能在说别人发的图、泛指上一张或缺少决定性依据，选 unclear。", options, timeout=3)
+    pick = _winner(scores)
+    if pick == "unclear" or scores[pick] < .8:
+        return (), "要改的是哪张图？请引用目标图。"
+    if pick == "both":
+        return tuple(r.path for r in job.references), ""
+    if pick == "visual":
+        path, question = _choose_group_picture(job, job.ctx.jev, EDIT_BASE, request, records, "inspect",
+                                               time.monotonic() + 6)
+        return (path,) if path else (), question
+    return (job.references[int(pick[1:])-1].path,), ""
+
+
 def _file(record, job, deadline):
     if record is None:
         return ""
