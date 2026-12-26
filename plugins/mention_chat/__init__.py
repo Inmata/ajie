@@ -481,11 +481,11 @@ class Plugin:
             eligible = not address.other_only and (bool(source) or not addressed_elsewhere(message))
             fresh = ""
             intent = "recover" if (eligible and ReplyWait.is_recovery_request(clean)) else "new"
-            status_only = None
+            status_only, pending_id = None, 0
             if direct and self._wait is not None and not cold_at_receipt:
                 from wxbot_framework.conversation.recovery_intent import asks_delivery_status
                 if asks_delivery_status(clean):
-                    status_only=self._wait.pending_state(message)
+                    status_only, pending_id = self._wait.pending_state(message)
             if status_only is not None:
                 intent="status_only"
             if intent == "new" and eligible and self._wait is not None and not cold_at_receipt:
@@ -522,7 +522,7 @@ class Plugin:
                     return
             if recovery_status is not None:
                 # The separate incoming @ gets an explanation. Do not invalidate the old pending reply.
-                message = replace(message,data={**message.data,"_direct_recovery_status":recovery_status})
+                message = replace(message,data={**message.data,"_direct_recovery_status":(recovery_status, pending_id)})
             elif self._wait is not None:
                 if fresh and fresh != clean:
                     prefix = message.text[:-len(clean)] if clean and message.text.endswith(clean) else ""
@@ -781,7 +781,14 @@ class Plugin:
         if recovery_status:
             from .direct_address import explain_recovery
             snapshot = self.members.conversation_snapshot(message)
-            explain_recovery(self,message,ctx,snapshot,recovery_status)
+            state, pending_id = recovery_status
+            parts = ()
+            if pending_id:
+                scene = build_scene(self.members, message, snapshot, clean_query, source, self.aliases, address=address)
+                if (scene and pending_id in scene.rows and not scene.quote_old and not scene.quote_missing
+                        and (not scene.native_reply or scene.scoped_quote == pending_id)):
+                    parts = self.members.outbound.text_parts(message, snapshot, pending_id)
+            explain_recovery(self,message,ctx,snapshot,state,parts=parts)
             return
         if message.data.get("_direct_reply_only"):
             snapshot = self.members.conversation_snapshot(message)

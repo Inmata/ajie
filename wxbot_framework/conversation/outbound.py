@@ -162,10 +162,14 @@ class OutboundLedger:
             # 这只是无号观察的本地行键，永不作为微信编号；没有重放凭证时不猜是否同一条。
             key = "unkeyed:" + uuid4().hex
         gen = self.generation(db, room)
+        # 服务器号回填也会走观察入口。只有独立的本机同步才能补强该证据，旧记录来源未知。
+        bridge_seen = {"bridge_callback": 1, "server_ack_derived": 0}.get(diagnostic_source)
         prior = db.execute("SELECT * FROM observed_events WHERE account=? AND room=? AND event_key=?",
                            (self.m.account,room,key)).fetchone()
         if prior:
             current = prior["generation"] == gen and prior["kind"] == kind and prior["sender"] == sender
+            if current and bridge_seen and not prior["bridge_seen"]:
+                db.execute("UPDATE observed_events SET bridge_seen=1 WHERE id=?", (prior["id"],))
             if current and path:
                 db.execute("UPDATE observed_events SET path=?,md5=? WHERE id=?", (str(path), md5, prior["id"]))
             return number, False, current
@@ -176,6 +180,8 @@ class OutboundLedger:
             db.execute("UPDATE observed_events SET event_key=?,native_id=? WHERE id=?", (key,number,same_event["id"]))
             if same_event["generation"] != gen:
                 return number, False, False
+            if bridge_seen and same_event["kind"] == kind and same_event["sender"] == sender:
+                db.execute("UPDATE observed_events SET bridge_seen=1 WHERE id=?", (same_event["id"],))
             if path:
                 db.execute("UPDATE observed_events SET path=?,md5=? WHERE id=?", (str(path),md5,same_event["id"]))
         else:
@@ -184,9 +190,9 @@ class OutboundLedger:
                     AND local_event=? AND native_id<>'' LIMIT 1""", (self.m.account, room, event)).fetchone()
                 if identified:
                     return "", False, tuple(identified) == (gen, kind, sender)
-            db.execute("""INSERT INTO observed_events(account,room,generation,event_key,local_event,native_id,kind,sender,path,md5,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)""", (self.m.account, room, gen, key, event, number, kind, sender, str(path),
-                                                 md5, iso_utc(self.m.now())))
+            db.execute("""INSERT INTO observed_events(account,room,generation,event_key,local_event,native_id,kind,sender,path,md5,created_at,bridge_seen)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (self.m.account, room, gen, key, event, number, kind, sender, str(path),
+                                                     md5, iso_utc(self.m.now()), bridge_seen))
         if kind == "image" and path:
             # 保留消息编号；可重开的文件与原本图片索引一样只留最近的有限份。
             from ..recent_images import GROUP_IMAGES_PER_ROOM, SENT_IMAGES_PER_ROOM
@@ -237,6 +243,46 @@ class OutboundLedger:
         db.execute("""UPDATE messages SET bot_generated=?,reply_to=? WHERE account=? AND room=?
             AND context_message_id=? AND is_self=1 AND sender_id=?""",
             (int(unique),claims[0]["source_id"] if unique else 0,*key,number,self.m.account))
+
+    def text_parts(self, message, snapshot, source_id):
+        """只核对本人可见的同一次文字答复。不给状态撰写者原文或外部编号。"""
+        room = message.chat_id
+        if not self.enabled(room) or room != snapshot.room or not 0 < source_id < snapshot.anchor_id:
+            return ()
+        with self.m.transaction() as db:
+            rows = db.execute("""SELECT p.operation,p.revision,p.ordinal,a.state,a.provider_id<>'',o.bridge_seen,
+                    m.context_message_id
+                FROM outbound_attempts a JOIN reply_piece_attempts p ON p.attempt_id=a.id
+                JOIN messages m ON m.account=a.account AND m.room=a.room AND m.id=a.source_id
+                JOIN chat_buffers b ON b.account=a.account AND b.room=a.room AND b.generation=a.generation
+                LEFT JOIN observed_events o ON o.account=a.account AND o.room=a.room AND o.generation=a.generation
+                    AND o.event_key='id:'||a.native_id AND o.sender=a.account AND o.kind='text'
+                    AND a.native_id<>'' AND a.native_id=a.provider_id
+                WHERE a.account=? AND a.room=? AND a.generation=? AND a.source_id=? AND a.source_id>b.context_floor
+                    AND a.kind='text' AND p.purpose='answer' AND m.sender_id=? AND m.session_id=? AND m.is_self=0
+                ORDER BY a.id""", (self.m.account,room,snapshot.generation,source_id,
+                                    message.sender_id,message.session_id)).fetchall()
+        if len({(row[0], row[1]) for row in rows}) != 1:
+            return ()
+        if not self.m.turns.recovery_current(room, 0, {rows[0]["context_message_id"]}, strict=False):
+            return ()
+        # 重试与原提交共用段号，只看该段最后一次实际尝试。
+        parts = {}
+        for _, _, ordinal, state, numbered, bridge, _ in rows:
+            if state == "observed" and bridge == 1:
+                status = "已提交，有服务端编号和本机同步回显"
+            elif state == "observed" and bridge is None:
+                status = "已提交，回显来源不明"
+            elif state in ("submitted", "observed"):
+                status = "已提交，有服务端编号，本机同步回显未确认" if numbered else "已提交，服务端编号和本机同步回显未确认"
+            elif state == "not_submitted":
+                status = "发送接口未接收"
+            elif state == "conflict":
+                status = "编号关联有冲突，无法核实回显"
+            else:
+                status = "尝试过发送，提交结果未确认"
+            parts[ordinal+1] = status
+        return tuple(sorted(parts.items()))
 
     def image_seen(self, room, sender, number, path, md5):
         if self.enabled(room) and sender == self.m.account and native_key(number):

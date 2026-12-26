@@ -318,13 +318,11 @@ class ReplyWait:
         with self.lock:
             saved=self.saved_texts.get(turn_key(message))
             if not saved or time.monotonic()>=saved.expires:
-                return None
+                return None, 0
             quote=message.data.get("quote") or {}
             if quote and str(quote.get("svrid") or "")!=str(saved.message.data.get("native_message_id") or "unmatched"):
-                return "wrong_target"
-            if saved.used:
-                return "no_new_copy"
-            return "pending"
+                return "wrong_target", 0
+            return ("no_new_copy" if saved.used else "pending"), saved.budget.source_id
 
     def resend(self, message, ctx, question, *, recognized=False):
         if not recognized and not _RESEND.fullmatch(re.sub(r"[\s，,。！!？?、]", "", question)):

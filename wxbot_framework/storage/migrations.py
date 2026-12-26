@@ -31,7 +31,7 @@ BASE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS observed_events (
         id INTEGER PRIMARY KEY, account TEXT NOT NULL, room TEXT NOT NULL, generation INTEGER NOT NULL,
         event_key TEXT NOT NULL, local_event TEXT NOT NULL DEFAULT '', native_id TEXT NOT NULL, kind TEXT NOT NULL, sender TEXT NOT NULL,
-        path TEXT NOT NULL DEFAULT '', md5 TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+        path TEXT NOT NULL DEFAULT '', md5 TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, bridge_seen INTEGER,
         UNIQUE(account,room,event_key));
     CREATE INDEX IF NOT EXISTS observations_by_local ON observed_events(account,room,local_event) WHERE local_event<>'';
     CREATE TABLE IF NOT EXISTS observed_voice_refs (
@@ -184,6 +184,8 @@ CREATE INDEX IF NOT EXISTS proactive_candidates_by_status
 def initialize_base_schema(db):
     """成员目录、聊天原文与群状态的公共表；可重复执行。"""
     db.executescript(BASE_SCHEMA)
+    if "bridge_seen" not in {row["name"] for row in db.execute("PRAGMA table_info(observed_events)")}:
+        db.execute("ALTER TABLE observed_events ADD COLUMN bridge_seen INTEGER")
     if "seen_after_id" not in {row["name"] for row in db.execute("PRAGMA table_info(room_wechat_names)")}:
         db.execute("ALTER TABLE room_wechat_names ADD COLUMN seen_after_id INTEGER NOT NULL DEFAULT 0")
     if "seen_after_id" not in {row["name"] for row in db.execute("PRAGMA table_info(room_members)")}:

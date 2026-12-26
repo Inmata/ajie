@@ -104,6 +104,10 @@ class ReplyRoute:
         if plan.mode == "paused":
             self.plugin._decision_pause(message, ctx, snapshot)
             return
+        if plan.mode == "delivery_status":
+            from .direct_address import explain_recovery
+            parts = self.members.outbound.text_parts(message, snapshot, plan.ref)
+            return explain_recovery(self.plugin, message, ctx, snapshot, plan.mode, parts=parts)
         if plan.mode == "image_input":
             return self._answer_image_input(message, snapshot, plan, image_input)
         if plan.mode in ("text_input", "field_input"):
@@ -349,7 +353,7 @@ class ReplyRoute:
                       target_ref=trace.row_ref(frame_plan.ref),
                       from_quote=bool(scene.scoped_quote and scene.scoped_quote == frame_plan.ref))
         must_reply = address.direct
-        if frame_plan.mode in ("silent", "paused", "safe_text") and must_reply and asks_for_silence(
+        if frame_plan.mode in ("silent", "paused", "safe_text", "delivery_status") and must_reply and asks_for_silence(
                 strip_at_labels(self.plugin._submitted_words(message))):
             # 要求静默不撤销已授权的媒体任务。
             if trace.enabled():

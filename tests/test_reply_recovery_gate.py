@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 import test_image_generation as img
 import test_mention_chat as chat
+from reply_voice_fixture import BOT, OTHER, OWNER, ROOM2, VoiceRuntime, quote
 from plugins.mention_chat import Plugin
 from wxbot_framework.conversation.recovery_intent import plan_delivery
 from wxbot_framework.conversation.reply_wait import ReplyWait
@@ -15,7 +16,9 @@ from wxbot_framework.conversation.turns import ConversationTurns, turn_key
 from wxbot_framework.conversation.utterance import QA, speak
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget, ReplyExpired, SEARCH_WALL_SECONDS
 from wxbot_framework.integrations.reply_measure import DELIVERY_PURPOSE
+from wxbot_framework.messaging.message import IdentifiedSubmission
 from wxbot_framework.messaging.text_receipts import PendingText, TextNotSubmitted
+from wxbot_framework.storage.migrations import initialize_base_schema
 
 
 class GateTests(unittest.TestCase):
@@ -72,6 +75,29 @@ class GateTests(unittest.TestCase):
         self.resume()
         self.assertEqual(self.calls,["11111"]*3)
         self.assertEqual(self.states(), [(0, "not_submitted", "answer")] * 3)
+
+    def test_old_delivery_source_stays_unknown_until_same_number_echo(self):
+        members = self.ctx.members
+        ledger = members.outbound
+        self.pieces([True, True, True])
+        db = members.connection()
+        attempt = db.execute("SELECT attempt_id FROM reply_piece_attempts WHERE ordinal=1").fetchone()[0]
+        number = "8800000000002"
+        ledger.record_server_confirmed_text(attempt, number, "22222", self.message.session_id)
+        request = self.case.message("前面那几句发齐了吗？")
+        snapshot = members.conversation_snapshot(request)
+        def parts():
+            return dict(ledger.text_parts(request, snapshot, members.message_id(self.message)))
+        self.assertEqual(parts()[2], "已提交，有服务端编号，本机同步回显未确认")
+        with db:
+            db.execute("ALTER TABLE observed_events DROP COLUMN bridge_seen")
+        initialize_base_schema(db)
+        self.assertEqual(parts()[2], "已提交，回显来源不明")
+        self.case.message("22222", sender=members.account, is_self=True, data={"native_message_id": number},
+                          trace_origin="bridge_callback")
+        self.assertEqual(parts()[2], "已提交，有服务端编号和本机同步回显")
+        self.assertEqual(db.execute("SELECT count(*) FROM observed_events WHERE native_id=?", (number,)).fetchone()[0], 1)
+        self.assertEqual(db.execute("SELECT count(*) FROM messages WHERE context_message_id=?", (number,)).fetchone()[0], 1)
 
     def test_two_competing_checks_one_tail(self):
         p = PendingText(img.ROOM,"22222",(),time.monotonic())
@@ -261,3 +287,104 @@ class GateTests(unittest.TestCase):
             self.assertEqual(b.remaining(90),90)
             clock[0]+=SEARCH_WALL_SECONDS+90
             with self.assertRaises(ReplyExpired):b.remaining(1)
+
+
+class TextDeliveryStatusTests(VoiceRuntime):
+    def setUp(self):
+        super().setUp()
+        self.plugin._wait = ReplyWait(self.plugin._status)
+        self.addCleanup(self.plugin._wait.close)
+        self.plugin.aliases = ("a姐",)
+        self.service.outbound = self.store.outbound
+        self.models.frame_answers = {"next": "delivery_status", "authority": "no", "source": "present"}
+        self.request = self.native_packet("@A姐\u2005麻烦说下交班的规矩。", mentions=(BOT,))
+        self.store.record(self.request)
+        first, last = "8800000000001", "8800000000003"
+        results = [IdentifiedSubmission("text", first), True, IdentifiedSubmission("text", last)]
+        with patch.object(self.native, "send_text", side_effect=results):
+            speak("开门点数。异常登记。离开关灯。", tier=QA, byte_budget=15,
+                  send_at=lambda part: self.ctx.reply(self.request, part))
+        self.send("开门点数。", sender=BOT, nid=first)
+        self.last = self.send("离开关灯。", sender=BOT, nid=last)
+
+    def test_missing_middle_echo_is_reported_once_without_replaying(self):
+        query = self.send("@A姐\u2005哪句还对不上回执呀？", mentions=(BOT,))
+        self.replay(query)
+        self.assertEqual(len(self.texts), 1)
+        _, body, mentions = self.texts[0]
+        self.assertEqual(mentions, (OWNER,))
+        for part in (1, 3):
+            self.assertIn(f"第{part}段已提交，有服务端编号和本机同步回显", body)
+        self.assertIn("第2段已提交，服务端编号和本机同步回显未确认", body)
+        self.assertIn("是否收到、是否看过均未知", body)
+        self.assertNotIn("异常登记", body)
+        self.assertNotIn("8800000000001", body)
+
+    def test_quote_of_answer_resolves_to_request_even_after_another_turn(self):
+        self.another_task()
+        self.send(quote("@A姐\u2005前面这一组都发完了吗？", str(self.last.data["native_message_id"]),
+                        content=self.last.text), kind=49, mentions=(BOT,))
+        self.assertEqual(len(self.texts), 1)
+        self.assertIn("第2段已提交", self.texts[0][1])
+
+    def another_task(self):
+        other = self.native_packet("@A姐\u2005还有个事，明天几点开门？", mentions=(BOT,))
+        self.store.record(other)
+        with patch.object(self.native, "send_text", return_value=True):
+            speak("八点开门。", tier=QA, byte_budget=15, send_at=lambda part: self.ctx.reply(other, part))
+
+    def test_ambiguous_reference_does_not_guess_the_last_request(self):
+        self.another_task()
+        self.send("@A姐\u2005我这边好像少一条？", mentions=(BOT,))
+        self.assertIn("无法核实", self.texts[0][1])
+
+    def test_inflight_query_checks_only_current_job_and_preserves_explicit_tail(self):
+        other = self.native_packet("@A姐\u2005仓库盘点再说两句。", mentions=(BOT,))
+        self.store.record(other)
+        wait = self.plugin._wait
+        budget = wait.accept(other, self.ctx, 120)
+        guard = wait._guard(wait.jobs[id(budget)])
+        pending = PendingText(other.chat_id, "核对余量。", (), time.monotonic())
+        token = CURRENT.set(budget)
+        try:
+            def save(receipt, parts):
+                wait.keep_text(other, budget, 0, guard, tuple((p, False) for p, _ in parts), receipt)
+            with patch.object(self.native, "send_text", return_value=pending):
+                speak("核对余量。签字交接。", tier=QA, byte_budget=15, on_unconfirmed=save,
+                      send_at=lambda part: self.ctx.reply(other, part))
+        finally:
+            CURRENT.reset(token)
+        self.send("@A姐\u2005刚才那条发出去了吗？", mentions=(BOT,))
+        self.assertEqual(len(self.texts), 1)
+        body = self.texts[0][1]
+        self.assertIn("第1段尝试过发送，提交结果未确认", body)
+        self.assertNotIn("第2段", body)
+        self.assertNotIn("签字交接", body)
+        self.assertTrue(wait.has_saved(other))
+        pending.confirm()
+        self.send("@A姐\u2005把刚才没收到的再发一下", mentions=(BOT,))
+        self.assertEqual([text for _, text, _ in self.texts[1:]], ["签字交接。"])
+
+    def test_recalled_request_is_not_used_as_delivery_evidence(self):
+        self.send("<revokemsg><newmsgid>" + str(self.request.data["native_message_id"]) +
+                  "</newmsgid></revokemsg>", kind=10002)
+        self.send("@A姐\u2005刚才那些发得咋样了？", mentions=(BOT,))
+        self.assertIn("无法核实", self.texts[0][1])
+
+    def test_another_person_cannot_inspect_the_quoted_delivery(self):
+        self.send(quote("@A姐\u2005这几句都发完了吗？", str(self.request.data["native_message_id"]),
+                        author=OWNER, content=self.request.text), kind=49, sender=OTHER, mentions=(BOT,))
+        self.assertEqual(len(self.texts), 1)
+        self.assertIn("无法核实", self.texts[0][1])
+        self.assertNotIn("第2段", self.texts[0][1])
+
+    def test_same_user_cannot_reach_hidden_or_cross_room_delivery(self):
+        source = self.store.message_id(self.request)
+        for room in (ROOM2, self.request.chat_id):
+            if room == self.request.chat_id:
+                self.store.clear(room)
+            self.send("我晚点到", sender=OTHER, room=room)
+            self.models.frame_answers["ref"] = str(source)
+            msg = self.send("@A姐\u2005前边是不是少了一条？", room=room, mentions=(BOT,))
+            self.assertIn("无法核实", self.texts[-1][1])
+            self.assertFalse(self.store.outbound.text_parts(msg, self.store.conversation_snapshot(msg), source))

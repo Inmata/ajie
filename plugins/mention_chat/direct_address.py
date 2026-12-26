@@ -230,7 +230,7 @@ _RECOVERY_FACT = {
     "no_new_copy": "没有另外发一份原件；不能据此声称对方一定收到了。",
     "cancelled": "已经收到这次要求；没有重发原件，也没有重新执行旧任务。",
 }
-def explain_recovery(plugin,message,ctx,snapshot,state):
+def explain_recovery(plugin,message,ctx,snapshot,state,*,parts=()):
     # The approved copy and the old prompt never enter this writer. A status for the new
     # question must not masquerade as an old answer, or win ownership of that old piece.
     from wxbot_framework.conversation.reply_voice import write_reply
@@ -239,9 +239,17 @@ def explain_recovery(plugin,message,ctx,snapshot,state):
     budget=CURRENT.get()
     def guard():
         return plugin._delivery_guard(message,ctx.response_guard,snapshot,personality)
-    out=write_reply(ctx,message,personality=personality,delivery_guard=guard,
-                    intent="回应当前点名的追问，用自己的话说明原件处理状态；不是重写原答案",
-                    facts={"可核实的处理结果":_RECOVERY_FACT[state]})
+    if state == "delivery_status" or parts:
+        intent = "说明这次文字答复哪些段还缺确认。只记录已尝试的段，不要猜总段数、重写答案或把本机回显说成对方已收到。"
+        facts = {"本机发送记录": "；".join(f"第{i}段{status}" for i, status in parts)
+                 or "当前上下文无法核实对应答复的分段记录",
+                 "收件情况": "对方是否收到、是否看过均未知"}
+        if state == "pending":
+            facts["原回复"] = "仍有分段待核对，本次仅查询状态。"
+    else:
+        intent = "回应当前点名的追问，用自己的话说明原件处理状态；不是重写原答案"
+        facts = {"可核实的处理结果":_RECOVERY_FACT[state]}
+    out=write_reply(ctx,message,personality=personality,delivery_guard=guard,intent=intent,facts=facts)
     if not out:
         emit("direct_reply",source_id=snapshot.anchor_id,cause=state,result="status_writer_unavailable")
         return
