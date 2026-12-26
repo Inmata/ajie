@@ -5,6 +5,7 @@ from pathlib import Path
 from queue import Queue
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import threading
 import time
 from types import SimpleNamespace
@@ -117,15 +118,46 @@ class VoiceTests(unittest.TestCase):
 
     def worker(self, *, delay=0, mode='audio'):
         launch = subprocess.Popen
+        cache = self.enterContext(TemporaryDirectory())
 
         def spawn(*args, **options):
             options['cwd'] = Path(__file__).resolve().parents[1]
             return launch([sys.executable, '-u', '-c', WORKER, str(delay), mode], **options)
 
         with patch.object(voice_local.subprocess, 'Popen', side_effect=spawn):
-            local = voice_local.LocalVoice('星瞳')
+            local = voice_local.LocalVoice('星瞳', cache_directory=cache)
         self.addCleanup(local.close)
         return local
+
+    def test_external_worker_keeps_bound_voice_directory_read_only(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        source = root / "旧音色目录"
+        deps = source / "deps-zh"
+        deps.mkdir(parents=True)
+        (deps / "soundfile.py").write_text(
+            "import os\nfrom pathlib import Path\n"
+            "cache = Path(os.environ['NUMBA_CACHE_DIR'])\ncache.mkdir()\n"
+            "(cache / 'probe').write_text(os.environ['NLTK_DATA'], encoding='utf8')\n"
+            "Path('relative-cache').touch()\nraise SystemExit(76)\n", encoding="utf8")
+        cache = root / "新版实例" / "cache"
+        launch = subprocess.Popen
+
+        def use_test_python(args, **options):
+            return launch([sys.executable, *args[1:]], **options)
+
+        with (self.assertLogs(voice_local.__name__, "WARNING"),
+              patch.object(voice_local.subprocess, "Popen", side_effect=use_test_python)):
+            local = voice_local.LocalVoice("星瞳", directory=source, cache_directory=cache)
+            try:
+                with self.assertRaises(OSError):
+                    local.wait_ready()
+                self.assertEqual(local._process.wait(timeout=5), 76)
+            finally:
+                local.close()
+        self.assertEqual((cache / "numba-cache" / "probe").read_text("utf8"), str(source / "nltk-data"))
+        self.assertTrue((cache / "relative-cache").is_file())
+        self.assertEqual(sorted(p.relative_to(source).as_posix() for p in source.rglob("*")),
+                         ["deps-zh", "deps-zh/soundfile.py"])
 
     def context(self):
         return SimpleNamespace(logger=logging.getLogger('test.voice'),
@@ -252,7 +284,7 @@ class VoiceTests(unittest.TestCase):
         launch = subprocess.Popen
         for delay, mode in cases:
             with self.subTest(delay=delay, mode=mode):
-                reply = VoiceReply()
+                reply = VoiceReply(cache_directory=self.enterContext(TemporaryDirectory()))
                 self.addCleanup(reply.close)
                 ctx = self.context()
                 failed = Message('念这一句', '123@chatroom')

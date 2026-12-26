@@ -60,11 +60,12 @@ def voice_parts(reply):
 
 
 class VoiceReply:
-    def __init__(self, *, media_paths=None):
+    def __init__(self, *, media_paths=None, cache_directory=None):
         self._next = {}
         self._fixed_next = {}
         self._voices = ()
         self._directory = media_paths["voice"] if media_paths is not None else None
+        self._cache_directory = cache_directory
         self._pending = media_paths is not None
         self._startup_lock = Lock()
         self._local = None
@@ -86,7 +87,7 @@ class VoiceReply:
         self._pending = False
         if self._voices and not directory:
             try:
-                self._local = LocalVoice(DEFAULT_VOICE if DEFAULT_VOICE in self._voices else self._voices[0])
+                self._local = self._launch_local(DEFAULT_VOICE if DEFAULT_VOICE in self._voices else self._voices[0])
             except OSError as error:
                 logger.warning("本地音色未启动：%s", type(error).__name__)
 
@@ -100,6 +101,14 @@ class VoiceReply:
         if self._local is not None:
             self._local.close()
             self._local = None
+
+    def _launch_local(self, voice):
+        options = {}
+        if self._directory:
+            options["directory"] = self._directory
+        if self._cache_directory:
+            options["cache_directory"] = self._cache_directory
+        return LocalVoice(voice, **options)
 
     def current_voice(self, room, ctx):
         return room_voice(ctx.room_state, room)
@@ -359,7 +368,7 @@ class VoiceReply:
                 try:
                     if self._local is None:
                         ctx.logger.info("本地音色进程重新启动：%s", voice)
-                        self._local = LocalVoice(voice, directory=self._directory) if self._directory else LocalVoice(voice)
+                        self._local = self._launch_local(voice)
                     if automatic and self._local.warming_up:
                         voice_event("跳过语音", reason="子进程正在预热")
                         diag.emit("voice.fallback", reason="warmup")

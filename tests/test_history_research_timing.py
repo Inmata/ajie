@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from queue import Queue
@@ -34,6 +35,7 @@ for request in sys.stdin.buffer:
 """
         for delay, text in ((0.65, "南门见。"), (0.85, "把纸飞机放回盒子。")):
             with self.subTest(delay=delay, spoken=text):
+                cache = self.enterContext(tempfile.TemporaryDirectory())
                 launch = subprocess.Popen
 
                 def spawn(*args, **options):
@@ -42,7 +44,7 @@ for request in sys.stdin.buffer:
 
                 with (patch.object(voice_local.subprocess, "Popen", side_effect=spawn),
                       patch.object(voice_local, "Queue", ShortSynthesisQueue)):
-                    local = voice_local.LocalVoice("星瞳")
+                    local = voice_local.LocalVoice("星瞳", cache_directory=cache)
                 try:
                     try:
                         actual = local.synthesize("星瞳", text)

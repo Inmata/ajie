@@ -37,7 +37,7 @@ def _has_speaker(root, folder):
 
 
 class LocalVoice:
-    def __init__(self, voice, *, directory=None):
+    def __init__(self, voice, *, directory=None, cache_directory=None):
         self._lock = Lock()
         self._responses = Queue()
         self._ready = Event()
@@ -47,11 +47,13 @@ class LocalVoice:
         self._pending_request = None
         self._worker_event = None
         self._diagnostic_binding = None
-        root = Path(directory) if directory else _RUNTIME
+        root = Path(directory).resolve() if directory else _RUNTIME
         python = root / "venv/Scripts/python.exe" if directory else _PYTHON
+        cache = Path(cache_directory).resolve() if cache_directory else _RUNTIME.parent / "voice-cache"
+        cache.mkdir(parents=True, exist_ok=True)
         self._process = subprocess.Popen(
-            [str(python), "-u", "-X", "utf8", __file__, voice],
-            cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            [str(python), "-B", "-u", "-X", "utf8", __file__, voice, str(root)],
+            cwd=cache, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
         self._reader = Thread(target=self._read_responses, name="LocalVoice", daemon=True)
@@ -442,10 +444,10 @@ def _worker():
     import os
     from voice_trace import voice_event, voice_phase, worker_trace
 
-    root = Path.cwd()
+    root = Path(sys.argv[2])
     sys.path[:0] = [str(root / "deps-zh"), str(root / "parrots-src")]
     os.environ["NLTK_DATA"] = str(root / "nltk-data")
-    os.environ["NUMBA_CACHE_DIR"] = str(root / "numba-cache")
+    os.environ["NUMBA_CACHE_DIR"] = str(Path.cwd() / "numba-cache")
     wire = sys.stdout.buffer
     sys.stdout = sys.stderr
     started = monotonic()

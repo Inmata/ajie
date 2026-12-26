@@ -14,12 +14,15 @@ import win32service
 def check_voice_worker(bundle):
     script = Path(bundle).resolve() / "_internal/wxbot_framework/integrations/voice_local.py"
     with tempfile.TemporaryDirectory() as profile:
-        resources = Path(profile) / "deps-zh"
-        resources.mkdir()
+        voice = Path(profile) / "voice"
+        resources = voice / "deps-zh"
+        resources.mkdir(parents=True)
+        cache = Path(profile) / "cache"
+        cache.mkdir()
         # 在真实 worker 跨过随包导入、开始加载外部音频库时退出。
         (resources / "soundfile.py").write_text("raise SystemExit(76)\n", encoding="utf8")
-        result = subprocess.run([sys.executable, "-E", "-s", "-S", "-B", "-u", "-X", "utf8", str(script), "星瞳"],
-                                cwd=profile, stdin=subprocess.DEVNULL, capture_output=True,
+        result = subprocess.run([sys.executable, "-E", "-s", "-S", "-B", "-u", "-X", "utf8", str(script), "星瞳",
+                                 str(voice)], cwd=cache, stdin=subprocess.DEVNULL, capture_output=True,
                                 creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
         if result.returncode != 76:
             detail = result.stderr.decode("utf8", errors="replace").strip().splitlines()

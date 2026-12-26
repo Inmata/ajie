@@ -50,7 +50,8 @@ class VoiceProviderTests(TestCase):
     def test_service_lifetime_and_resource_root_belong_to_provider(self):
         root = Path("offline-voice")
         provider = SimpleNamespace(members=SimpleNamespace(history_enabled=False),
-                                   media_paths={"voice": root}, provide=Mock())
+                                   media_paths={"voice": root}, data_dir=Path("instance/plugin_data/voice_reply"),
+                                   provide=Mock())
         consumer = SimpleNamespace(logger=logging.getLogger("test.voice.provider"),
                                    feature_enabled=Mock(return_value=True), reply_voice=Mock(return_value=True))
         message = Message("测试", "701@chatroom", is_group=True)
@@ -77,7 +78,7 @@ class VoiceProviderTests(TestCase):
             for text in ("一", "二"):
                 self.assertTrue(service.send(message, consumer, text, voice="测试音色", guard=nullcontext))
             worker.available_voices.assert_called_once_with(root)
-            worker.assert_called_once_with("测试音色", directory=root)
+            worker.assert_called_once_with("测试音色", directory=root, cache_directory=provider.data_dir / "cache")
             self.assertEqual([c.kwargs["transcript"] for c in consumer.reply_voice.call_args_list], ["一", "二"])
 
             plugin.on_unload(provider)
