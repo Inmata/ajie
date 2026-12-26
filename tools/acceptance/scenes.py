@@ -70,6 +70,8 @@ def scenarios(*, single_turn=False):
         sender = f"wxid_test_guest{number}"
         base = number * 100 + 800000
         at = start + timedelta(minutes=number)
+        if key == "KEEP20":
+            at = at.replace(hour=1, minute=36)
         snapshot = [dict(text=text, received_at=(at - timedelta(seconds=len(lines) - n)).isoformat(),
                          sender=sender if role == "user" else f"wxid_test_{role}", source_id=base + n,
                          is_self=role == "bot", bot_generated=role == "bot",

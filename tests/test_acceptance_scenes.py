@@ -73,6 +73,8 @@ with series.fixture(d, require_previous=False) as (config, name):
                 self.assertIn(case["body"], prompt)
                 self.assertNotIn(case["room"], prompt)
                 self.assertNotIn(case["sender"], prompt)
+                if story == "KEEP20":
+                    self.assertIn("【当前时间】01-06 01:36", prompt)
                 if case["room"] in creators:
                     self.assertIn("碳基生物爹", systems[ident])
                     self.assertNotIn("硅基", systems[ident])
