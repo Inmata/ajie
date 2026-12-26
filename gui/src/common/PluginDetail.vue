@@ -51,6 +51,33 @@ const sections = computed(() => fieldGroups(fields.value, field => field.group |
 const busy = computed(() => pending.has('plugin') || pending.has('install') || !!offline.value)
 watch(() => state.value.revision, () => { if (!dirty.value) resetScope() })
 
+const contextualRooms = computed<string[]>({
+  get: () => String(values.value.contextual_rooms || '').split('\n').filter(Boolean),
+  set: ids => { values.value.contextual_rooms = ids.join('\n') },
+})
+const contextualChoices = computed(() => {
+  const list = rooms.value.map(room => ({
+    ...room, hint: room.hint || (selected.value.includes(room.id) ? '' : '不在适用群聊内'),
+  }))
+  for (const id of contextualRooms.value) {
+    if (!list.some(room => room.id === id)) list.push({id, name: id, hint: '未绑定'})
+  }
+  return list
+})
+const contextualError = computed(() => {
+  if (props.plugin.name !== 'mention_chat') return ''
+  const prior = (saved.value.contextual_rooms || []) as string[]
+  const chosen = contextualChoices.value.filter(room => contextualRooms.value.includes(room.id))
+  if (chosen.some(room => room.hint && !prior.includes(room.id))) return '请取消新增的不可用群，或调整「适用群聊」。'
+  if (!values.value.contextual_routing) return ''
+  if (!contextualChoices.value.some(room => !room.hint)) {
+    return '请先启用群并加入「适用群聊」，或在「插件参数」关闭上下文判断。'
+  }
+  if (!chosen.some(room => !room.hint)) return '请在「插件参数」勾选至少一个适用群聊，或关闭上下文判断。'
+  if (!String(values.value.contextual_model || '').trim()) return '开启上下文判断时请填写判断模型。'
+  return ''
+})
+
 function resetAll() {
   resetScope()
   reset()
@@ -59,7 +86,7 @@ async function close() {
   if (!dirty.value || await discard()) emit('close')
 }
 async function submit() {
-  if (!dirty.value || scopeError.value) return
+  if (!dirty.value || scopeError.value || contextualError.value) return
   const data = await prepare()
   if (!data) return
   const scope = scopeDirty.value ? {
@@ -90,7 +117,8 @@ async function remove() {
     <p>{{ plugin.description }}</p>
     <div v-if="plugin.error" class="callout error">{{ plugin.error }}</div>
     <div v-else-if="plugin.missing.length" class="callout error">缺少依赖　{{ plugin.missing.join('、') }}</div>
-    <div v-if="plugin.scope_note" class="callout">{{ plugin.scope_note }}</div>
+    <div v-if="plugin.scope_note && !dirty" class="callout">{{ plugin.scope_note }}</div>
+    <div v-else-if="contextualError" class="callout error" role="alert">{{ contextualError }}</div>
     <div class="tabs" aria-label="插件详情">
       <button v-for="name in ['运行状态', '适用群聊', '插件参数']" :key="name" :aria-pressed="tab === name"
         @click="tab = name">{{ name }}</button>
@@ -152,8 +180,22 @@ async function remove() {
     <form v-show="tab === '插件参数'" id="plugin-draft" class="stack form-area" @submit.prevent="submit">
       <fieldset v-for="{title, items, common, hint} in sections" :key="title" class="stack" :disabled="busy">
         <div class="row between"><h3>{{ title }}</h3><small v-if="hint">{{ hint }}</small></div>
-        <FieldInput v-for="field in items" :key="field.key" v-model="values[field.key]" :field="field"
-          :hide-policy="common" :saved="saved[field.key]" :error="validation.errors[field.key]"/>
+        <template v-for="field in items" :key="field.key">
+          <div v-if="plugin.name === 'mention_chat' && field.key === 'contextual_rooms'" class="field"
+            role="group" :aria-label="field.label">
+            <strong>{{ field.label }}</strong>
+            <small>{{ field.help }}</small>
+            <label v-for="room in contextualChoices" :key="room.id" class="check item">
+              <input v-model="contextualRooms" type="checkbox" :name="field.key" :value="room.id"
+                :disabled="!!room.hint && !contextualRooms.includes(room.id)">
+              <span class="grow">{{ room.name }}<small v-if="room.name !== room.id" class="block">{{ room.id }}</small></span>
+              <small v-if="room.hint">{{ room.hint }}</small>
+            </label>
+            <small v-if="!contextualChoices.length">还没有添加群聊。</small>
+          </div>
+          <FieldInput v-else v-model="values[field.key]" :field="field"
+            :hide-policy="common" :saved="saved[field.key]" :error="validation.errors[field.key]"/>
+        </template>
       </fieldset>
       <Empty v-if="!fields.length" title="此插件没有附加参数"/>
     </form>
@@ -161,7 +203,7 @@ async function remove() {
     <p v-if="scopeError && tab !== '适用群聊'" class="negative">请先选择适用群聊。</p>
     <template #actions>
       <SaveBar v-if="dirty || conflict" :dirty="dirty" :conflict="conflict" form="plugin-draft"
-        :disabled="busy || !validation.valid || scopeError" @reset="resetAll"/>
+        :disabled="busy || !validation.valid || scopeError || !!contextualError" @reset="resetAll"/>
       <button v-else @click="close">完成</button>
     </template>
     <PluginInstall v-if="upgrade" :plugin="plugin" @close="upgrade = false"/>

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from math import isfinite
 
-from wxbot_framework.feature_config import feature_options
+from wxbot_framework.feature_config import FEATURE_RANGES, feature_options
 
 FIELDS = {}
 PATHS = {}
@@ -11,20 +11,24 @@ EFFORTS = ["默认", "none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 
 def field(group, key, label, default, *, kind=None, apply="restart", path=None, help="", options=None,
-          low=None, high=None, step=None):
+          low=None, high=None, decimal=False):
     kind = kind or {str: "text", bool: "bool", int: "number", float: "number", list: "list", dict: "json"}[type(default)]
     info = dict(group=group, key=key, label=label, default=default, type=kind, apply=apply)
-    for k, v in (("help", help or None), ("options", options), ("min", low), ("max", high), ("step", step)):
+    if kind == "number" and not decimal:
+        info["step"] = 1
+    for k, v in (("help", help or None), ("options", options), ("min", low), ("max", high)):
         if v is not None:
             info[k] = v
     FIELDS[key] = info
     PATHS[key] = (path or key).split(".")
 
 
-field("微信", "wechat.account", "机器人微信 ID", "", path="wechat_account", help="使用本号的原始 ID。不同账号使用不同数据目录。")
-field("微信", "wechat.owner", "维护者微信 ID", "", path="owner_wxid", help="留空关闭私聊管理。维护者与机器人使用不同账号。")
+field("微信", "wechat.account", "机器人微信 ID", "", path="wechat_account", apply="stop",
+      help="使用本号的原始 ID。已有账号数据时，更换账号请使用新的数据目录。")
+field("微信", "wechat.owner", "维护者微信 ID", "", path="owner_wxid", apply="stop",
+      help="留空关闭私聊管理。维护者与机器人使用不同账号。")
 field("微信", "wechat.pid", "微信进程号", 0, path="wechat_pid", low=0, help="通常留 0，由程序按账号选择。")
-field("微信", "wechat.reconnect_seconds", "重连间隔（秒）", 5, low=0.1, step=0.1, path="reconnect_seconds")
+field("微信", "wechat.reconnect_seconds", "重连间隔（秒）", 5, low=0.1, decimal=True, path="reconnect_seconds")
 field("微信", "maintenance.default_room", "管理命令的默认群", "")
 field("微信", "maintenance.startup_greeting", "启动问候", {}, help="留空保持安静。需要时填写 room 和 text。")
 field("微信", "maintenance.announcements", "待发送公告", [], kind="json", help="每条需有唯一 id、目标群 room 和正文 text，启动后依次发送。")
@@ -37,7 +41,7 @@ for key, label, default, low, high in (
         ("max_tokens", "基础回复上限（令牌）", 512, 128, 4096),
         ("chat_max_tokens", "聊天回复上限（令牌）", 1024, 128, 4096),
         ("detail_max_tokens", "详细回复上限（令牌）", 3072, 128, 4096)):
-    field("模型", "llm." + key, label, default, apply="reload", low=low, high=high)
+    field("模型", "llm." + key, label, default, apply="reload", low=low, high=high, decimal=key.endswith("_seconds"))
 for name, label, default in (("reasoning_effort", "推理档位", "low"),
                              ("chat_reasoning_effort", "对话推理档位", "默认"),
                              ("learning.reasoning_effort", "学习推理档位", "默认")):
@@ -46,21 +50,22 @@ field("模型", "llm.learning.model", "后台学习模型", "", apply="reload", 
 field("模型", "llm.jev.model", "判断模型", "typesafe/jev-latest", apply="reload")
 field("模型", "llm.jev.base_url", "判断接口地址", "", apply="reload", help="留空沿用主接口。如另配地址，请使用单独的密钥。")
 field("模型", "llm.jev.api_key", "判断接口密钥", "", kind="secret", apply="reload")
-field("模型", "llm.jev.timeout_seconds", "判断超时（秒）", 30, low=1, high=60, apply="reload")
+field("模型", "llm.jev.timeout_seconds", "判断超时（秒）", 30, low=1, high=120, decimal=True, apply="reload")
 field("模型", "llm.magpie_tools.base_url", "工具服务地址", "http://127.0.0.1:3425", apply="reload")
-field("模型", "llm.magpie_tools.timeout_seconds", "工具超时（秒）", 45, low=1, high=120, apply="reload")
-field("模型", "llm.magpie_tools.max_result_chars", "工具结果保留字符", 4000, low=1, apply="reload")
+field("模型", "llm.magpie_tools.timeout_seconds", "工具超时（秒）", 45, low=1, high=120, decimal=True, apply="reload")
+field("模型", "llm.magpie_tools.max_result_chars", "工具结果保留字符", 4000, low=200, high=20000, apply="reload")
 field("人格", "persona.name", "名字", "A 姐", apply="live")
 field("人格", "persona.prompt", "人格设定", "", kind="textarea", apply="live",
       help="留空使用内置人格。填写后用这份设定替换默认口吻，仍保留真实身份、关系和功能边界。")
 field("人格", "persona.voice", "默认音色", "星瞳", apply="live", help="群内单独设置的音色优先。")
-field("聊天", "members.history_enabled", "保存聊天记录", False, path="history_enabled",
-      help="关闭时保留人物目录，只根据本轮艾特和明确引用的内容回复。原记录保留在本机。")
-field("聊天", "members.daily_clear", "每天清空聊天记录", False, path="daily_clear")
+field("聊天", "members.history_enabled", "保存聊天记录", False, path="history_enabled", apply="stop",
+      help="关闭时停用依赖记录的插件，保留人物目录和本机原记录。只根据本轮艾特和明确引用回复。")
+field("聊天", "members.daily_clear", "每天清空聊天记录", False, path="daily_clear", apply="stop",
+      help="启用前请关闭后台学习和定时聊天。")
 field("聊天", "text_send_delay.enabled", "模拟打字间隔", True, apply="live")
-field("聊天", "text_send_delay.characters_per_group", "每组字数", 10, low=1, apply="live")
-field("聊天", "text_send_delay.min_seconds", "每组最少秒数", 0.1, low=0, step=0.01, apply="live")
-field("聊天", "text_send_delay.max_seconds", "每组最多秒数", 0.3, low=0, step=0.01, apply="live")
+field("聊天", "text_send_delay.characters_per_group", "每组字数", 10, low=1, high=10000, apply="live")
+field("聊天", "text_send_delay.min_seconds", "每组最少秒数", 0.1, low=0, high=60, decimal=True, apply="live")
+field("聊天", "text_send_delay.max_seconds", "每组最多秒数", 0.3, low=0, high=60, decimal=True, apply="live")
 for section, group, settings, names in (
         ("memory", "记忆", feature_options({})[0], {
             "enabled": "后台学习", "batch_size": "每批消息数", "flush_seconds": "最长等待（秒）",
@@ -76,7 +81,9 @@ for section, group, settings, names in (
             "min_speakers": "最少发言人数", "context_limit": "上下文消息数", "quiet_minutes": "安静间隔（分钟）",
         })):
     for key, label in names.items():
-        field(group, section + "." + key, label, settings[key], apply="reload")
+        low, high = FEATURE_RANGES[section].get(key, (None, None))
+        field(group, section + "." + key, label, settings[key], low=low, high=high,
+              decimal=key == "flush_seconds", apply="reload")
 for key, label in (("songs", "曲库目录"), ("voice", "声音模型目录"), ("images", "图片资料目录"),
                    ("asr", "语音识别资源目录")):
     field("媒体", "media." + key, label, "", kind="path", apply="reload", help="本机已有资源的绝对路径，留空使用数据目录。")
@@ -84,8 +91,9 @@ field("系统", "system.display_timezone", "显示时区", "Asia/Shanghai", path
 field("系统", "system.plugin_queue_size", "插件队列上限", 128, path="plugin_queue_size", low=1, high=10000)
 field("日志", "logs.level", "记录级别", "INFO", path="log_level", kind="select",
       options=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"], apply="live")
-field("日志", "logs.trace", "记录脱敏任务详情", True, help="记录耗时、阶段和结果。不开启原文记录。")
-field("日志", "logs.retention_days", "本机日志保留天数", 14, low=1, high=180)
+field("日志", "logs.trace", "记录脱敏任务详情", True, help="需保存聊天记录且关闭每日清空。只记录耗时、阶段和结果。")
+field("日志", "logs.retention_days", "本机日志保留天数", 14, low=1, high=180,
+      help="保存时立即清理过期管理台日志。任务详情的保留期在服务重启后更新。")
 
 
 def checked(key, value):
@@ -95,7 +103,7 @@ def checked(key, value):
     kind = info["type"]
     if kind == "number":
         if type(value) in (float, int) and isfinite(value):
-            if "step" not in info and type(value) is not int:
+            if info.get("step") == 1 and type(value) is not int:
                 raise ValueError(info["label"] + "需要整数")
             if info.get("min", -float("inf")) <= value <= info.get("max", float("inf")):
                 return value

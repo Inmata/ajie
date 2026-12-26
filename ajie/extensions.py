@@ -43,8 +43,8 @@ def field(key, raw):
                          ("maximum", "max"), ("default", "default")):
         if name in raw:
             result[target] = raw[name]
-    if raw["type"] == "number":
-        result["step"] = 0.01
+    if raw["type"] == "integer":
+        result["step"] = 1
     return result
 
 
@@ -58,6 +58,18 @@ def dependency_message(error):
     return f"请先停用依赖它的插件「{titles}」。"
 
 
+def _scope(groups, options):
+    return groups.intersection(options.get("include_rooms") or groups).difference(options.get("exclude_rooms", []))
+
+
+def _contextual_issue(options, rooms):
+    if not options.get("contextual_routing") or rooms.intersection(options.get("contextual_rooms", [])):
+        return ""
+    if not rooms:
+        return "上下文判断未生效。请先启用群并加入「适用群聊」，或在「插件参数」关闭上下文判断。"
+    return "上下文判断未生效。请在「插件参数」勾选至少一个适用群聊，或关闭上下文判断。"
+
+
 def present_plugins(manager):
     output = []
     rows = manager.status()
@@ -68,8 +80,7 @@ def present_plugins(manager):
     for row in rows:
         options = row["options"]
         if row["active"] or row["state"] == "enabled":
-            scopes[row["name"]] = groups.intersection(options.get("include_rooms") or groups).difference(
-                options.get("exclude_rooms", []))
+            scopes[row["name"]] = _scope(groups, options)
     for row in rows:
         name = row["name"]
         local = row["source"] == "local"
@@ -111,6 +122,8 @@ def present_plugins(manager):
         if name in scopes and not item["missing"]:
             if legacy_tools_off and name in {"mention_chat", "web_search", "vision"}:
                 item["scope_note"] = "旧设置关闭了艾特对话的联网搜索和识图，请删除工具判断阈值中的 enabled。"
+            elif name == "mention_chat" and options.get("contextual_routing"):
+                item["scope_note"] = _contextual_issue(options, rooms)
             elif not rooms:
                 item["scope_note"] = "适用范围内没有已启用的群，请检查群聊设置。"
             elif rooms != effective:
@@ -155,7 +168,18 @@ def operate(runtime, action, body):
                 spec = manager.discover().get(name)
                 if spec is None:
                     raise ValueError("找不到要设置的插件")
-                validate_options(spec, {**data["plugins"].get(name, {}), **changes})
+                previous = data["plugins"].get(name, {})
+                options = validate_options(spec, {**previous, **changes})
+                if name == "mention_chat":
+                    rooms = _scope(set(data["groups"]), options)
+                    added = set(options["contextual_rooms"]).difference(previous.get("contextual_rooms", []))
+                    if not added <= rooms:
+                        raise ValueError("上下文判断只能新增已启用且在「适用群聊」内的群")
+                    issue = _contextual_issue(options, rooms)
+                    if issue:
+                        raise ValueError(issue)
+                    if options["contextual_routing"] and not options["contextual_model"].strip():
+                        raise ValueError("开启上下文判断时请填写判断模型")
                 result = manager.configure(name, changes)
             else:
                 raise ValueError("无法识别插件操作")

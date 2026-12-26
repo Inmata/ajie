@@ -175,8 +175,7 @@ class Runtime:
                 data = self.store.prepare(revision, changes, groups)
                 changed = {k for k in changes if read_field(data, k) != read_field(old, k)}
                 scope_changed = data["groups"] != old["groups"]
-                if scope_changed or changed & {"wechat.account", "wechat.owner", "members.history_enabled",
-                                               "members.daily_clear"}:
+                if scope_changed or any(FIELDS[key]["apply"] == "stop" for key in changed):
                     raise ValueError("更换账号、群收发范围或记录权限前，请先停止机器人")
                 if not changed and data == old:
                     return old

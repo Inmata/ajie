@@ -14,5 +14,15 @@
     "/总结": "指定成员及条数或今天",
     "/总结群聊": "指定条数或今天"
   },
+  "options": {
+    "chunk_chars": {
+      "type": "integer",
+      "title": "每段总结的输入字数上限",
+      "description": "长记录分段处理，部分字数留给上下文。",
+      "default": 16000,
+      "minimum": 4000,
+      "maximum": 64000
+    }
+  },
   "version": "1.0.0-rc.1"
 }

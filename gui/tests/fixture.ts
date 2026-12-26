@@ -6,15 +6,15 @@ export const otherId = '10002@chatroom'
 export const taskId = 'fixture-task-only'
 
 const fields: Field[] = [
-  {group: '微信', key: 'wechat.account', type: 'text', label: '机器人微信 ID', apply: 'restart'},
-  {group: '微信', key: 'wechat.owner', type: 'text', label: '维护者微信 ID', apply: 'restart'},
+  {group: '微信', key: 'wechat.account', type: 'text', label: '机器人微信 ID', apply: 'stop'},
+  {group: '微信', key: 'wechat.owner', type: 'text', label: '维护者微信 ID', apply: 'stop'},
   {group: '模型', key: 'llm.model', type: 'text', label: '主模型', apply: 'reload'},
   {group: '模型', key: 'llm.base_url', type: 'text', label: '模型接口地址', apply: 'reload'},
   {group: '模型', key: 'llm.api_key', type: 'secret', label: '接口密钥', apply: 'reload'},
   {group: '模型', key: 'llm.reasoning_effort', type: 'select', label: '推理档位', options: ['low', 'high'], apply: 'reload'},
   {group: '人格', key: 'persona.name', type: 'text', label: '名字', apply: 'live'},
   {group: '人格', key: 'persona.prompt', type: 'textarea', label: '人格设定', apply: 'live'},
-  {group: '聊天', key: 'members.history_enabled', type: 'bool', label: '保存聊天记录', apply: 'restart'},
+  {group: '聊天', key: 'members.history_enabled', type: 'bool', label: '保存聊天记录', apply: 'stop'},
   {group: '记忆', key: 'memory.enabled', type: 'bool', label: '后台学习', apply: 'reload'},
   {group: '媒体', key: 'media.songs', type: 'path', label: '曲库目录', apply: 'reload'},
   {group: '测试扩展', key: 'test.extra', type: 'number', label: '未知扩展字段', min: 0, max: 8, apply: 'live'},

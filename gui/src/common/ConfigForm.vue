@@ -9,7 +9,7 @@ import SaveBar from './SaveBar.vue'
 const props = defineProps<{group: string; bucket?: (field: Field) => string}>()
 const emit = defineEmits<{saved: []}>()
 const {state, pending, offline} = useConsole()
-const {fields, values, saved, dirty, validation, conflict, reset, save} = useDraft(
+const {fields, values, saved, dirty, validation, conflict, requiresStop, reset, save} = useDraft(
   () => state.value.fields.filter(field => (field.group || '系统') === props.group),
   () => state.value.config,
 )
@@ -31,7 +31,8 @@ defineExpose({dirty, conflict})
           :field="field" :hide-policy="common" :saved="saved[field.key]" :error="validation.errors[field.key]"/>
       </div>
     </fieldset>
-    <SaveBar :dirty="dirty" :conflict="conflict" :disabled="!validation.valid || pending.has('save') || !!offline"
+    <SaveBar :dirty="dirty" :conflict="conflict" :requires-stop="requiresStop"
+      :disabled="!validation.valid || pending.has('save') || !!offline"
       @reset="reset"/>
   </form>
   <p v-else class="muted">当前版本没有可编辑的{{ group }}设置。</p>

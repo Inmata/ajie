@@ -24,6 +24,7 @@
     },
     "contextual_routing": {
       "title": "按上下文判断回应对象",
+      "description": "仅在下方勾选的群里，使用上下文判断模型识别消息在和谁说话。",
       "type": "boolean",
       "default": false
     },
@@ -33,6 +34,7 @@
         "type": "string"
       },
       "title": "判断回应对象的群",
+      "description": "请明确选择允许判断的群。新增群不会自动加入。",
       "default": []
     },
     "contextual_model": {

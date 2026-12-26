@@ -5,6 +5,23 @@ from .messaging.text import validate_target
 from .plugin_engine.manifest import announcement_text
 
 
+FEATURE_RANGES = {
+    "memory": {
+        "batch_size": (1, 200), "flush_seconds": (1, None),
+        "persona_refresh_hours": (0, 720), "persona_days": (1, 60),
+    },
+    "hourly_chat": {
+        "start_hour": (0, 23), "end_hour": (1, 24), "evening_start_hour": (0, 24),
+        "active_min_minutes": (15, 1440), "active_max_minutes": (15, 1440),
+        "evening_min_minutes": (15, 1440), "evening_max_minutes": (15, 1440),
+        "activity_window_minutes": (1, 1440), "daily_limit": (1, 24),
+        "cooldown_minutes": (1, 1440), "stale_candidate_minutes": (1, 1440),
+        "min_messages": (1, 100), "min_speakers": (1, 100),
+        "context_limit": (1, 5000), "quiet_minutes": (0, 1440),
+    },
+}
+
+
 def feature_options(config):
     if not isinstance(config.get("memory", {}), dict) or not isinstance(config.get("hourly_chat", {}), dict):
         raise ValueError("memory 和 hourly_chat 应为JSON对象")
@@ -30,32 +47,16 @@ def feature_options(config):
         "quiet_minutes": 0,
         **config.get("hourly_chat", {}),
     }
-    for key, settings in (("memory", memory), ("hourly_chat", hourly)):
+    for section, settings in (("memory", memory), ("hourly_chat", hourly)):
         if type(settings["enabled"]) is not bool:
-            raise ValueError(key + ".enabled 必须是布尔值")
-    numeric = (
-        (memory, "batch_size", 1, 200),
-        (memory, "persona_refresh_hours", 0, 720),
-        (memory, "persona_days", 1, 60),
-        (hourly, "start_hour", 0, 23),
-        (hourly, "end_hour", 1, 24),
-        (hourly, "evening_start_hour", 0, 24),
-        (hourly, "active_min_minutes", 15, 1440),
-        (hourly, "active_max_minutes", 15, 1440),
-        (hourly, "evening_min_minutes", 15, 1440),
-        (hourly, "evening_max_minutes", 15, 1440),
-        (hourly, "activity_window_minutes", 1, 1440),
-        (hourly, "daily_limit", 1, 24),
-        (hourly, "cooldown_minutes", 1, 1440),
-        (hourly, "stale_candidate_minutes", 1, 1440),
-        (hourly, "min_messages", 1, 100),
-        (hourly, "min_speakers", 1, 100),
-        (hourly, "context_limit", 1, 5000),
-        (hourly, "quiet_minutes", 0, 1440),
-    )
-    for settings, key, lower, upper in numeric:
-        if type(settings[key]) is not int or not lower <= settings[key] <= upper:
-            raise ValueError(f"{key} 应为{lower}–{upper}的整数")
+            raise ValueError(section + ".enabled 必须是布尔值")
+        for key, (lower, upper) in FEATURE_RANGES[section].items():
+            value = settings[key]
+            if key == "flush_seconds":
+                if type(value) not in (int, float) or not math.isfinite(value) or value < lower:
+                    raise ValueError(f"memory.flush_seconds 应为至少{lower}秒的有限数值")
+            elif type(value) is not int or not lower <= value <= upper:
+                raise ValueError(f"{key} 应为{lower}–{upper}的整数")
     if hourly["start_hour"] >= hourly["end_hour"]:
         raise ValueError("主动发言 start_hour 必须早于 end_hour")
     # evening_start_hour 允许落在窗口外：窄窗口可能整段都在傍晚或白天，
@@ -65,9 +66,6 @@ def feature_options(config):
             raise ValueError(f"{prefix}_min_minutes 不能大于 {prefix}_max_minutes")
     if hourly["min_speakers"] > hourly["min_messages"]:
         raise ValueError("min_speakers 不能大于 min_messages")
-    seconds = memory["flush_seconds"]
-    if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 1:
-        raise ValueError("memory.flush_seconds 应为至少1秒的有限数值")
     if not isinstance(memory["seed_file"], str) or not memory["seed_file"].strip() or "\0" in memory["seed_file"]:
         raise ValueError("memory.seed_file 应为本地JSON路径")
     hourly = {"enabled": config.get("hourly_chat", {}).get("enabled", False),

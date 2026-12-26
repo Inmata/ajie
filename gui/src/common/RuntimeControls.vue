@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { Play, Power, RefreshCcw, RotateCw } from '@lucide/vue'
 import { useConsole } from '../console'
 
-defineProps<{compact?: boolean}>()
+defineProps<{compact?: boolean; stopOnly?: boolean}>()
 const { state, ask, run, pending, offline, go } = useConsole()
 const controls = ['start', 'stop', 'restart', 'reconnect'] as const
 const busy = computed(() => controls.some(action => pending.has(action)))
@@ -17,15 +17,15 @@ async function change(action: 'stop' | 'restart') {
 </script>
 
 <template>
-  <div class="row wrap">
+  <div v-if="state.running || !stopOnly" class="row wrap">
     <template v-if="state.running">
-      <button v-if="!compact && state.mode === 'wechat'" :disabled="busy || !!offline" @click="run('reconnect', {}, '已请求重新连接')">
+      <button v-if="!compact && !stopOnly && state.mode === 'wechat'" :disabled="busy || !!offline" @click="run('reconnect', {}, '已请求重新连接')">
         <RefreshCcw :class="{spin: pending.has('reconnect')}"/>重连微信
       </button>
-      <button :class="{primary: compact}" :disabled="busy || !!offline" @click="change('restart')">
+      <button v-if="!stopOnly" :class="{primary: compact}" :disabled="busy || !!offline" @click="change('restart')">
         <RotateCw :class="{spin: pending.has('restart')}"/>重启
       </button>
-      <button v-if="!compact" :disabled="busy || !!offline" @click="change('stop')"><Power/>停止</button>
+      <button v-if="!compact" type="button" :disabled="busy || !!offline" @click="change('stop')"><Power/>停止</button>
     </template>
     <button v-else-if="!state.configured" class="primary" @click="go('setup')">开始设置</button>
     <button v-else class="primary" :disabled="busy || !!offline" @click="run('start', {}, '已请求启动')">

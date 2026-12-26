@@ -14,14 +14,26 @@ const visible = ref(false)
 const id = useId()
 const hint = id + '-help'
 const invalid = id + '-error'
-const describedBy = () => [props.field.help || props.field.type === 'list' ? hint : '', props.error ? invalid : ''].join(' ').trim()
+const help = computed(() => {
+  const {type, min, max, step, help} = props.field
+  const parts = [help]
+  if (type === 'list') parts.push('每行填写一项。')
+  if (type === 'number') {
+    if (min != null && max != null) parts.push(`${min}–${max}`)
+    else if (min != null) parts.push(`至少 ${min}`)
+    else if (max != null) parts.push(`至多 ${max}`)
+    if (step === 1) parts.push('仅限整数')
+  }
+  return parts.filter(Boolean).join(' ')
+})
+const describedBy = () => [help.value ? hint : '', props.error ? invalid : ''].join(' ').trim()
 </script>
 
 <template>
   <div class="field" :class="field.type">
     <div class="row between">
       <label :for="id">{{ field.label }}</label>
-      <small v-if="!hidePolicy && field.apply !== 'live'" class="apply">{{ applyLabels[field.apply] }}</small>
+      <small v-if="!hidePolicy" class="apply">{{ applyLabels[field.apply] }}</small>
     </div>
     <input v-if="field.type === 'bool'" :id="id" v-model="value" :name="field.key"
       :aria-describedby="describedBy()" type="checkbox" class="toggle" role="switch">
@@ -50,9 +62,7 @@ const describedBy = () => [props.field.help || props.field.type === 'list' ? hin
       :aria-invalid="!!error" :aria-describedby="describedBy()" spellcheck="false"/>
     <input v-else :id="id" v-model="value" :name="field.key" type="text"
       :aria-describedby="describedBy()" autocomplete="off" spellcheck="false">
-    <small v-if="field.help || field.type === 'list'" :id="hint">
-      {{ field.help }}{{ field.type === 'list' ? ' 每行填写一项。' : '' }}
-    </small>
+    <small v-if="help" :id="hint">{{ help }}</small>
     <small v-if="error" :id="invalid" role="alert" class="negative">{{ error }}</small>
   </div>
 </template>

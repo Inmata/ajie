@@ -153,6 +153,7 @@ it('无法保存时保留草稿并支持取消离开页面', async () => {
   await mount()
   await click('系统设置')
   await click('测试扩展')
+  expect(page().match(/即时生效/g)).toHaveLength(1)
   await enter('[name="test.extra"]', '4')
   await click('保存修改')
   expect(calls('save')[0]?.changes).toEqual({'test.extra': 4})
@@ -182,6 +183,141 @@ it('插件详情合并群选择与动态字段，只提交本次变更项', asyn
     settings: {count: 4, aliases: ['甲', '乙'], rules: {one: true}},
     include_rooms: [], exclude_rooms: [otherId],
   })
+})
+
+async function openRouting(enabled = false, rooms: string[] = []) {
+  state.plugins = [{...state.plugins[0]!, name: 'mention_chat', source: 'builtin', fields: [
+    {key: 'contextual_routing', type: 'bool', label: '按上下文判断回应对象', apply: 'reload'},
+    {key: 'contextual_rooms', type: 'list', label: '判断回应对象的群', apply: 'reload'},
+    {key: 'contextual_model', type: 'text', label: '上下文判断模型', apply: 'reload', default: '判断模型'},
+  ], settings: {contextual_routing: enabled, contextual_rooms: rooms}}]
+  await mount()
+  await click('插件中心')
+  element('.plugin-link').click()
+  await settle()
+  await click('插件参数')
+}
+
+it('上下文判断只提交手动勾选的可用群，适用群聊变更后同步校验', async () => {
+  await openRouting()
+  element('[name="contextual_routing"]').click()
+  await settle()
+  expect(page()).toContain('勾选至少一个适用群聊')
+  expect(button('保存修改').disabled).toBe(true)
+  expect(element<HTMLInputElement>(`[name="contextual_rooms"][value="${otherId}"]`).disabled).toBe(true)
+  const group = element<HTMLInputElement>(`[name="contextual_rooms"][value="${roomId}"]`)
+  expect(group.checked).toBe(false)
+  group.click()
+  await settle()
+  expect(button('保存修改').disabled).toBe(false)
+  await click('适用群聊')
+  const scope = element<HTMLInputElement>(`dialog input:not([name])[value="${roomId}"]`)
+  scope.click()
+  await settle()
+  expect(button('保存修改').disabled).toBe(true)
+  scope.click()
+  await settle()
+  await click('保存修改')
+  expect(calls('plugin')[0]?.settings).toEqual({contextual_routing: true, contextual_rooms: [roomId]})
+})
+
+it('已开启判断但没有可用群时可直接关闭，无须手填群号', async () => {
+  state.groups = []
+  await openRouting(true)
+  expect(page()).toContain('请先启用群')
+  element('[name="contextual_routing"]').click()
+  await settle()
+  await click('保存修改')
+  expect(calls('plugin')[0]?.settings).toEqual({contextual_routing: false})
+})
+
+it('整数限制和小数秒使用同一套设置表单', async () => {
+  state.fields = [...state.fields,
+    {group: '模型', key: 'llm.max_tokens', type: 'number', label: '回复上限', min: 128, max: 4096, step: 1, apply: 'reload'},
+    {group: '模型', key: 'llm.timeout_seconds', type: 'number', label: '超时', min: 1, max: 60, apply: 'reload'},
+  ]
+  await mount()
+  await click('模型连接')
+  expect(page()).toContain('128–4096 仅限整数')
+  await enter('[name="llm.max_tokens"]', '128.5')
+  expect(page()).toContain('请填写整数')
+  expect(button('保存修改').disabled).toBe(true)
+  await enter('[name="llm.max_tokens"]', '128')
+  await enter('[name="llm.timeout_seconds"]', '1.125')
+  await click('保存修改')
+  expect(calls('save')[0]?.changes).toEqual({'llm.max_tokens': 128, 'llm.timeout_seconds': 1.125})
+})
+
+it('原来授权的群停用后仍可取消选择，不会自动授权新群', async () => {
+  await openRouting(true, [otherId])
+  const old = element<HTMLInputElement>(`[name="contextual_rooms"][value="${otherId}"]`)
+  const active = element<HTMLInputElement>(`[name="contextual_rooms"][value="${roomId}"]`)
+  expect(old.checked).toBe(true)
+  expect(active.checked).toBe(false)
+  old.click()
+  await settle()
+  expect(button('保存修改').disabled).toBe(true)
+  active.click()
+  await settle()
+  await click('保存修改')
+  expect(calls('plugin')[0]?.settings).toEqual({contextual_rooms: [roomId]})
+})
+
+it('同一表单仅限制需要停机的改动，取消或确认停止都保留草稿', async () => {
+  state.running = true
+  state.fields = [...state.fields,
+    {group: '微信', key: 'wechat.reconnect_seconds', type: 'number', label: '重连间隔', apply: 'restart'},
+  ]
+  respond = data => {
+    if (data.action === 'stop') state.running = false
+    return {}
+  }
+  await mount()
+  await click('系统设置')
+  await click('微信')
+  await enter('[name="wechat.reconnect_seconds"]', '1.5')
+  expect(button('保存修改').disabled).toBe(false)
+  await enter('[name="wechat.owner"]', 'wxid_first')
+  expect(page()).toContain('保存前需停止服务')
+  expect(button('保存修改').disabled).toBe(true)
+  element('form.form-area').dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}))
+  await settle()
+  await click('停止')
+  await click('取消', 'dialog')
+  expect(calls('stop')).toHaveLength(0)
+  expect(element<HTMLInputElement>('[name="wechat.owner"]').value).toBe('wxid_first')
+  await click('停止')
+  await click('停止运行', 'dialog')
+  expect(calls('save')).toHaveLength(0)
+  expect(element<HTMLInputElement>('[name="wechat.owner"]').value).toBe('wxid_first')
+  await enter('[name="wechat.owner"]', 'wxid_second')
+  await click('保存修改')
+  expect(calls('save')[0]?.changes).toEqual({'wechat.owner': 'wxid_second', 'wechat.reconnect_seconds': 1.5})
+  expect(calls('start')).toHaveLength(0)
+})
+
+it('群名可运行中编辑，群收发范围修改保留到停止后再保存', async () => {
+  state.running = true
+  respond = data => {
+    if (data.action === 'stop') state.running = false
+    return {items: []}
+  }
+  await mount()
+  await click('群与成员')
+  expect(element<HTMLInputElement>('[aria-label="启用测试一群"]').disabled).toBe(true)
+  expect(button('移除群聊').disabled).toBe(true)
+  await click('编辑群聊')
+  await enter('#room-name', '测试群改名')
+  expect(button('保存群聊').disabled).toBe(false)
+  element('#room-edit [role="switch"]').click()
+  await settle()
+  expect(button('保存群聊').disabled).toBe(true)
+  await click('停止', '#room-edit')
+  await click('停止运行', 'dialog:last-of-type')
+  expect(calls('save')).toHaveLength(0)
+  expect(element<HTMLInputElement>('#room-name').value).toBe('测试群改名')
+  await click('保存群聊')
+  expect(calls('save')[0]?.groups).toContainEqual({id: roomId, name: '测试群改名', enabled: false})
 })
 
 it('安装可信插件需要勾选、核对来源和明确确认', async () => {

@@ -8,6 +8,7 @@ import Sheet from '../common/Sheet.vue'
 import Search from '../common/Search.vue'
 import Empty from '../common/Empty.vue'
 import Members from '../common/Members.vue'
+import RuntimeControls from '../common/RuntimeControls.vue'
 
 const {state, room, pending, ask, go, run} = useConsole()
 const query = ref('')
@@ -17,6 +18,8 @@ const edit = ref<Room>()
 const original = ref('')
 const revision = ref('')
 const duplicate = computed(() => !original.value && state.value.groups.some(group => group.id === edit.value?.id))
+const editNeedsStop = computed(() => state.value.running && !!edit.value &&
+  edit.value.enabled !== !!state.value.groups.find(group => group.id === original.value)?.enabled)
 
 function open(group?: Room) {
   edit.value = group ? trimRoom(group) : {id: '', name: '', enabled: false}
@@ -52,6 +55,10 @@ async function remove() {
     <p>只接收已启用群的消息，停用后保留成员绑定。</p>
     <button class="primary" @click="open()"><Plus/>添加群聊</button>
   </div>
+  <div v-if="state.running" class="callout row wrap">
+    <span class="grow">更改群收发范围前请先停止服务。运行中仍可修改群名、添加或移除未启用的群。</span>
+    <RuntimeControls stop-only/>
+  </div>
   <div class="split rooms-grid">
     <aside class="panel padded stack">
       <h2>群聊 <small>{{ state.groups.length }}</small></h2>
@@ -65,7 +72,7 @@ async function remove() {
               <small>{{ group.members }} 位成员</small>
             </span>
           </button>
-          <input type="checkbox" role="switch" class="toggle" :checked="group.enabled" :disabled="pending.has('save')"
+          <input type="checkbox" role="switch" class="toggle" :checked="group.enabled" :disabled="state.running || pending.has('save')"
             :aria-label="'启用' + roomName(group)" @click.prevent="save({...trimRoom(group), enabled: !group.enabled}, state.revision)">
         </div>
       </div>
@@ -84,7 +91,8 @@ async function remove() {
             <small>{{ selected.id }} · {{ selected.enabled ? '已启用' : '已停用' }}</small>
           </div>
           <button @click="open(selected)"><Pencil/>编辑群聊</button>
-          <button class="icon negative" aria-label="移除群聊" :disabled="pending.has('save')" @click="remove"><Trash2/></button>
+          <button class="icon negative" aria-label="移除群聊" :disabled="pending.has('save') || (state.running && selected.enabled)"
+            @click="remove"><Trash2/></button>
         </div>
         <Empty v-if="!selected.enabled" title="此群已停用" hint="启用群聊后，可查看成员档案并修改绑定。"/>
         <Empty v-else-if="!state.config['wechat.account']" title="请先设置机器人微信 ID" hint="成员资料按微信账号分开保存。">
@@ -98,7 +106,7 @@ async function remove() {
     </section>
   </div>
   <Sheet v-if="edit" :title="original ? '编辑群聊' : '添加群聊'" @close="edit = undefined">
-    <form id="room-edit" class="stack" @submit.prevent="!duplicate && save(edit!, revision)">
+    <form id="room-edit" class="stack" @submit.prevent="!duplicate && !editNeedsStop && save(edit!, revision)">
       <div class="field">
         <label for="room-id">群 ID</label>
         <input id="room-id" v-model.trim="edit.id" required :readonly="!!original" :pattern="idPattern"
@@ -107,13 +115,17 @@ async function remove() {
       </div>
       <div class="field">
         <label for="room-name">群名称</label>
-        <input id="room-name" v-model.trim="edit.name" placeholder="留空显示群 ID">
+        <input id="room-name" v-model.trim="edit.name" maxlength="128" placeholder="留空显示群 ID">
       </div>
       <label class="check"><input v-model="edit.enabled" type="checkbox" class="toggle" role="switch">启用此群</label>
+      <div v-if="editNeedsStop" class="callout row wrap">
+        <span class="grow">请先停止服务。群聊草稿会保留，停止后可继续编辑并保存。</span>
+        <RuntimeControls stop-only/>
+      </div>
     </form>
     <template #actions>
       <button @click="edit = undefined">取消</button>
-      <button class="primary" type="submit" form="room-edit" :disabled="pending.has('save') || duplicate">保存群聊</button>
+      <button class="primary" type="submit" form="room-edit" :disabled="pending.has('save') || duplicate || editNeedsStop">保存群聊</button>
     </template>
   </Sheet>
 </template>

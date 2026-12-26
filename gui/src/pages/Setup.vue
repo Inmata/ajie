@@ -15,7 +15,7 @@ const groups = [
 ]
 const keys = groups.flatMap(group => group.keys)
 const half = ['wechat.account', 'wechat.owner', 'llm.model', 'llm.reasoning_effort']
-const {fields, values, saved, dirty, validation, conflict, reset, save} = useDraft(
+const {fields, values, saved, dirty, validation, conflict, requiresStop, reset, save} = useDraft(
   () => state.value.fields.filter(f => keys.includes(f.key)), () => state.value.config,
 )
 const steps = computed(() => groups.map(({title, keys}) => ({
@@ -47,7 +47,8 @@ async function submit() {
         </div>
       </fieldset>
       <small>这里的设置都能稍后修改。保存后服务保持停止。</small>
-      <SaveBar :dirty="dirty" :conflict="conflict" :disabled="!validation.valid || pending.has('save') || !!offline"
+      <SaveBar :dirty="dirty" :conflict="conflict" :requires-stop="requiresStop"
+        :disabled="!validation.valid || pending.has('save') || !!offline"
         title="保存并进入" allow-clean @reset="reset"/>
     </form>
   </div>

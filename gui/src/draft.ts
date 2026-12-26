@@ -3,7 +3,7 @@ import type { Field, Values } from './api'
 import { guardChanges, useConsole } from './console'
 
 export type Display = string | number | boolean | null
-export const applyLabels = {live: '即时生效', reload: '保存后自动重载', restart: '重启生效'}
+export const applyLabels = {live: '即时生效', reload: '保存后自动重载', restart: '重启生效', stop: '保存前需停止服务'}
 
 export function fieldGroups(fields: Field[], bucket: (field: Field) => string) {
   const groups = new Map<string, Field[]>()
@@ -15,7 +15,7 @@ export function fieldGroups(fields: Field[], bucket: (field: Field) => string) {
   return Array.from(groups, ([title, items]) => {
     const policy = items[0]!.apply
     const common = items.every(field => field.apply === policy)
-    return {title, items, common, hint: common && policy !== 'live' ? applyLabels[policy] : ''}
+    return {title, items, common, hint: common ? applyLabels[policy] : ''}
   })
 }
 
@@ -36,6 +36,7 @@ export function parseValue(field: Field, value: Display) {
   if (field.type === 'number') {
     if (value === '' || !Number.isFinite(Number(value))) throw new Error('请填写数字。')
     const number = Number(value)
+    if (field.step === 1 && !Number.isInteger(number)) throw new Error('请填写整数。')
     if (field.min != null && number < field.min) throw new Error('最小值为 ' + field.min)
     if (field.max != null && number > field.max) throw new Error('最大值为 ' + field.max)
     return number
@@ -76,6 +77,7 @@ export function useDraft(
 
   const changed = computed(() => fields.value.filter(f => initial[f.key] !== values.value[f.key]))
   const dirty = computed(() => !!changed.value.length || extraDirty())
+  const requiresStop = computed(() => state.value.running && changed.value.some(field => field.apply === 'stop'))
   const conflict = computed(() => revision.value !== state.value.revision)
   const validation = computed(() => {
     const errors: Record<string, string> = {}
@@ -96,7 +98,7 @@ export function useDraft(
   guardChanges(() => dirty.value)
 
   async function prepare() {
-    if (conflict.value || !validation.value.valid) return
+    if (conflict.value || requiresStop.value || !validation.value.valid) return
     const cleared = changed.value.filter(f => f.type === 'secret' && values.value[f.key] === null)
     if (cleared.length && !await ask({
       title: '清除已保存的密钥？',
@@ -113,5 +115,5 @@ export function useDraft(
     return true
   }
 
-  return {fields, values, saved, changed, dirty, conflict, validation, prepare, reset, save}
+  return {fields, values, saved, changed, dirty, conflict, requiresStop, validation, prepare, reset, save}
 }

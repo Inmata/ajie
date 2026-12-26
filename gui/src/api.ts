@@ -7,7 +7,7 @@ export type Field = {
   type: 'bool' | 'text' | 'number' | 'select' | 'secret' | 'textarea' | 'list' | 'path' | 'json'
   group?: string
   help?: string
-  apply: 'live' | 'reload' | 'restart'
+  apply: 'live' | 'reload' | 'restart' | 'stop'
   min?: number
   max?: number
   step?: number
