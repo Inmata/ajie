@@ -1,0 +1,58 @@
+<script setup lang="ts">
+import { Eye, EyeOff, Trash2, Undo2 } from '@lucide/vue'
+import { computed, ref, useId } from 'vue'
+import type { Field } from '../api'
+import { applyLabels, type Display } from '../draft'
+
+const props = defineProps<{field: Field; saved?: unknown; error?: string; hidePolicy?: boolean}>()
+const value = defineModel<Display>()
+const multiline = computed({
+  get: () => String(value.value ?? ''),
+  set: (text: string) => value.value = text,
+})
+const visible = ref(false)
+const id = useId()
+const hint = id + '-help'
+const invalid = id + '-error'
+const describedBy = () => [props.field.help || props.field.type === 'list' ? hint : '', props.error ? invalid : ''].join(' ').trim()
+</script>
+
+<template>
+  <div class="field" :class="field.type">
+    <div class="row between">
+      <label :for="id">{{ field.label }}</label>
+      <small v-if="!hidePolicy && field.apply !== 'live'" class="apply">{{ applyLabels[field.apply] }}</small>
+    </div>
+    <input v-if="field.type === 'bool'" :id="id" v-model="value" :name="field.key"
+      :aria-describedby="describedBy()" type="checkbox" class="toggle" role="switch">
+    <select v-else-if="field.type === 'select'" :id="id" v-model="value" :name="field.key" :aria-describedby="describedBy()">
+      <option v-if="!field.options?.includes(String(value))" :value="value">{{ value || '请选择' }}</option>
+      <option v-for="option in field.options" :key="option" :value="option">{{ option }}</option>
+    </select>
+    <input v-else-if="field.type === 'number'" :id="id" v-model.number="value" :name="field.key" type="number"
+      :aria-invalid="!!error" :aria-describedby="describedBy()"
+      :min="field.min" :max="field.max" :step="field.step ?? 'any'">
+    <div v-else-if="field.type === 'secret'" class="row">
+      <input :id="id" v-model="value" :name="field.key" :disabled="value === null" :aria-describedby="describedBy()"
+        :type="visible ? 'text' : 'password'" autocomplete="new-password" spellcheck="false"
+        :placeholder="value === null ? '保存后清除' : saved ? '已配置，留空保持原值' : '尚未配置'">
+      <button v-if="value" type="button" class="icon" :aria-label="visible ? '隐藏密钥' : '显示密钥'"
+        @click="visible = !visible">
+        <EyeOff v-if="visible"/><Eye v-else/>
+      </button>
+      <button v-if="saved" type="button" class="link" :class="{negative: value !== null}"
+        @click="value = value === null ? '' : null; visible = false">
+        <Undo2 v-if="value === null"/><Trash2 v-else/>{{ value === null ? '保留' : '清除' }}
+      </button>
+    </div>
+    <textarea v-else-if="['list', 'json', 'textarea'].includes(field.type)" :id="id" v-model="multiline"
+      :name="field.key" :rows="field.key === 'persona.prompt' ? 10 : field.type === 'json' ? 6 : 3"
+      :aria-invalid="!!error" :aria-describedby="describedBy()" spellcheck="false"/>
+    <input v-else :id="id" v-model="value" :name="field.key" type="text"
+      :aria-describedby="describedBy()" autocomplete="off" spellcheck="false">
+    <small v-if="field.help || field.type === 'list'" :id="hint">
+      {{ field.help }}{{ field.type === 'list' ? ' 每行填写一项。' : '' }}
+    </small>
+    <small v-if="error" :id="invalid" role="alert" class="negative">{{ error }}</small>
+  </div>
+</template>

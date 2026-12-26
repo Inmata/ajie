@@ -1,0 +1,119 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { ArrowUpRight, Pencil, Plus, ShieldCheck, Trash2, UsersRound } from '@lucide/vue'
+import { useConsole } from '../console'
+import { idPattern, matches, roomName, trimRoom } from '../format'
+import type { Room } from '../api'
+import Sheet from '../common/Sheet.vue'
+import Search from '../common/Search.vue'
+import Empty from '../common/Empty.vue'
+import Members from '../common/Members.vue'
+
+const {state, room, pending, ask, go, run} = useConsole()
+const query = ref('')
+const groups = computed(() => state.value.groups.filter(group => matches(query.value, group.name, group.id)))
+const selected = computed(() => state.value.groups.find(group => group.id === room.value))
+const edit = ref<Room>()
+const original = ref('')
+const revision = ref('')
+const duplicate = computed(() => !original.value && state.value.groups.some(group => group.id === edit.value?.id))
+
+function open(group?: Room) {
+  edit.value = group ? trimRoom(group) : {id: '', name: '', enabled: false}
+  original.value = group?.id || ''
+  revision.value = state.value.revision
+}
+
+async function save(group: Room, version: string) {
+  const groups = state.value.groups.map(trimRoom)
+  const index = groups.findIndex(item => item.id === group.id)
+  if (index === -1) groups.push(group)
+  else groups[index] = group
+  if (await run('save', {groups, revision: version, changes: {}}, '群设置已保存')) {
+    room.value = group.id
+    edit.value = undefined
+    query.value = ''
+  }
+}
+async function remove() {
+  const group = selected.value!
+  const version = state.value.revision
+  if (!await ask({
+    title: '移除群聊？', body: '将从配置中移除「' + roomName(group) + '」及其成员绑定。仅想暂停回复，可关闭此群开关。',
+    ok: '移除群聊', danger: true,
+  })) return
+  const groups = state.value.groups.filter(g => g.id !== group.id).map(trimRoom)
+  await run('save', {groups, revision: version, changes: {}}, '已移除群聊')
+}
+</script>
+
+<template>
+  <div class="row between wrap">
+    <p>只接收已启用群的消息，停用后保留成员绑定。</p>
+    <button class="primary" @click="open()"><Plus/>添加群聊</button>
+  </div>
+  <div class="split rooms-grid">
+    <aside class="panel padded stack">
+      <h2>群聊 <small>{{ state.groups.length }}</small></h2>
+      <Search v-model="query" label="查找群名或群 ID"/>
+      <div v-if="groups.length" class="room-list">
+        <div v-for="group in groups" :key="group.id" class="row room-item" :class="{selected: group.id === room}">
+          <button class="grow" :aria-pressed="group.id === room" @click="room = group.id">
+            <UsersRound/>
+            <span class="grow">
+              <strong class="ellipsis block">{{ roomName(group) }}</strong>
+              <small>{{ group.members }} 位成员</small>
+            </span>
+          </button>
+          <input type="checkbox" role="switch" class="toggle" :checked="group.enabled" :disabled="pending.has('save')"
+            :aria-label="'启用' + roomName(group)" @click.prevent="save({...trimRoom(group), enabled: !group.enabled}, state.revision)">
+        </div>
+      </div>
+      <Empty v-else :title="query ? '没有找到这个群' : '还没有添加群聊'"/>
+      <div class="owner stack compact">
+        <h3 class="row"><ShieldCheck/>私聊管理</h3>
+        <code>{{ state.config['wechat.owner'] || '尚未指定维护者' }}</code>
+        <button class="link" @click="go('settings', '微信')">账号与管理权限<ArrowUpRight/></button>
+      </div>
+    </aside>
+    <section class="panel padded stack">
+      <template v-if="selected">
+        <div class="row wrap">
+          <div class="grow">
+            <h2>{{ roomName(selected) }}</h2>
+            <small>{{ selected.id }} · {{ selected.enabled ? '已启用' : '已停用' }}</small>
+          </div>
+          <button @click="open(selected)"><Pencil/>编辑群聊</button>
+          <button class="icon negative" aria-label="移除群聊" :disabled="pending.has('save')" @click="remove"><Trash2/></button>
+        </div>
+        <Empty v-if="!selected.enabled" title="此群已停用" hint="启用群聊后，可查看成员档案并修改绑定。"/>
+        <Empty v-else-if="!state.config['wechat.account']" title="请先设置机器人微信 ID" hint="成员资料按微信账号分开保存。">
+          <button @click="go('settings', '微信')">设置账号</button>
+        </Empty>
+        <Members v-else :key="selected.id" :room="selected.id"/>
+      </template>
+      <Empty v-else title="添加第一个群聊" hint="输入群 ID 后，就能在这里管理成员、别名和关系。">
+        <button @click="open()"><Plus/>添加群聊</button>
+      </Empty>
+    </section>
+  </div>
+  <Sheet v-if="edit" :title="original ? '编辑群聊' : '添加群聊'" @close="edit = undefined">
+    <form id="room-edit" class="stack" @submit.prevent="!duplicate && save(edit!, revision)">
+      <div class="field">
+        <label for="room-id">群 ID</label>
+        <input id="room-id" v-model.trim="edit.id" required :readonly="!!original" :pattern="idPattern"
+          maxlength="127" placeholder="数字加 @chatroom" title="请填写数字加 @chatroom">
+        <small v-if="duplicate" role="alert" class="negative">这个群已在列表中。</small>
+      </div>
+      <div class="field">
+        <label for="room-name">群名称</label>
+        <input id="room-name" v-model.trim="edit.name" placeholder="留空显示群 ID">
+      </div>
+      <label class="check"><input v-model="edit.enabled" type="checkbox" class="toggle" role="switch">启用此群</label>
+    </form>
+    <template #actions>
+      <button @click="edit = undefined">取消</button>
+      <button class="primary" type="submit" form="room-edit" :disabled="pending.has('save') || duplicate">保存群聊</button>
+    </template>
+  </Sheet>
+</template>

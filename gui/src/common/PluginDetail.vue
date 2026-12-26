@@ -1,0 +1,162 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { ArrowUpCircle, RefreshCw, Trash2 } from '@lucide/vue'
+import { useConsole } from '../console'
+import { fieldGroups, useDraft } from '../draft'
+import { number, pluginLabels, roomName } from '../format'
+import type { Plugin } from '../api'
+import FieldInput from './FieldInput.vue'
+import SaveBar from './SaveBar.vue'
+import Sheet from './Sheet.vue'
+import PluginInstall from './PluginInstall.vue'
+import Empty from './Empty.vue'
+
+const props = defineProps<{plugin: Plugin}>()
+const emit = defineEmits<{close: []; toggle: []}>()
+const {state, pending, offline, ask, discard, run} = useConsole()
+const tab = ref('运行状态')
+const upgrade = ref(false)
+const limited = ref(false)
+const selected = ref<string[]>([])
+const rooms = ref<{id: string; name: string; hint: string}[]>([])
+let original: string[]
+let originalMode: boolean
+const scopeDirty = computed(() => limited.value !== originalMode ||
+  selected.value.length !== original.length || selected.value.some(id => !original.includes(id)))
+const scopeError = computed(() => limited.value && !selected.value.length)
+
+function resetScope() {
+  const plugin = props.plugin
+  const list = state.value.groups.map(group => ({
+    id: group.id, name: roomName(group), hint: group.enabled ? '' : '群已停用',
+  }))
+  for (const id of new Set([...plugin.include_rooms, ...plugin.exclude_rooms])) {
+    if (!list.some(group => group.id === id)) list.push({id, name: id, hint: '未绑定'})
+  }
+  rooms.value = list
+  originalMode = !!plugin.include_rooms.length
+  limited.value = originalMode
+  original = list.map(g => g.id).filter(id => (!originalMode || plugin.include_rooms.includes(id))
+    && !plugin.exclude_rooms.includes(id))
+  selected.value = [...original]
+}
+resetScope()
+
+const {fields, values, saved, dirty, validation, conflict, prepare, reset} = useDraft(
+  () => props.plugin.fields, () => props.plugin.settings, () => scopeDirty.value,
+)
+const sections = computed(() => fieldGroups(fields.value, field => field.group || '插件参数'))
+const busy = computed(() => pending.has('plugin') || pending.has('install') || !!offline.value)
+watch(() => state.value.revision, () => { if (!dirty.value) resetScope() })
+
+function resetAll() {
+  resetScope()
+  reset()
+}
+async function close() {
+  if (!dirty.value || await discard()) emit('close')
+}
+async function submit() {
+  if (!dirty.value || scopeError.value) return
+  const data = await prepare()
+  if (!data) return
+  const scope = scopeDirty.value ? {
+    include_rooms: limited.value ? selected.value : [],
+    exclude_rooms: limited.value ? [] : rooms.value.map(room => room.id).filter(id => !selected.value.includes(id)),
+  } : {}
+  if (await run('plugin', {
+    name: props.plugin.name, op: 'save', settings: data.changes, revision: data.revision, ...scope,
+  }, '插件设置已保存')) resetAll()
+}
+async function remove() {
+  const {name, title} = props.plugin
+  const revision = state.value.revision
+  if (!await ask({
+    title: '移除本地插件？', body: '将移除「' + title + '」。如需暂时关闭功能，可选择停用。',
+    ok: '移除插件', danger: true,
+  })) return
+  if (await run('plugin', {name, op: 'remove', revision}, '已移除本地插件')) emit('close')
+}
+</script>
+
+<template>
+  <Sheet wide :title="plugin.title" @close="close">
+    <div class="row wrap">
+      <span class="mark" :class="plugin.state">{{ pluginLabels[plugin.state] }}</span>
+      <small>{{ plugin.source === 'local' ? '本地安装' : '内置' }} · {{ plugin.version }} · {{ plugin.name }}</small>
+    </div>
+    <p>{{ plugin.description }}</p>
+    <div v-if="plugin.error" class="callout error">{{ plugin.error }}</div>
+    <div v-if="plugin.missing.length" class="callout error">缺少依赖　{{ plugin.missing.join('、') }}</div>
+    <div class="tabs" aria-label="插件详情">
+      <button v-for="name in ['运行状态', '适用群聊', '插件参数']" :key="name" :aria-pressed="tab === name"
+        @click="tab = name">{{ name }}</button>
+    </div>
+    <div v-if="tab === '运行状态'" class="stack">
+      <div class="row wrap">
+        <button :disabled="busy || dirty" :class="{primary: !plugin.enabled}" @click="emit('toggle')">
+          {{ plugin.enabled ? '停用插件' : '启用插件' }}
+        </button>
+        <button :disabled="busy || dirty || !plugin.enabled" @click="run('plugin', {
+          op: 'reload', name: plugin.name, revision: state.revision,
+        }, '插件已重载')"><RefreshCw/>重载</button>
+      </div>
+      <dl class="facts">
+        <dt>配置</dt><dd>{{ plugin.enabled ? '已启用' : '已停用' }}</dd>
+        <dt>实际运行</dt><dd>{{ plugin.active ? '运行中' : '未运行' }}</dd>
+        <dt>依赖项</dt><dd>{{ plugin.requires.join('、') || '无' }}</dd>
+        <dt>提供能力</dt><dd>{{ plugin.provides.join('、') || '无' }}</dd>
+        <dt>已处理</dt><dd>{{ number(plugin.handled) }}</dd>
+        <dt>已丢弃</dt><dd>{{ number(plugin.dropped) }}</dd>
+        <dt>出错</dt><dd>{{ number(plugin.errors) }}</dd>
+      </dl>
+      <div v-if="plugin.source === 'local'" class="row wrap between">
+        <button :disabled="busy || dirty" @click="upgrade = true"><ArrowUpCircle/>升级插件</button>
+        <button class="link negative" :disabled="busy || dirty" @click="remove"><Trash2/>移除插件</button>
+      </div>
+      <small v-if="dirty">请先保存或撤销修改，再执行运行操作。</small>
+    </div>
+    <div v-if="tab === '适用群聊'" class="stack">
+      <div class="field">
+        <label for="scope">群聊范围</label>
+        <select id="scope" v-model="limited">
+          <option :value="false">包括以后新增的群</option>
+          <option :value="true">仅指定群聊</option>
+        </select>
+        <small>{{ limited ? '将来新增的群默认禁用此插件。' : '取消勾选可排除个别群，将来新增的群默认使用此插件。' }}</small>
+        <small>全局停用的群不会接收消息。没有启用群时插件不会处理群聊。</small>
+      </div>
+      <div v-if="rooms.length" class="divided">
+        <div class="row between">
+          <strong>已选择 {{ selected.length }} / {{ rooms.length }}</strong>
+          <button class="link" @click="selected = selected.length === rooms.length ? [] : rooms.map(r => r.id)">
+            {{ selected.length === rooms.length ? '取消全选' : '全选' }}
+          </button>
+        </div>
+        <label v-for="group in rooms" :key="group.id" class="check item">
+          <input v-model="selected" type="checkbox" :value="group.id">
+          <span class="grow">{{ group.name }}<small v-if="group.name !== group.id" class="block">{{ group.id }}</small></span>
+          <small>{{ group.hint }}</small>
+        </label>
+      </div>
+      <Empty v-else title="还没有添加群聊"/>
+      <p v-if="scopeError" role="alert" class="negative">仅指定群聊时，请至少选择一个群。</p>
+    </div>
+    <form v-show="tab === '插件参数'" id="plugin-draft" class="stack form-area" @submit.prevent="submit">
+      <fieldset v-for="{title, items, common, hint} in sections" :key="title" class="stack" :disabled="busy">
+        <div class="row between"><h3>{{ title }}</h3><small v-if="hint">{{ hint }}</small></div>
+        <FieldInput v-for="field in items" :key="field.key" v-model="values[field.key]" :field="field"
+          :hide-policy="common" :saved="saved[field.key]" :error="validation.errors[field.key]"/>
+      </fieldset>
+      <Empty v-if="!fields.length" title="此插件没有附加参数"/>
+    </form>
+    <p v-if="!validation.valid && tab !== '插件参数'" class="negative">请先修正插件参数。</p>
+    <p v-if="scopeError && tab !== '适用群聊'" class="negative">请先选择适用群聊。</p>
+    <template #actions>
+      <SaveBar v-if="dirty || conflict" :dirty="dirty" :conflict="conflict" form="plugin-draft"
+        :disabled="busy || !validation.valid || scopeError" @reset="resetAll"/>
+      <button v-else @click="close">完成</button>
+    </template>
+    <PluginInstall v-if="upgrade" :plugin="plugin" @close="upgrade = false"/>
+  </Sheet>
+</template>
