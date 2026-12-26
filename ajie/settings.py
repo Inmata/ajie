@@ -238,8 +238,10 @@ class Settings(ConfigStore):
         old = public_settings(data)
         for key, value in changes.items():
             value = checked(key, value)
-            if key == "wechat.account" and old[key] and value != old[key] and self.database.exists():
-                raise ValueError("本实例已有该账号的数据，请为其他账号选择新的数据目录")
+            if key == "wechat.account" and old[key] and value != old[key]:
+                photos = self.path.parent / "media" / "images"
+                if self.database.exists() or photos.is_dir() and any(photos.iterdir()):
+                    raise ValueError("本实例已有该账号的数据，请为其他账号选择新的数据目录")
             assign(data, key, value)
         # 判断接口可沿用主接口地址，同时保留独立密钥。按整批修改后的实际去向核对。
         updated = public_settings(data)

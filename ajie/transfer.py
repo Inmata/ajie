@@ -40,16 +40,31 @@ def counts(db):
     return {name: db.execute(f"SELECT count(*) FROM {name}").fetchone()[0] for name in TABLES if name in actual}
 
 
-def snapshot_database(source, dest):
+def snapshot_database(source, dest, *, archived=False):
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with diagnostic_reader(source) as original, closing(sqlite3.connect(dest)) as output:
-        original.backup(output, pages=256, sleep=0.02)
+    if archived:
+        # 没有共享内存文件的停机副本即使以 mode=ro 打开也会在来源建立 WAL 辅助文件。
+        shutil.copyfile(source, dest)
+        wal = source.with_name(source.name + "-wal")
+        if wal.is_file():
+            shutil.copyfile(wal, dest.with_name(dest.name + "-wal"))
+    with closing(sqlite3.connect(dest)) as output:
+        if not archived:
+            with diagnostic_reader(source) as original:
+                original.backup(output, pages=256, sleep=0.02)
+        output.execute("PRAGMA trusted_schema=OFF")
         if output.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise ValueError("数据副本未通过完整性检查，已保留当前实例")
         return counts(output)
 
 
-def copy_payload(source, dest):
+def verify_transfer_account(store, data):
+    current, incoming = store.load().get("wechat_account"), data.get("wechat_account")
+    if current and incoming and current != incoming:
+        raise ValueError("来源和当前实例的微信账号不同，请为其他账号使用独立的数据目录")
+
+
+def copy_payload(source, dest, *, archived=False):
     dest.mkdir(exist_ok=True, parents=True)
     for name in PORTABLE:
         path = source / name
@@ -58,13 +73,15 @@ def copy_payload(source, dest):
         if path.is_file():
             shutil.copy2(path, dest / name)
         else:
-            def without_journal(directory, filenames):
+            def durable_files(directory, filenames):
+                if Path(directory) == source / "plugin_data" / "voice_reply":
+                    return ["cache"]
                 if Path(directory) == source / "data":
                     return [n for n in filenames if n == "chat.sqlite3" or n.startswith("chat.sqlite3-")]
                 return []
-            shutil.copytree(path, dest / name, ignore=without_journal)
+            shutil.copytree(path, dest / name, ignore=durable_files)
     if (source / DB_FILE).is_file():
-        return snapshot_database(source / DB_FILE, dest / DB_FILE)
+        return snapshot_database(source / DB_FILE, dest / DB_FILE, archived=archived)
     return {}
 
 
@@ -152,7 +169,8 @@ def restore(store, ident):
         raise ValueError("备份缺少配置或来源不符")
     with store._write_lock, tempfile.TemporaryDirectory(dir=root, prefix=".restore-") as temp:
         stage = Path(temp) / "incoming"
-        totals = copy_payload(source, stage)
+        verify_transfer_account(store, read_json(source / CONFIG))
+        totals = copy_payload(source, stage, archived=True)
         if info["counts"] != totals:
             raise ValueError("库内记录数与备份时不符，已保留原数据")
         if totals:
@@ -273,6 +291,8 @@ def convert_legacy(root):
     details = [f"已启用 {len(data['groups'])} 个群，另有 {len(data['inactive_groups'])} 个停用群",
                f"历史公告 {len(notices)} 条和启动问候不会重发", "保留原模型与推理档位，密钥使用当前 Windows 账号保存",
                f"复用 {len(media)} 个本机媒体目录的路径" + (f"（{reused}）" if reused else "") + "，未复制外部模型和素材"]
+    if media:
+        details.append("迁移后仍从这些目录读取资源，请保留来源目录或在媒体资源中重新选定路径")
     missing = [label for kind, (_, label) in LEGACY_MEDIA.items() if kind not in media]
     if missing:
         details.append("未找到可迁移的" + "、".join(missing) + "，可在新实例中手动设置这些目录")
@@ -297,21 +317,24 @@ def migrate(store, source, preview):
         raise ValueError("新旧目录必须相互独立")
     data, db_path, details = convert_legacy(root)
     store.validate(data)
-    if db_path.is_file():
-        with diagnostic_reader(db_path) as db:
-            before = counts(db)
-        if "messages" not in before:
-            raise ValueError("未找到聊天表，当前数据库格式不匹配")
-        details.append(f"聊天 {before.get('messages', 0)} 条，人物及群档案 {before.get('knowledge_entities', 0)} 份，记忆 {before.get('knowledge_items', 0)} 条")
-    else:
-        details.append("未找到原聊天库，将只迁移配置")
-    if preview:
-        return {"message": "预览完成，原目录只读", "details": details}
+    verify_transfer_account(store, data)
     with store._write_lock, tempfile.TemporaryDirectory(dir=target, prefix=".migrate-") as temp:
         stage = Path(temp) / "incoming"
+        original = {}
+        if db_path.is_file():
+            # 活跃连接使用 SQLite 在线备份，完整保留已提交但还未写回主库的记录。
+            live = (all(db_path.with_name(db_path.name + suffix).is_file() for suffix in ("-shm", "-wal"))
+                    or db_path.with_name(db_path.name + "-journal").is_file())
+            original = snapshot_database(db_path, stage / DB_FILE, archived=not live)
+            if "messages" not in original:
+                raise ValueError("未找到聊天表，当前数据库格式不匹配")
+            details.append(f"聊天 {original['messages']} 条，人物及群档案 {original.get('knowledge_entities', 0)} 份，记忆 {original.get('knowledge_items', 0)} 条")
+        else:
+            details.append("未找到原聊天库，将只迁移配置")
+        if preview:
+            return {"message": "预览完成，原目录只读", "details": details}
         staged = Settings(stage)
         staged.save(data)
-        original = snapshot_database(db_path, stage / DB_FILE) if db_path.is_file() else {}
         totals = preflight_copy(stage)
         for name, value in original.items():
             if name in {"messages", "knowledge_items", "knowledge_entities", "people", "memory_cursors"} and totals.get(name, 0) < value:

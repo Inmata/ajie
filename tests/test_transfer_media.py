@@ -1,5 +1,8 @@
 """只用虚构旧配置和聊天库核对迁移来源与停用范围。"""
 import json
+import shutil
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
@@ -7,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from ajie.settings import Settings
-from ajie.transfer import DB_FILE, migrate
+from ajie.transfer import DB_FILE, backup, migrate, restore
 from wxbot_framework.conversation.members import MemberStore
 from wxbot_framework.messaging.message import Message
 from wxbot_framework.storage.diagnostic_sqlite import diagnostic_reader
@@ -60,6 +63,78 @@ class LegacyTransferTests(unittest.TestCase):
         self.assertEqual(Path(data["media"]["songs"]), selected)
         self.assertEqual(Path(data["media"]["images"]), self.source / ".runtime" / "群友照片")
         self.assertTrue(data["plugins"]["song_request"]["enabled"])
+
+    def test_preview_and_apply_leave_stopped_wal_source_files_untouched(self):
+        self.bot()
+        members = MemberStore(self.source / "members_config.json", BOT)
+        try:
+            members.initialize()
+        finally:
+            members.close()
+        source = self.source / "old.db"
+        with closing(sqlite3.connect(source)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        before = {p.name: p.read_bytes() for p in self.source.iterdir()}
+        self.assertNotIn("old.db-wal", before)
+        for preview in (True, False):
+            migrate(self.store, str(self.source), preview)
+            self.assertEqual({p.name: p.read_bytes() for p in self.source.iterdir()}, before)
+
+    def test_detached_wal_is_included_without_building_shared_memory_in_source(self):
+        self.bot()
+        template = self.source / "sample.sqlite3"
+        (self.source / "seed.json").write_text(json.dumps({"database_file": template.name,
+                                                        "groups": {ROOM: []}, "history_enabled": True}), "utf8")
+        members = MemberStore(self.source / "seed.json", BOT)
+        try:
+            members.initialize()
+            db = members.connection()
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            members.record(Message("留在日志里的那条", ROOM, sender_id="wxid_fixture_sender", is_group=True,
+                                   session_id="synthetic-wal", sequence=1))
+            self.write("members_config", {"database_file": "sample.sqlite3", "groups": {ROOM: []}, "history_enabled": True})
+            active = migrate(Settings(self.root / "live-test"), str(self.source), False)
+            self.write("members_config", {"database_file": "old.db", "groups": {ROOM: []}, "history_enabled": True})
+            self.assertEqual(active["before"]["messages"], 1)
+            for suffix in ("", "-wal"):
+                shutil.copyfile(str(template) + suffix, self.source / ("old.db" + suffix))
+        finally:
+            members.close()
+        result = migrate(self.store, str(self.source), False)
+        self.assertEqual(result["before"]["messages"], 1)
+        self.assertEqual(result["after"]["messages"], 1)
+        self.assertFalse((self.source / "old.db-shm").exists())
+
+    def test_profile_photos_never_follow_a_different_account(self):
+        self.bot()
+        prior = self.store.apply(self.store.load()["revision"], {"wechat.account": "wxid_previous"})
+        image = self.store.path.parent / "media/images/example.png"
+        image.parent.mkdir(parents=True)
+        image.write_bytes(b"previous")
+        for preview in (True, False):
+            with self.assertRaisesRegex(ValueError, "账号"):
+                migrate(self.store, str(self.source), preview)
+        with self.assertRaisesRegex(ValueError, "账号"):
+            self.store.apply(prior["revision"], {"wechat.account": BOT})
+        self.assertEqual(image.read_bytes(), b"previous")
+        self.assertEqual(self.store.load()["wechat_account"], "wxid_previous")
+
+    def test_restore_respects_account_and_preserves_only_durable_voice_data(self):
+        profile = self.store.path.parent
+        self.store.apply(self.store.load()["revision"], {"wechat.account": BOT})
+        voice = profile / "plugin_data/voice_reply"
+        (voice / "cache").mkdir(parents=True)
+        (voice / "cache/item").write_text("cache", "utf8")
+        (voice / "prefs").write_text("durable", "utf8")
+        saved = backup(self.store)
+        payload = profile / "backups" / saved["id"] / "plugin_data/voice_reply"
+        self.assertEqual((payload / "prefs").read_text("utf8"), "durable")
+        self.assertFalse((payload / "cache").exists())
+        self.store.apply(self.store.load()["revision"], {"wechat.account": "wxid_previous"})
+        with self.assertRaisesRegex(ValueError, "账号"):
+            restore(self.store, saved["id"])
+        self.assertEqual(self.store.load()["wechat_account"], "wxid_previous")
 
     def test_migration_keeps_the_database_when_all_original_groups_are_inactive(self):
         self.bot(chat_allowlist=["10002@chatroom"])
