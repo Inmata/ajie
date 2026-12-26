@@ -269,7 +269,7 @@ def analyze_case(events, plan):
     for event in events:
         if (type(event.get("at_ns")) is int and event["at_ns"] >= 0
                 and event.get("kind") in ("ingress", "end", "progress", "submitted",
-                                         "receipt_unknown", "received", "stage", "model")):
+                                         "receipt_unknown", "received", "stage", "model", "voice_source")):
             valid.append(event)
         else:
             gaps.append("invalid_event")

@@ -140,6 +140,19 @@ class AcceptanceReportTest(unittest.TestCase):
         self.assertEqual(quantiles(range(1, 21)), {"n": 20, "p50": 10.5, "p90": 18, "p95": 19, "worst": 20})
         self.assertIsNone(quantiles([])["p90"])
 
+    def test_voice_script_is_context_not_a_delivery_or_an_error(self):
+        script = [event("read", "ingress", 100), event("read", "voice_source", 103, body="取件编号五零八")]
+        finish = event("read", "end", 130, status="ok", expectation="voice")
+        actual = [*script, event("read", "submitted", 115, purpose="answer", medium="voice", delivery_id=5),
+                  event("read", "received", 120, purpose="answer", medium="voice", delivery_id=5, verified=True), finish]
+        result = build_report({"read": [*script, finish]}, {"read": actual})
+        pair, = result["pairs"]
+        self.assertEqual(pair["baseline"]["state"], "no_answer")
+        self.assertIsNone(pair["baseline"]["first_answer_ms"])
+        self.assertEqual(pair["candidate"]["state"], "passed")
+        self.assertEqual(pair["candidate"]["first_answer_ms"], 20)
+        self.assertNotIn("取件编号", json.dumps(result, ensure_ascii=False))
+
     def test_receipt_boundaries_and_overlapping_work(self):
         events = [
             event("sample", "ingress", 100),
