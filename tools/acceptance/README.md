@@ -62,14 +62,15 @@ python -B -X utf8 -m tools.acceptance.series --out .runtime/mention-series-heliu
 python -B -m tools.offline_ci
 ```
 
-默认离线校验质量、规划和人格样本。指定基线 ref 或隔离工作树时，质量评测并排渲染同一批虚构样本。人格评测另可加 `--split development` 或 `--split holdout`。
+以下三个入口只使用 `tests/fixtures` 的旧虚构题与本地替身，分别核对艾特质量、规划时间和人格场景的提示渲染。默认输出渲染计数，语义判据仍需人工评阅。质量可用 `--cases` 选逗号分隔的题号，规划可重复 `--case`，旧人格题可用 `--split development` 或 `--split holdout`。
 
 ```powershell
-python -B -X utf8 tools/evaluate_mention_quality.py
-python -B -X utf8 tools/evaluate_mention_quality.py --baseline-ref add19ad
-python -B -X utf8 tools/evaluate_mention_planning.py
-python -B -X utf8 tools/evaluate_personality.py
+python -B -X utf8 -m tools.evaluate_mention_quality
+python -B -X utf8 -m tools.evaluate_mention_planning
+python -B -X utf8 -m tools.evaluate_personality
 ```
+
+质量和人格入口可附 `--answers` 检查已有本地答卷。文件为 JSON 对象，题号对应按轮次排列的正文数组。检查项来自旧题库，例如长度、禁用词、原样朗读和明确格式。提示渲染与机械检查分别报告，不作为实际收件或模型质量成绩。双版本与交付证据走上文的统一回放入口。
 
 冻结清单使用录制正文离线重放，原文、子清单和日志都留在本机 `.runtime`。两类用例在配对表中各自标记。
 
