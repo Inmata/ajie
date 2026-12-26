@@ -245,8 +245,6 @@ def named_song(text, songs):
 class Songbook:
     command_song = staticmethod(command_song)
     follow_song = staticmethod(follow_song)
-    complete_play_request = staticmethod(complete_play_request)
-    named_song = staticmethod(named_song)
     contextual_song = staticmethod(contextual_song)
 
     def __init__(self, directory=None):
@@ -261,6 +259,23 @@ class Songbook:
             return complete_play_request(text.strip(" 。!?！？"), self.catalog()) is not None
         except (OSError, ValueError, TypeError, KeyError):
             return False
+
+    def identify(self, text):
+        """歌名只是交给判断器的线索，是否播放仍由本轮授权决定。"""
+        try:
+            catalog = self.catalog()
+        except (OSError, ValueError, TypeError, KeyError):
+            return None, False
+        title = text.strip(" 。!?！？")
+        play = complete_play_request(title, catalog)
+        song = play or named_song(title, catalog)
+        if not song:
+            matches = re.findall(r"《([^《》]{1,80})》", title)
+            if len(matches) == 1:
+                song = named_song(matches[0], catalog)
+        if song and any(track.matches(song.title, song.artist, song.version) for track in catalog):
+            return song, bool(play)
+        return None, False
 
     def catalog(self):
         songs = song_entries(self.directory)
