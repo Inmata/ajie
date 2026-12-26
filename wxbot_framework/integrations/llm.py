@@ -109,7 +109,7 @@ class LLMClient:
 
     @classmethod
     def learning_from_file(cls, path):
-        """Only the background memory worker uses this route. Never override the destination or key."""
+        """后台学习与群人格试生成共用模型和推理档，接口地址和密钥沿用主配置。"""
         from ..settings_file import model_settings
         options = model_settings(path)
         if not isinstance(options, dict):
