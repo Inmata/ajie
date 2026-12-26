@@ -87,6 +87,16 @@ class AcceptanceReplayTest(unittest.TestCase):
         events.emit(key, "model", purpose="写回复", status="failed")
         self.assertFalse(events.delivered_write(key))
 
+    def test_restricted_answer_starts_writing_before_review(self):
+        stream = StringIO()
+        case = sample(0, "")
+        events = Events([case], stream, series=True)
+        for purpose in ("理解问题", "点名后的文字答复", "核对回复"):
+            events.emit(case["case_id"], "model", purpose=purpose, status="ok")
+        before, answer, review = map(json.loads, stream.getvalue().splitlines())
+        self.assertEqual([before["phase"], answer["phase"], review["phase"]], ["preparation", "writing", "review"])
+        self.assertEqual(answer["write_attempt"], 1)
+
     def test_worker_phase_is_attributed_to_parent_request(self):
         stream = StringIO()
         handler = VoiceStages(Events([sample(0, "")], stream))

@@ -8,6 +8,9 @@ from pathlib import Path
 from statistics import median
 
 
+WRITE_PURPOSES = {"写回复", "点名后的文字答复"}
+
+
 def read_events(path):
     cases = defaultdict(list)
     with path.open(encoding="utf-8-sig") as stream:
@@ -384,7 +387,7 @@ def analyze_case(events, plan):
                 final_answer_coverage=coverage(valid, start, final),
                 calls=calls, model_cache=cache_groups(calls), accounting=account_calls(calls), **gateway_attempts(calls),
                 preparation_coverage=coverage(valid, start, min(
-                    (call["start_ns"] for call in calls if call["purpose"] in ("写回复", "点名后的文字答复")
+                    (call["start_ns"] for call in calls if call["purpose"] in WRITE_PURPOSES
                      and type(call["start_ns"]) is int and start is not None and call["start_ns"] >= start),
                     default=None)))
 

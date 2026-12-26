@@ -10,7 +10,7 @@ import re
 from tools.acceptance.gateway import HELIUM_LOW, reconcile_billing
 from tools.acceptance.run import billing_rows, retake_cases, route_audit
 from tools.acceptance.replay import SYNTHETIC_CREATOR
-from tools.acceptance.report import build_report, delivery_evidence, read_events
+from tools.acceptance.report import WRITE_PURPOSES, build_report, delivery_evidence, read_events
 from . import group_chat
 from .answers import SIDES, measure_side
 from .compare import prepare
@@ -50,7 +50,8 @@ def response(observation, stream):
     for source, call in zip(writes, calls):
         key = call.get("response_id")
         if not (key and key == source.get("response_id") and key not in seen
-                and source["status"] == call["status"] == "ok" and call["purpose"] == "写回复"
+                and source["status"] == call["status"] == "ok"
+                and source["purpose"] == call["purpose"] and call["purpose"] in WRITE_PURPOSES
                 and call.get("evidence") == "live" and HELIUM_LOW.verified({**source, **call})):
             raise ValueError("请求和已核实的 Helium low 回执不匹配")
         seen.add(key)

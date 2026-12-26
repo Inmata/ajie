@@ -36,6 +36,18 @@ class ReviewImport(TestCase):
             self.assertEqual([name for name, text in lines if "创造者" in name], [role + "（阿岚，创造者）"])
             self.assertNotIn("wxid_", str(lines))
 
+    def test_direct_reply_accepts_verified_restricted_writing_only_when_purposes_match(self):
+        self.data["calls"][0]["purpose"] = "点名后的文字答复"
+        with self.assertRaisesRegex(ValueError, "回执不匹配"):
+            response(self.data, self.stream)
+        self.stream[0]["purpose"] = "点名后的文字答复"
+        result = response(self.data, self.stream)
+        self.assertEqual(result["route"]["writing_calls"], 1)
+        self.assertEqual([x["text"] for x in result["events"] if x["kind"] == "answer"], ["在园区。", "东门。"])
+        self.data["calls"][0]["purpose"] = self.stream[0]["purpose"] = "核对回复"
+        with self.assertRaisesRegex(ValueError, "回执不匹配"):
+            response(self.data, self.stream)
+
     def test_rewrite_keeps_both_model_calls_and_only_the_delivered_answer(self):
         self.stream.insert(0, dict(self.stream[0], response_id="first"))
         self.data["calls"].insert(0, dict(self.data["calls"][0], response_id="first"))

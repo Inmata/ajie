@@ -6,8 +6,9 @@ from collections import Counter
 import json
 from pathlib import Path
 
+from tools.acceptance.report import WRITE_PURPOSES
 
-WRITE_PURPOSES = {"写回复", "点名后的文字答复"}
+
 SHOWS = {(): "均无", ("progress",): "仅进度", ("status",): "仅状态",
          ("progress", "status"): "进度和状态"}
 

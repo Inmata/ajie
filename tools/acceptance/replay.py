@@ -26,6 +26,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.acceptance.gateway import add_route_options, route_from_args
+from tools.acceptance.report import WRITE_PURPOSES
 
 
 BOT = "wxid_acceptance_bot"
@@ -169,9 +170,10 @@ class Events:
             reused = session is not None and session in self.model_sessions
             if session is not None:
                 self.model_sessions.add(session)
-            if purpose == "写回复":
+            writing = purpose in WRITE_PURPOSES
+            if writing:
                 self.writing_started.add(key)
-            phase = "writing" if purpose == "写回复" else (
+            phase = "writing" if writing else (
                 "review" if key in self.writing_started else "preparation")
             attempt_kind = phase
             if previous_failed:
@@ -179,7 +181,7 @@ class Events:
             fields.update(attempt=attempt + 1, phase=phase, attempt_kind=attempt_kind,
                           helper_session_reused=reused if session is not None else None)
             self.model_attempts[prior] = (attempt + 1, fields.get("status") == "failed", reused)
-            if self.capture_http and purpose == "写回复":
+            if self.capture_http and writing:
                 fields["write_attempt"] = len(self.write_models[key]) + 1
                 self.write_models[key].append(fields)
         elif kind == "candidate" and fields["write_attempts"]:
