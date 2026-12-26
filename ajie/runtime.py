@@ -41,7 +41,7 @@ class Runtime:
         self.error = ""
         self.restart_required = False
         self.lock = threading.RLock()
-        self._cleanup_failed = False
+        self.cleanup_pending = False
         self._account_lock = None
 
     @property
@@ -82,7 +82,7 @@ class Runtime:
         with self.lock:
             if self.running:
                 raise ValueError("机器人已在运行")
-            if self._cleanup_failed:
+            if self.cleanup_pending:
                 raise RuntimeError("上次退出尚未清理完成，请先重试停止")
             data = self.store.load()
             require_account(data)
@@ -125,11 +125,13 @@ class Runtime:
             app.run(trace_options=trace_options)
         except Exception as problem:
             self.error = f"机器人运行异常（{type(problem).__name__}），请查看本机任务记录"
-            self._cleanup_failed = not app.members.database.closed
+            self.cleanup_pending = not app.members.database.closed
+            if self.cleanup_pending:
+                self.error = "上次停止还没完成，微信连接或后台任务仍在退出。请稍后点「重试停止」。"
             LOG.error(self.error)
         finally:
             diag.uninstall()
-            if not self._cleanup_failed:
+            if not self.cleanup_pending:
                 self._release_account()
             self.started_at = None
             app.ready_event.set()
@@ -146,9 +148,10 @@ class Runtime:
                 self.thread.join(timeout=30)
                 if self.running:
                     raise RuntimeError("正在等待任务收尾，请稍后重试停止")
-            if self._cleanup_failed:
+            if self.cleanup_pending:
                 self.app.stop()
-                self._cleanup_failed = False
+                self.error = ""
+                self.cleanup_pending = False
                 self._release_account()
             self.restart_required = False
             self.app = self.thread = None
@@ -165,7 +168,7 @@ class Runtime:
         self.app.reconnect_event.set()
 
     def ensure_stopped(self):
-        if self.running or self._cleanup_failed:
+        if self.running or self.cleanup_pending:
             raise ValueError("请先停止机器人，等待正在运行的任务结束")
 
     @contextmanager

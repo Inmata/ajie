@@ -14,7 +14,8 @@ from . import VERSION
 
 
 def profile_directory():
-    return Path(os.environ["LOCALAPPDATA"]) / "Ajie" / "profiles" / "default"
+    name = "default" if getattr(sys, "frozen", False) else "sandbox"
+    return Path(os.environ["LOCALAPPDATA"]) / "Ajie" / "profiles" / name
 
 
 def check_installation():

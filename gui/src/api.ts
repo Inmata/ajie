@@ -65,6 +65,7 @@ export type State = {
   version: string
   profile: number
   chat_scope: string
+  cleanup_pending: boolean
   plugin_version: number
   log_version: number
   configured: boolean

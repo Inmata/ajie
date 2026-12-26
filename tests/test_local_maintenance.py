@@ -11,7 +11,9 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-from ajie.__main__ import main
+from unittest.mock import patch
+
+from ajie.__main__ import main, profile_directory
 from ajie.settings import Settings
 from wxbot_framework.app.bootstrap import DEFAULT_SEED
 from wxbot_framework.app.runtime import BotApplication
@@ -48,6 +50,15 @@ class LocalMaintenanceTests(unittest.TestCase):
             return err.getvalue()
         self.assertFalse(err.getvalue())
         return out.getvalue()
+
+    def test_source_and_packaged_app_default_to_separate_profiles(self):
+        with patch.object(sys, "frozen", False, create=True):
+            dev = profile_directory()
+        with patch.object(sys, "frozen", True, create=True):
+            installed = profile_directory()
+        self.assertEqual(dev.name, "sandbox")
+        self.assertEqual(installed.name, "default")
+        self.assertNotEqual(dev, installed)
 
     def test_module_entry_writes_and_rereads_as_local_editor(self):
         proc = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "ajie", *self.args, "人物 新建 雨燕"],

@@ -116,6 +116,24 @@ class ManagementTest(unittest.TestCase):
         self.start()
         wait_for(lambda: diagnostics.scope_ref(BOT, ROOM), seconds=5)
 
+    def test_stopped_thread_keeps_a_visible_retry_until_cleanup_succeeds(self):
+        self.configure(history=True)
+        self.start()
+        app = self.m.runtime.app
+        with patch.object(app, "_disconnect", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "重试停止"):
+                self.api({"action": "stop"})
+        state = self.m.state()
+        self.assertFalse(state["running"])
+        self.assertTrue(state["cleanup_pending"])
+        self.assertFalse(app.members.database.closed)
+        self.api({"action": "stop"})
+        state = self.m.state()
+        self.assertFalse(state["cleanup_pending"])
+        self.assertFalse(state["error"])
+        self.assertTrue(app.members.database.closed)
+        self.start()
+
     def test_theme_survives_restart_without_invalidating_unsaved_edits(self):
         state = self.m.state()
         self.assertEqual(state["theme"], "system")

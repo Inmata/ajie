@@ -17,6 +17,7 @@ const active = computed(() => state.value.plugins.filter(plugin => plugin.active
 const issues = computed(() => state.value.plugins.filter(p => p.enabled && (p.error || p.missing.length)))
 const subtitle = computed(() => {
   const bot = state.value
+  if (bot.cleanup_pending) return '先完成上次停止，再启动服务。'
   if (!bot.configured) return '完成初次设置后，就能在这里启动服务。'
   if (bot.running && bot.started_at) return '启动于 ' + stamp(bot.started_at, true) + ' · ' + (bot.mode === 'wechat' ? '微信模式' : '离线模式')
   if (!groups.value.length) return '当前没有启用的群，启动后也不会接收群消息。'

@@ -94,7 +94,8 @@ class Management:
             if rt.running and rt.app._last_connection_error and not rt.connected:
                 error = "等待微信连接，请检查客户端版本与账号。程序会按设定间隔重试。"
             result = dict(profile=self._profile, revision=data["revision"], running=rt.running, connected=rt.connected,
-                          started_at=rt.started_at, error=error, theme=self.theme, restart_required=rt.restart_required)
+                          started_at=rt.started_at, error=error, theme=self.theme, restart_required=rt.restart_required,
+                          cleanup_pending=rt.cleanup_pending)
             if full:
                 result.update(version=VERSION, chat_scope=self._trial_scope(data), configured=bool(data.get("wechat_account") or data["llm"].get("api_key")),
                               mode="offline" if rt.backend_factory else "wechat", account=data.get("wechat_account", ""),

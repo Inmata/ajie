@@ -17,8 +17,10 @@ async function change(action: 'stop' | 'restart') {
 </script>
 
 <template>
-  <div v-if="state.running || !stopOnly" class="row wrap">
-    <template v-if="state.running">
+  <div v-if="state.running || state.cleanup_pending || !stopOnly" class="row wrap">
+    <button v-if="state.cleanup_pending" type="button" class="primary" :disabled="busy || !!offline"
+      @click="run('stop', {}, '服务已停止')"><Power/>重试停止</button>
+    <template v-else-if="state.running">
       <button v-if="!compact && !stopOnly && state.mode === 'wechat'" :disabled="busy || !!offline" @click="run('reconnect', {}, '已请求重新连接')">
         <RefreshCcw :class="{spin: pending.has('reconnect')}"/>重连微信
       </button>

@@ -706,6 +706,21 @@ it('试聊只向 chat 提交试聊历史，按纯文本展示答复', async () =
   expect(document.querySelector('em')).toBeNull()
 })
 
+it('运行线程已退出仍可重试清理，完成前不能启动', async () => {
+  state.running = false
+  state.cleanup_pending = true
+  respond = () => {
+    state.cleanup_pending = false
+    return {message: '服务已停止'}
+  }
+  await mount()
+  expect(page()).not.toContain('启动离线服务')
+  await click('重试停止')
+  expect(calls('stop')).toHaveLength(1)
+  expect(page()).not.toContain('重试停止')
+  expect(page()).toMatch(/启动(微信|离线)服务/)
+})
+
 it('切换账号或模型后，下一次试聊不发送原接口的历史', async () => {
   respond = () => ({reply: '本轮答复', model: '相同的模型名称', latency_ms: 10})
   await mount()
