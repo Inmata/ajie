@@ -88,6 +88,8 @@ def run_legs(args, cases):
                 command.append("--recorded-response")
             if args.local_voice:
                 command.append("--local-voice")
+                if isinstance(args.local_voice, Path):
+                    command.append(str(args.local_voice))
             if args.song_catalog:
                 command.extend(("--song-catalog", str(args.song_catalog)))
             print(f"回放 {label}，{len(group)} 条", flush=True)
@@ -119,7 +121,7 @@ def main(argv=None):
     parser.add_argument("--limit", type=int)
     parser.add_argument("--batch-size", type=int, default=3)
     parser.add_argument("--timeout", type=float, default=240)
-    parser.add_argument("--local-voice", action="store_true")
+    parser.add_argument("--local-voice", nargs="?", const=True, type=lambda p: Path(p).resolve(), metavar="DIR")
     parser.add_argument("--song-catalog", type=lambda path: Path(path).resolve())
     model = parser.add_mutually_exclusive_group(required=True)
     model.add_argument("--gateway-config", type=lambda path: Path(path).resolve())

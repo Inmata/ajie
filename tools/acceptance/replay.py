@@ -258,8 +258,9 @@ class Receiver:
     pid = 0
     last_error = None
 
-    def __init__(self, events):
+    def __init__(self, events, *, audio_out=None):
         self.events = events
+        self.audio_out = audio_out
         self.before_confirm = None
 
     def start(self, emit):
@@ -303,6 +304,9 @@ class Receiver:
         self.events.emit(key, "stage", stage="编码 SILK", start_ns=started, fixture="本地真实编码")
         delivery = self.events.delivery(key, room, "", "voice", audio_ms=duration_ms,
                                         audio_bytes=len(silk), audio_sha256=sha256(silk).hexdigest())
+        case = self.events.cases[key]
+        if self.audio_out and case["cohort"] == "synthetic" and not song_receipt(case):
+            (self.audio_out / f"voice-{delivery}.silk").write_bytes(silk)
         return VoiceSubmission("offline-" + delivery)
 
 
@@ -453,7 +457,7 @@ else:
 """
 
 
-def install_adapters(stack, events, anchors, recorded, local_voice, song_assets, gateway_config=None, *, route=None):
+def install_adapters(stack, events, anchors, recorded, local_voice, song_assets, gateway_config=None, *, home, route=None):
     from wxbot_framework.conversation.dialogue import Dialogue
     from wxbot_framework.conversation.reply_wait import ReplyWait
     from wxbot_framework.conversation.status_replies import StatusReplies
@@ -493,6 +497,9 @@ def install_adapters(stack, events, anchors, recorded, local_voice, song_assets,
         stack.enter_context(patch.object(socket.socket, name, network_blocked))
     for name in ("gethostbyname", "gethostbyname_ex", "gethostbyaddr"):
         stack.enter_context(patch.object(socket, name, network_blocked))
+    if isinstance(local_voice, Path):
+        stack.enter_context(patch.object(voice_local, "_RUNTIME", local_voice))
+        stack.enter_context(patch.object(voice_local, "_PYTHON", local_voice / "venv/Scripts/python.exe"))
     actual_popen = subprocess.Popen
     worker_path = Path(voice_local.__file__).resolve()
     python = Path(voice_local._PYTHON)
@@ -507,6 +514,9 @@ def install_adapters(stack, events, anchors, recorded, local_voice, song_assets,
         if (request[:-1] == song_prefix and cwd == worker_path.parents[2]
                 and Path(request[-1]).resolve() in song_assets):
             executable, mode, entry, params = sys.executable, "module", song_module, [request[-1]]
+        elif (voice_available and request == [str(python), "-B", "-u", "-X", "utf8", str(worker_path), "星瞳", str(runtime)]
+              and cwd.is_relative_to(home.resolve())):
+            executable, mode, entry, params = str(python), "script", str(worker_path), ["星瞳", str(runtime)]
         elif (voice_available and request == [str(python), "-u", "-X", "utf8", str(worker_path), "星瞳"]
               and cwd == runtime.resolve()):
             executable, mode, entry, params = str(python), "script", str(worker_path), ["星瞳"]
@@ -690,7 +700,7 @@ def replay(args, source, cases, events, home, *, echo_first=False):
     else:
         from plugins.mention_chat.song_request import label
 
-    receiver = Receiver(events)
+    receiver = Receiver(events, audio_out=args.out if args.local_voice else None)
     song_receipts = {case["case_id"]: output for case in cases if (output := song_receipt(case))}
     song_assets = set()
     song_targets = {}
@@ -702,7 +712,7 @@ def replay(args, source, cases, events, home, *, echo_first=False):
         receiver.receipts = Path(stack.enter_context(TemporaryDirectory()))
         stack.enter_context(patch.dict(sys.modules, {lore.__name__: lore}))
         voice_available = install_adapters(stack, events, anchors, args.recorded_response, args.local_voice, song_assets,
-                                           args.gateway_config, route=args.route)
+                                           args.gateway_config, home=home, route=args.route)
         process_command = MaintenanceRouter.process
 
         def maintenance_process(router, message):
@@ -780,6 +790,10 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                 raise RuntimeError("隔离插件未加载：" + missing)
             app.maintenance_router.start()
             mention = app.plugins.records["mention_chat"].instance
+            for case in cases:
+                if case["cohort"] == "synthetic" and case.get("fixed_voice"):
+                    previous = mention.room_state.get(case["room"], "mention_voice_reply") or {}
+                    mention.room_state.put(case["room"], "mention_voice_reply", {**previous, case["sender"]: True})
             text_only = any(case.get("expectation") == "text_reply" for case in cases)
             if events.capture_http or text_only:
                 package = type(mention).__module__
@@ -1030,13 +1044,14 @@ def main(argv=None, *, series=False, offline_gateway=False, echo_first=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True, help="新建输出目录")
+    parser.add_argument("--out", type=lambda p: Path(p).resolve(), required=True, help="新建输出目录")
     parser.add_argument("--limit", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=1, help="每批同时入站的案例数")
     parser.add_argument("--timeout", type=float, default=45)
     parser.add_argument("--time-scale", type=float, help="原到达间隔的倍数。0 为无间隔并发入站")
     parser.add_argument("--max-gap", type=float, help="先把单个原始间隔截断到此秒数，再乘时间比例")
-    parser.add_argument("--local-voice", action="store_true", help="仅启动本机离线星瞳工作进程")
+    parser.add_argument("--local-voice", nargs="?", const=True, type=lambda p: Path(p).resolve(), metavar="DIR",
+                        help="用本机星瞳合成，默认取各版项目内资源，也可指定隔离的资源目录")
     parser.add_argument("--song-catalog", type=Path, help="只读使用本机曲库，按历史回执固定歌曲版本")
     model = parser.add_mutually_exclusive_group()
     model.add_argument("--recorded-response", action="store_true", help="用已登记的原答复替代回复模型")
@@ -1071,7 +1086,7 @@ def main(argv=None, *, series=False, offline_gateway=False, echo_first=False):
                untracked_source_sha256=untracked_source,
                batch_size=args.batch_size,
                manifest_sha256=sha256(args.manifest.read_bytes()).hexdigest(), time_scale=args.time_scale, max_gap=args.max_gap,
-               recorded_response=args.recorded_response, local_voice=args.local_voice,
+               recorded_response=args.recorded_response, local_voice=bool(args.local_voice),
                synthetic_series=series, offline_http_fixture=offline_gateway,
                song_catalog=args.song_catalog is not None, live_gateway=args.gateway_config is not None,
                fixed_route=asdict(args.route) if args.route else None,
