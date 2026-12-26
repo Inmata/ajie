@@ -297,8 +297,12 @@ def convert_legacy(root, song_folder):
     database = source_path(root, members_path.parent / members.get("database_file", ".runtime/member_data.sqlite3"))
     notices = maintenance.get("announcements", [])
     reused = "、".join(label for kind, (_, label) in LEGACY_MEDIA.items() if kind in media)
-    details = [f"已启用 {len(data['groups'])} 个群，另有 {len(data['inactive_groups'])} 个停用群",
-               f"历史公告 {len(notices)} 条和启动问候不会重发", "保留原模型与推理档位，密钥使用当前 Windows 账号保存",
+    effort = data["llm"].get("chat_reasoning_effort") or data["llm"].get("reasoning_effort") or "默认"
+    details = [f"微信账号　{data['wechat_account']}",
+               f"启用 {len(data['groups'])} 个群，另有 {len(data['inactive_groups'])} 个停用群",
+               f"对话模型　{data['llm']['model']}，推理档位 {effort}",
+               "密钥由当前 Windows 账号保护",
+               f"历史公告 {len(notices)} 条和启动问候不会重发",
                f"复用 {len(media)} 个本机媒体目录的路径" + (f"（{reused}）" if reused else "") + "，未复制外部模型和素材"]
     if media:
         details.append("迁移后仍从这些目录读取资源，请保留来源目录或在媒体资源中重新选定路径")

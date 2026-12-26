@@ -317,7 +317,11 @@ class ManagementTest(unittest.TestCase):
                             ("llm_config",model_settings(self.m.store.path))):
             (source / (name+".json")).write_text(json.dumps(value),"utf8")
         prev = self.m.store.load()
-        migrate(self.m.store,str(source),True)
+        preview = migrate(self.m.store,str(source),True)
+        shown = "\n".join(preview["details"])
+        self.assertIn(BOT, shown)
+        self.assertIn(prev["llm"]["model"], shown)
+        self.assertNotIn(SECRET, shown)
         self.assertEqual(self.m.store.load(),prev)
         before = database.read_bytes()
         with patch("ajie.transfer.find_media",return_value={}):

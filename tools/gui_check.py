@@ -1,5 +1,6 @@
 """用隔离浏览器验证正式构建和真实本机服务。"""
 import json
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -258,7 +259,10 @@ def long_plugin_check(page, app, picture):
 def migration_check(page, app, picture):
     with TemporaryDirectory(dir=app.directory.parent) as temp:
         source = Path(temp)
-        account = "wxid_example_migration_" + "0123456789" * 3
+        account = app.store.load()["wechat_account"]
+        old_library = source / "Downloads" / "星瞳点歌库"
+        old_library.mkdir(parents=True)
+        (old_library / "曲库.json").write_text("[]", encoding="utf-8")
         bot = {"backend": "native_text", "wechat_account": account, "media": {"songs": "示例曲库"},
                "plugins": {"custom_filter": {"enabled": True}}}
         for name, data in (("bot_config", bot), ("members_config", {"groups": {ROOM: []}}), ("llm_config", {})):
@@ -267,8 +271,18 @@ def migration_check(page, app, picture):
         button(page, "备份与迁移").click()
         button(page, "导入旧配置").click()
         page.locator("#legacy-path").fill(str(source))
-        button(page, "预览").click()
-        expect(page.locator("dialog li").filter(has_text="未找到可迁移的")).to_contain_text("曲库")
+        with patch.object(Path, "home", return_value=source):
+            button(page, "预览").click()
+            expect(page.locator("dialog li").filter(has_text="未找到可迁移的")).to_contain_text("曲库")
+            expect(page.get_by_role("dialog")).to_contain_text(account)
+            expect(page.get_by_role("dialog")).to_contain_text("agy-tui/gemini-helium")
+            picture("migration-preview")
+            selection = page.get_by_role("checkbox", name="使用这台电脑下载目录里的原曲库")
+            expect(selection).not_to_be_checked()
+            selection.check()
+            with page.expect_response(lambda r: r.url.endswith("/api/action") and r.request.post_data_json["action"] == "migrate"):
+                button(page, "重新预览").click()
+            expect(selection).not_to_be_checked()
         # 在预览和导入之间补上曲库，确认展示的是实际返回值。
         library = source / "示例曲库"
         library.mkdir()
@@ -460,7 +474,13 @@ def check(label="screens", review=None, photo=None):
                 button(page, "插件中心").click()
                 picture("plugins-100")
                 long_plugin_check(page, app, picture)
-                migration_check(page, app, picture)
+                # 模拟独立的目标实例，不把另一个账号导入已有聊天记录的资料目录。
+                with TemporaryDirectory(dir=folder) as profile, closing(Management(profile, backend_factory=Receiver)) as target:
+                    target.action({"action": "save", "revision": target.store.load()["revision"],
+                                   "changes": {"wechat.account": "wxid_example_migration_" + "0123456789" * 3}})
+                    with serve(target) as local:
+                        page.goto(local.url, wait_until="networkidle")
+                        migration_check(page, target, picture)
                 assert not problems, problems
                 print("管理台全部导航、插件开关与详情、3 种尺寸及主题持久化通过")
         finally:
