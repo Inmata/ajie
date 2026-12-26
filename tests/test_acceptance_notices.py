@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from io import BytesIO
 import json
+import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -63,6 +64,33 @@ class NoticeChecks(unittest.TestCase):
         saved = "".join(p.read_text("utf-8") for p in self.out.iterdir())
         for private in ("private-response-", "private-account", "fixture-credential", "Authorization"):
             self.assertNotIn(private, saved)
+
+    def test_history_writer_uses_remaining_notice_window(self):
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+
+        clock = [0]
+        logger = logging.getLogger(__name__)
+        writer = notices.StatusReplies(logger)
+        self.addCleanup(writer.close)
+        ctx = SimpleNamespace(llm_for=lambda *args, **kw: model, logger=logger)
+        model = SimpleNamespace(complete_text=lambda *args, **kw: "我翻翻借纸龙头的那句话。")
+        budget = notices.ReplyBudget(0, notices.STATUS_SECONDS, clock=lambda: clock[0])
+
+        def slow_call(work, timeout):
+            # 这次模型用时 9 秒，超过普通命令写手的时限，仍在本次进度窗口内。
+            clock[0] += 9
+            if timeout < 9:
+                raise TimeoutError
+            return work()
+
+        with patch("wxbot_framework.conversation.mention_tools._within", slow_call):
+            def compose():
+                return writer.compose(None, ctx, notices.HISTORY, question="上次谁借的纸龙头？",
+                                      personality=None, guard=nullcontext, budget=budget)
+            self.assertEqual(compose(), "我翻翻借纸龙头的那句话。")
+            clock[0] = notices.STATUS_SECONDS - 2
+            self.assertEqual(compose(), "")
 
     def test_wrong_effort_in_actual_billing_is_not_accepted(self):
         self.effort = "high"

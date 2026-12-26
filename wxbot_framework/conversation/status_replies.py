@@ -19,8 +19,8 @@ from .slow_replies import SlowReplies
 STATUS_SECONDS = 25
 RECEIPT_CHECK = {
     "instructions": "这句画图接话是否听得出理解了本次要求，并且符合实际状态？",
-    "true": "自然接住本轮一个改动或需要保留的细节。要求本身很短或敏感时，允许简单应声。",
-    "false": "明明有具体要求却只复述接单状态、复读前一句、重述全图、问素材、擅改底图、编造时间。"
+    "true": "能听出准备怎么画、怎么改、还要等或正在做，贴住本次要求。原话很短或敏感时允许简单应声。",
+    "false": "光评价原话却没应下这件事、明明有具体要求却只复述接单状态、复读前一句、重述全图、问素材、擅改底图、编造时间。"
              "刚收到就点评改完的效果、排队时声称已开画、生成中描述已经画出的细节，或擅自给画面加要求，都不合格。",
 }
 QUESTION_CHECK = {
@@ -49,7 +49,7 @@ NOTICE_STYLE = ("你正和群友聊着，手头这件事还要一会儿。趁这
                 "状态只限定你能说到哪一步。用自己的话聊眼前的事，省掉系统名词、接单话术、用时和承诺。"
                 "群友原话仅供理解，别顺着猜结果。")
 RECEIPT_SYSTEM = NOTICE_STYLE + (
-    "只接对方提过的一个细节。新图可以说你对这个点有什么感受，改图说打算动哪里或哪处会留着。"
+    "让对方一听就知道你接下了这件事。新图挑他提到的一点说你打算怎么画，别光点评想法。改图说准备动哪儿或保留哪儿。"
     "一句就够，别擅自添设计。排队就顺带提一句前面还有图没画完。只有明确在生成时才说在画。"
     "你还看不到图，哪怕已经开始生成，也别描述画面现状、自己做过哪些改动或成品效果。"
     "不要追问素材，不要带出身份信息或敏感画面细节。")
@@ -117,7 +117,8 @@ class StatusReplies:
                         intent += "\n刚说过的短句（避开相同句式）：" + json.dumps(recent, ensure_ascii=False)
                     for instruction in (intent, intent + REWORD):
                         text = write_reply(ctx, message, intent=instruction, facts=facts,
-                                           personality=personality, delivery_guard=guard, max_bytes=360)
+                                           personality=personality, delivery_guard=guard, max_bytes=360,
+                                           timeout=budget.remaining(STATUS_SECONDS))
                         if not text or budget.clock() >= budget.deadline:
                             return ""
                         if text not in recent:
