@@ -10,13 +10,15 @@ import unittest
 from unittest.mock import patch
 
 from ajie.extensions import present_plugins
-from ajie.runtime import offline_plugins
-from ajie.settings import Settings
+from ajie.community import operate
+from ajie.runtime import Runtime, offline_plugins
+from ajie.settings import Settings, update_groups
 from ajie.transfer import DB_FILE, backup, migrate, restore
 from wxbot_framework.app.bootstrap import open_knowledge, startup_services
 from wxbot_framework.app.checks import check_runtime
 from wxbot_framework.app.runtime import BotApplication
 from wxbot_framework.conversation.members import MemberStore
+from wxbot_framework.integrations.llm import LLMClient
 from wxbot_framework.integrations.media_resources import media_paths, portraits
 from wxbot_framework.memory.knowledge import KnowledgeStore
 from wxbot_framework.messaging.message import Message
@@ -319,6 +321,44 @@ class LegacyTransferTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM messages").fetchone()[0], 1)
         self.assertEqual((self.source / "old.db").read_bytes(), before)
 
+    def test_config_import_preserves_installed_plugins_avatar_and_current_database(self):
+        self.bot()
+        self.write("llm_config", {"api_key": "synthetic-only"})
+        profile = self.store.path.parent
+        data = self.store.load()
+        data.update(wechat_account=BOT, history_enabled=True, daily_clear=False)
+        update_groups(data, [{"id": ROOM, "enabled": True}])
+        data["plugins"]["local_extra"] = {"enabled": True, "count": 6}
+        self.store.save(data)
+        files = {"avatar.png": b"portrait", "local_plugins/local_extra/__init__.py": b"class Plugin: pass",
+                 "plugin_data/local_extra/note.txt": b"current"}
+        for name, content in files.items():
+            path = profile / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        members, _ = open_knowledge(self.store.load(), profile, seed=False)
+        try:
+            members.record(Message("保留的原消息", ROOM, sender_id="wxid_test", is_group=True,
+                                   session_id="offline", sequence=1))
+        finally:
+            members.close()
+        before = self.store.database.read_bytes()
+        preview = migrate(self.store, str(self.source), True)
+        self.assertIn("保留当前实例的聊天", "".join(preview["details"]))
+        result = migrate(self.store, str(self.source), False)
+        self.assertEqual(before, self.store.database.read_bytes())
+        for name, content in files.items():
+            self.assertEqual((profile / name).read_bytes(), content)
+        self.assertEqual(self.store.load()["plugins"]["local_extra"], {"enabled": False, "count": 6})
+        original = LLMClient.from_file(self.source / "llm_config.json")
+        imported = LLMClient.from_file(self.store.path)
+        self.assertEqual((original.base_url, original.model, original.chat_reasoning_effort),
+                         (imported.base_url, imported.model, imported.chat_reasoning_effort))
+        restore(self.store, result["rollback"])
+        self.assertTrue(self.store.load()["plugins"]["local_extra"]["enabled"])
+        with diagnostic_reader(self.store.database) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM messages").fetchone()[0], 1)
+
     def test_daily_clear_is_deferred_until_use_after_migration(self):
         self.bot()
         self.write("members_config", {"groups": {ROOM: []}, "history_enabled": True,
@@ -336,6 +376,9 @@ class LegacyTransferTests(unittest.TestCase):
         self.assertTrue(self.store.load()["daily_clear"])
         self.assertEqual(migrated["before"]["messages"], 1)
         self.assertEqual(migrated["after"]["messages"], 1)
+        runtime = Runtime(self.store)
+        for page in ("people", "room_voice", "room_persona", "memories"):
+            operate(runtime, page, {"room": ROOM})
         with diagnostic_reader(self.store.path.parent / DB_FILE) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM messages").fetchone()[0], 1)
         self.assertEqual((self.source / "old.db").read_bytes(), before)

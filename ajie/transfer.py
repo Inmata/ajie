@@ -14,6 +14,7 @@ import uuid
 
 from wxbot_framework.app.bootstrap import open_knowledge
 from wxbot_framework.config import ConfigStore
+from wxbot_framework.integrations.llm import DEFAULT_BASE_URL, DEFAULT_MODEL
 from wxbot_framework.settings_file import protect
 from wxbot_framework.storage.diagnostic_sqlite import diagnostic_reader
 from . import VERSION
@@ -138,7 +139,7 @@ def preflight_copy(stage):
     return {}
 
 
-def activate(store, stage, *, reason):
+def activate(store, stage, *, reason, replace=PORTABLE):
     root = store.path.parent
     staged = Settings(stage)
     data = staged.load()
@@ -149,7 +150,7 @@ def activate(store, stage, *, reason):
     previous.mkdir()
     moved, installed = [], []
     try:
-        for name in PORTABLE:
+        for name in replace:
             if (root / name).exists():
                 (root / name).replace(previous / name)
                 moved.append(name)
@@ -242,6 +243,9 @@ def convert_legacy(root, song_folder):
     maintenance = old.get("maintenance", {})
     if maintenance.get("default_room") in data["groups"]:
         data["maintenance"]["default_room"] = maintenance["default_room"]
+    if llm.get("api_key"):
+        llm.setdefault("base_url", DEFAULT_BASE_URL)
+        llm.setdefault("model", DEFAULT_MODEL)
     for key in ("reasoning_effort", "chat_reasoning_effort"):
         data["llm"].pop(key, None)
     for key in ("chat_timeout_seconds", "chat_max_tokens", "detail_max_tokens"):
@@ -339,12 +343,18 @@ def migrate(store, source, preview, *, song_folder=None):
     if target.is_relative_to(root) or root.is_relative_to(target):
         raise ValueError("新旧目录必须相互独立")
     data, db_path, details = convert_legacy(root, song_folder)
+    for name, options in store.load()["plugins"].items():
+        if name not in data["plugins"] and (target / "local_plugins" / name).is_dir():
+            data["plugins"][name] = {**options, "enabled": False}
     store.validate(data)
     verify_transfer_account(store, data)
+    details.append("导入前会自动备份。保留本机头像、自装插件与插件数据，自装插件需核对新群范围后重新启用。")
     with store._write_lock, tempfile.TemporaryDirectory(dir=target, prefix=".migrate-") as temp:
         stage = Path(temp) / "incoming"
         original = {}
+        replace = [CONFIG, "resources"]
         if db_path.is_file():
+            replace.append("data")
             # 活跃连接使用 SQLite 在线备份，完整保留已提交但还未写回主库的记录。
             live = (all(db_path.with_name(db_path.name + suffix).is_file() for suffix in ("-shm", "-wal"))
                     or db_path.with_name(db_path.name + "-journal").is_file())
@@ -352,14 +362,16 @@ def migrate(store, source, preview, *, song_folder=None):
             if "messages" not in original:
                 raise ValueError("未找到聊天表，当前数据库格式不匹配")
             details.append(f"聊天 {original['messages']} 条，人物及群档案 {original.get('knowledge_entities', 0)} 份，记忆 {original.get('knowledge_items', 0)} 条")
+            if store.database.is_file():
+                details.append("来源聊天库将替换当前实例的聊天、人物和记忆，两份记录不会合并。")
         else:
-            details.append("未找到原聊天库，将只迁移配置")
+            details.append("未找到原聊天库，只导入配置和历史资料，保留当前实例的聊天、人物和记忆。")
         if preview:
             return {"message": "预览完成，原目录只读", "details": details,
                     "song_folder": "" if data["media"]["songs"] else previous_song_folder()}
         staged = Settings(stage)
         staged.save(data)
-        totals = preflight_copy(stage)
+        totals = preflight_copy(stage) if original else {}
         for name, value in original.items():
             if name in {"messages", "knowledge_items", "knowledge_entities", "people", "memory_cursors"} and totals.get(name, 0) < value:
                 raise ValueError(f"副本升级后的 {name} 记录数减少，已保留现有数据")
@@ -375,6 +387,6 @@ def migrate(store, source, preview, *, song_folder=None):
                 resource = source_path(root, key)
                 if resource.is_file():
                     shutil.copy2(resource, resources / file)
-        rollback = activate(store, stage, reason="before_migration")
+        rollback = activate(store, stage, reason="before_migration", replace=replace)
     return {"message": "迁移完成。请检查资料，机器人仍保持停止", "details": details,
             "rollback": rollback, "before": original, "after": totals}

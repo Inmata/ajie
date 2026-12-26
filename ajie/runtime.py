@@ -185,7 +185,8 @@ class Runtime:
             if not create and not self.store.database.exists() and not any(data["groups"].values()):
                 yield None
                 return
-            members, knowledge = open_knowledge(data, self.store.path.parent, seed=False)
+            # 每日清空跟随机器人启动。持久记录仍需初始化聊天缓冲区供学习游标读取。
+            members, knowledge = open_knowledge(data, self.store.path.parent, seed=False, rollover=not data["daily_clear"])
             try:
                 yield knowledge
             finally:

@@ -14,6 +14,8 @@ from .reply_measure import model_call, usage_metadata
 from .reply_segment import CURRENT_WRITE
 
 
+DEFAULT_BASE_URL = "https://api.deepseek.com"
+DEFAULT_MODEL = "deepseek-flash"
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 _opener = build_deadline_opener()
@@ -57,7 +59,7 @@ class LLMClient:
         self._legacy_thinking = legacy_thinking
         if not isinstance(options, dict):
             raise ValueError("大模型配置必须是 JSON 对象")
-        base_url = options.get("base_url", "https://api.deepseek.com")
+        base_url = options.get("base_url", DEFAULT_BASE_URL)
         if not isinstance(base_url, str):
             raise ValueError("大模型 base_url 必须是 HTTPS 地址字符串")
         self.base_url = base_url.rstrip("/")
@@ -66,7 +68,7 @@ class LLMClient:
             raise ValueError("大模型 base_url 应为不含认证信息的 HTTP(S) 地址")
         if parsed.scheme == "http" and (parsed.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
             raise ValueError("非本机地址的大模型 base_url 必须使用 HTTPS")
-        self.model = options.get("model", "deepseek-flash")
+        self.model = options.get("model", DEFAULT_MODEL)
         self._api_key = options.get("api_key", "")
         if not isinstance(self.model, str) or not self.model.strip():
             raise ValueError("大模型 model 不能为空")
