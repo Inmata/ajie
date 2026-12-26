@@ -257,13 +257,9 @@ class TaskPrivacy(TestCase):
         ack.write_text(json.dumps({"local_id": 45, "server_id": "510013770003"}), encoding="utf-8")
         pending.check_report()
         pending.check_report()
+        self.assertTrue(diag._session.sync())
         task = before["tasks"][0]
-
-        def details():
-            return host.api({"action": "task", "id": task["id"]})
-
-        wait_for(lambda: any(e["kind"] == "delivery.server_ack" for e in details()["events"]), 5)
-        detail = details()
+        detail = host.api({"action": "task", "id": task["id"]})
         kinds = [event["kind"] for event in detail["events"]]
         self.assertEqual(kinds.count("delivery.confirmation"), 1)
         self.assertEqual(kinds.count("delivery.server_ack"), 1)
