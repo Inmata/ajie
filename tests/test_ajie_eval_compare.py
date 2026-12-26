@@ -121,6 +121,20 @@ class CompareTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.paired(["KEEP01"])
 
+    def test_reviewers_check_whose_identity_is_being_described_even_in_science_answers(self):
+        cases = [self.dev[x] for x in ("FACT08", "KEEP19", "TIME01")]
+        data = {c["id"]: {"outputs": ["在聊芯片材料"] * len(c["turns"])} for c in cases}
+        prepare(cases, data, data, self.out, {})
+        for index in (1, 2):
+            packets = list(rows(self.out / f"review-{index}.jsonl"))
+            for c in cases:
+                row = next(p for p in packets if p["turns"] == c["turns"])
+                self.assertEqual("主动给自己安物种" in row["avoid"], c["id"] != "TIME01")
+                if c["id"] == "FACT08":
+                    self.assertIn("正常科普", row["avoid"])
+                    self.assertIn("结尾", row["avoid"])
+                    self.assertEqual(row["A"][1]["events"][0]["text"], "在聊芯片材料")
+
     def test_blind_reviews_hide_route_cost_and_wall_clock_but_keep_delivery_evidence(self):
         cases = [self.dev[x] for x in ("KEEP01", "TIME01")]
         data = {case["id"]: {"outputs": [{"kind": "answer", "text": "已送达", "at_ms": 203,

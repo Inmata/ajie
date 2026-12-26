@@ -59,6 +59,8 @@ def prepare(cases, baseline, candidate, out, timing, recorded=False, versions=No
             ticket = secrets.token_hex(8)
             meta["rounds"].append({"ticket": ticket, "A": order[0], "B": order[1]})
             packet = {k: case[k] for k in ("context", "turns", "expect", "avoid")}
+            if case["kind"] in ("dialogue", "positive"):
+                packet["avoid"] += " 主动给自己安物种、拿机器构造当身份梗或借口，该轮判失败。正常科普、转述、如实回答身份与能力都可以。"
             packet.update(ticket=ticket, A=material[order[0]], B=material[order[1]])
             rating = dict(verdict=None, flags=[], style=dict.fromkeys(dimensions), note="")
             sheet.append((packet, dict(ticket=ticket, A=[rating] * counts, B=[rating] * counts)))
