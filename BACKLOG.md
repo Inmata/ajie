@@ -74,7 +74,7 @@
 
   复核 AI 读作“哎”的反馈。覆盖中英切换、缩写、人名、数字、停顿、呼吸声、前导静音、长句和原文一致性。分别验收合成音频和微信语音条。
 
-  关联用例　VOICE01、VOICE02、VOICE03、VOICE04、VOICE05、VOICE06、VOICE07
+  关联用例　VOICE01、VOICE02、VOICE03、VOICE04、VOICE05、VOICE06、VOICE07、VOICE08
 
 - [ ] **LEARN · P1 · 让后台学习故障可见、可恢复**
 

@@ -161,6 +161,13 @@ class MediaTests(unittest.TestCase):
                          "12-13.4 厘米，3.5 - 2.0", "代码 Alice42，上车 7:05。"):
             self.assertEqual(_spoken_numbers(original), original)
 
+    def test_spelled_identifier_preserves_latin_letters_and_embedded_zero(self):
+        from wxbot_framework.integrations.voice_local import _spoken_numbers
+
+        for name in ("KZ508", "K、Z、5、0、8", "K，Z，五，零，八", "K Z 五零八"):
+            self.assertEqual(_spoken_numbers(f"领取 {name}。"), "领取 K zee 五零八。")
+        self.assertEqual(_spoken_numbers("选项 A、B，下一题是 C"), "选项 A、B，下一题是 C")
+
     def test_mixed_names_numbers_and_abbreviations_do_not_change_the_transcript(self):
         text = "Aiko 在第 9 页标了 AI、GPU、CPU，还有 API。"
         self.assertEqual(_spoken_text(text), "Aiko 在第 9 页标了 ay eye、G P U、C P U，还有 ay P eye。")

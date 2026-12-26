@@ -240,20 +240,21 @@ def speech_units(text):
 
 
 _CODE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{1,3})(?:-([A-Z])|([0-9]+))(?![A-Za-z0-9]|\.[0-9])")
+_SPELLED_CODE = re.compile(r"(?<![A-Za-z0-9])([A-Z])(?:[ 、,，]+)([A-Z])[ 、,，]+"
+                           r"([0-9零一二三四五六七八九](?:[ 、,，]*[0-9零一二三四五六七八九])+)(?![A-Za-z0-9.])")
 _DIGITS = str.maketrans("0123456789", "零一二三四五六七八九")
 
 
 def _spoken_numbers(text):
     # 单把编号中的数字留给英语片段会读成单词。把完整代号交给同一句，保留编号中的零。
-    def code(m):
-        letters, suffix, digits = m.groups()
-        if suffix:
-            return " ".join(letters + suffix)
-        return " ".join(letters) + " " + digits.translate(_DIGITS)
+    def code(letters, digits):
+        # 中文混读会把 Z 听成 C。用英语字母名合成这一段。
+        return " ".join("zee" if letter == "Z" else letter for letter in letters) + " " + digits.translate(_DIGITS)
 
     if _KANA.search(text) or not re.search("[㐀-鿿]", text):
         return text
-    text = _CODE.sub(code, text)
+    text = _SPELLED_CODE.sub(lambda m: code(m[1] + m[2], re.sub("[ 、,，]", "", m[3])), text)
+    text = _CODE.sub(lambda m: " ".join(m[1] + m[2]) if m[2] else code(m[1], m[3]), text)
     return re.sub(r"(?<![A-Za-z0-9.])[-−]([0-9]+)\.([0-9]+)(?![0-9]|\.[0-9])",
                   lambda m: "负" + m[1] + "点" + m[2].translate(_DIGITS), text)
 

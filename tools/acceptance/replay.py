@@ -863,6 +863,8 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                     key = message.data.get("acceptance_id")
                     begin = monotonic_ns()
                     result = "ok"
+                    if key and events.cases[key]["cohort"] == "synthetic" and key not in song_receipts:
+                        events.emit(key, "voice_source", body=reply)
                     try:
                         with bound(CASE, key):
                             return original_voice_send(message, ctx, reply, **options)
