@@ -9,6 +9,7 @@ import FieldInput from './FieldInput.vue'
 import SaveBar from './SaveBar.vue'
 import Sheet from './Sheet.vue'
 import PluginInstall from './PluginInstall.vue'
+import RoomOptions from './RoomOptions.vue'
 import Empty from './Empty.vue'
 
 const props = defineProps<{plugin: Plugin}>()
@@ -17,6 +18,7 @@ const {state, pending, offline, ask, discard, run} = useConsole()
 const tab = ref('运行状态')
 const upgrade = ref(false)
 const limited = ref(false)
+const overrides = ref<InstanceType<typeof RoomOptions>>()
 const selected = ref<string[]>([])
 const rooms = ref<{id: string; name: string; hint: string}[]>([])
 let original: string[]
@@ -45,8 +47,10 @@ function resetScope() {
 resetScope()
 
 const {fields, values, saved, dirty, validation, conflict, prepare, reset} = useDraft(
-  () => props.plugin.fields, () => props.plugin.settings, () => scopeDirty.value,
+  () => props.plugin.fields, () => props.plugin.settings, () => scopeDirty.value || !!overrides.value?.dirty,
 )
+const roomFields = computed(() => fields.value.filter(field => field.per_room))
+const tabs = computed(() => ['运行状态', '适用群聊', '插件参数', ...(roomFields.value.length ? ['分群参数'] : [])])
 const sections = computed(() => fieldGroups(fields.value, field => field.group || '插件参数'))
 const busy = computed(() => pending.has('plugin') || pending.has('install') || !!offline.value)
 watch(() => state.value.revision, () => { if (!dirty.value) resetScope() })
@@ -79,6 +83,7 @@ const contextualError = computed(() => {
 })
 
 function resetAll() {
+  overrides.value?.reset()
   resetScope()
   reset()
 }
@@ -86,7 +91,7 @@ async function close() {
   if (!dirty.value || await discard()) emit('close')
 }
 async function submit() {
-  if (!dirty.value || scopeError.value || contextualError.value) return
+  if (!dirty.value || scopeError.value || contextualError.value || overrides.value?.error) return
   const data = await prepare()
   if (!data) return
   const scope = scopeDirty.value ? {
@@ -95,6 +100,7 @@ async function submit() {
   } : {}
   if (await run('plugin', {
     name: props.plugin.name, op: 'save', settings: data.changes, revision: data.revision, ...scope,
+    ...(overrides.value?.dirty ? {room_overrides: overrides.value.edits} : {}),
   }, '插件设置已保存')) resetAll()
 }
 async function remove() {
@@ -120,7 +126,7 @@ async function remove() {
     <div v-if="plugin.scope_note && !dirty" class="callout">{{ plugin.scope_note }}</div>
     <div v-else-if="contextualError" class="callout error" role="alert">{{ contextualError }}</div>
     <div class="tabs" aria-label="插件详情">
-      <button v-for="name in ['运行状态', '适用群聊', '插件参数']" :key="name" :aria-pressed="tab === name"
+      <button v-for="name in tabs" :key="name" :aria-pressed="tab === name"
         @click="tab = name">{{ name }}</button>
     </div>
     <div v-if="tab === '运行状态'" class="stack">
@@ -178,6 +184,7 @@ async function remove() {
       <p v-if="scopeError" role="alert" class="negative">仅指定群聊时，请至少选择一个群。</p>
     </div>
     <form v-show="tab === '插件参数'" id="plugin-draft" class="stack form-area" @submit.prevent="submit">
+      <small v-if="roomFields.length">这里是全局默认值。需要单独调整时，请打开「分群参数」。</small>
       <fieldset v-for="{title, items, common, hint} in sections" :key="title" class="stack" :disabled="busy">
         <div class="row between"><h3>{{ title }}</h3><small v-if="hint">{{ hint }}</small></div>
         <template v-for="field in items" :key="field.key">
@@ -199,11 +206,14 @@ async function remove() {
       </fieldset>
       <Empty v-if="!fields.length" title="此插件没有附加参数"/>
     </form>
+    <RoomOptions v-if="roomFields.length" v-show="tab === '分群参数'" ref="overrides"
+      :fields="roomFields" :defaults="values" :selected="selected" :busy="busy" :saved="plugin.room_overrides || {}"/>
+    <p v-if="overrides?.error" class="negative" role="alert">{{ overrides.error }}</p>
     <p v-if="!validation.valid && tab !== '插件参数'" class="negative">请先修正插件参数。</p>
     <p v-if="scopeError && tab !== '适用群聊'" class="negative">请先选择适用群聊。</p>
     <template #actions>
       <SaveBar v-if="dirty || conflict" :dirty="dirty" :conflict="conflict" form="plugin-draft"
-        :disabled="busy || !validation.valid || scopeError || !!contextualError" @reset="resetAll"/>
+        :disabled="busy || !validation.valid || scopeError || !!contextualError || !!overrides?.error" @reset="resetAll"/>
       <button v-else @click="close">完成</button>
     </template>
     <PluginInstall v-if="upgrade" :plugin="plugin" @close="upgrade = false"/>

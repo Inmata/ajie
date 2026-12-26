@@ -29,7 +29,7 @@ GROUPS = {
     "娱乐": {"stickers", "idiom_chain"},
     "定时": {"scheduled_chat"},
 }
-EXCLUDED = {"enabled", "include_rooms", "exclude_rooms"}
+EXCLUDED = {"enabled", "include_rooms", "exclude_rooms", "room_overrides"}
 
 
 def field(key, raw):
@@ -45,6 +45,8 @@ def field(key, raw):
             result[target] = raw[name]
     if raw["type"] == "integer":
         result["step"] = 1
+    if raw.get("per_room"):
+        result["per_room"] = True
     return result
 
 
@@ -95,6 +97,8 @@ def present_plugins(manager):
                     missing=row["missing_capabilities"] + [TITLES.get(n, n) for n in row["missing_dependencies"]],
                     fields=fields, settings=saved,
                     include_rooms=options.get("include_rooms", []), exclude_rooms=options.get("exclude_rooms", []))
+        if any(f.get("per_room") for f in fields):
+            item["room_overrides"] = options.get("room_overrides", {})
         if item["state"] == "enabled":
             item["state"] = "ready"
         if name in HISTORY_PLUGINS and not manager.config.get("history_enabled"):
@@ -130,6 +134,31 @@ def present_plugins(manager):
                 item["scope_note"] = f"有 {len(rooms - effective)} 个群无法使用，请在同一群开启{entrances}。"
         output.append(item)
     return sorted(output, key=lambda p: (not p["enabled"], p["category"], p["title"]))
+
+
+def _room_overrides(spec, options, updates, rooms):
+    """只修改表单本次提交的群和字段。停用群仍可撤掉旧设置。"""
+    if not isinstance(updates, dict):
+        raise ValueError("群参数需要按群填写")
+    result = dict(options.get("room_overrides", {}))
+    for room, patch in updates.items():
+        if not isinstance(patch, dict) or (room not in rooms and room not in result):
+            raise ValueError("请为适用群聊填写参数")
+        changes = dict(result.get(room, {}))
+        for key, value in patch.items():
+            if not spec.options.get(key, {}).get("per_room"):
+                raise ValueError(f"{key} 不能按群设置")
+            if value is None:
+                changes.pop(key, None)
+            elif room in rooms:
+                changes[key] = value
+            else:
+                raise ValueError("不在适用范围的群只能取消单独设置")
+        if changes:
+            result[room] = changes
+        else:
+            result.pop(room, None)
+    return result
 
 
 def operate(runtime, action, body):
@@ -169,6 +198,9 @@ def operate(runtime, action, body):
                 if spec is None:
                     raise ValueError("找不到要设置的插件")
                 previous = data["plugins"].get(name, {})
+                if "room_overrides" in body:
+                    scope = _scope(set(data["groups"]), {**previous, **changes})
+                    changes["room_overrides"] = _room_overrides(spec, previous, body["room_overrides"], scope)
                 options = validate_options(spec, {**previous, **changes})
                 if name == "mention_chat":
                     rooms = _scope(set(data["groups"]), options)

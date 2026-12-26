@@ -15,6 +15,8 @@
   "options": {
     "quiet_seconds": {
       "type": "integer",
+      "per_room": true,
+      "at_most": "max_wait_seconds",
       "title": "群聊停顿秒数",
       "default": 3,
       "minimum": 1,
@@ -22,6 +24,7 @@
     },
     "max_wait_seconds": {
       "type": "integer",
+      "per_room": true,
       "title": "最长等待秒数",
       "default": 8,
       "minimum": 1,
@@ -29,6 +32,8 @@
     },
     "start_hour": {
       "type": "integer",
+      "per_room": true,
+      "less_than": "end_hour",
       "title": "开始时刻",
       "default": 0,
       "minimum": 0,
@@ -36,6 +41,7 @@
     },
     "end_hour": {
       "type": "integer",
+      "per_room": true,
       "title": "结束时刻",
       "default": 24,
       "minimum": 1,

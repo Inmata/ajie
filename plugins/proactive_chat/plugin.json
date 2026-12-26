@@ -13,6 +13,8 @@
   "options": {
     "quiet_seconds": {
       "type": "integer",
+      "per_room": true,
+      "at_most": "max_wait_seconds",
       "title": "群聊停顿秒数",
       "default": 3,
       "minimum": 1,
@@ -20,6 +22,7 @@
     },
     "max_wait_seconds": {
       "type": "integer",
+      "per_room": true,
       "title": "最长等待秒数",
       "default": 8,
       "minimum": 1,
@@ -27,6 +30,7 @@
     },
     "wait_recheck_seconds": {
       "type": "integer",
+      "per_room": true,
       "title": "复判间隔秒数",
       "default": 20,
       "minimum": 5,
@@ -34,6 +38,7 @@
     },
     "threshold_percent": {
       "type": "integer",
+      "per_room": true,
       "title": "接话阈值（%）",
       "default": 25,
       "minimum": 1,
@@ -41,6 +46,7 @@
     },
     "streak_step_percent": {
       "type": "integer",
+      "per_room": true,
       "title": "连续发言阈值增量（%）",
       "default": 10,
       "minimum": 0,
@@ -48,6 +54,7 @@
     },
     "limit": {
       "type": "integer",
+      "per_room": true,
       "title": "窗口内发言上限",
       "default": 5,
       "minimum": 1,
@@ -55,6 +62,7 @@
     },
     "window_seconds": {
       "type": "integer",
+      "per_room": true,
       "title": "统计窗口秒数",
       "default": 600,
       "minimum": 60,
@@ -62,6 +70,7 @@
     },
     "gap_seconds": {
       "type": "integer",
+      "per_room": true,
       "title": "两次间隔秒数",
       "default": 60,
       "minimum": 0,
@@ -69,6 +78,7 @@
     },
     "max_streak": {
       "type": "integer",
+      "per_room": true,
       "title": "最多连续发言数",
       "default": 2,
       "minimum": 1,
@@ -76,6 +86,7 @@
     },
     "streak_reset_messages": {
       "type": "integer",
+      "per_room": true,
       "title": "重置连续次数所需消息",
       "default": 3,
       "minimum": 1,
@@ -83,6 +94,7 @@
     },
     "context_limit": {
       "type": "integer",
+      "per_room": true,
       "title": "上下文条数",
       "default": 15,
       "minimum": 3,
@@ -90,6 +102,8 @@
     },
     "start_hour": {
       "type": "integer",
+      "per_room": true,
+      "less_than": "end_hour",
       "title": "开始时刻",
       "default": 0,
       "minimum": 0,
@@ -97,6 +111,7 @@
     },
     "end_hour": {
       "type": "integer",
+      "per_room": true,
       "title": "结束时刻",
       "default": 24,
       "minimum": 1,

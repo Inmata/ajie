@@ -74,7 +74,7 @@ class PluginManager:
     def feature_options(self, feature, *, room=None):
         with self._lock:
             record = self._provider(feature, room)
-            return copy.deepcopy(dict(record.context.config)) if record else None
+            return copy.deepcopy(dict(record.context.config_for(room))) if record else None
 
     def has_feature(self, feature, *, room=None):
         with self._lock:

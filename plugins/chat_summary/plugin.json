@@ -17,6 +17,7 @@
   "options": {
     "chunk_chars": {
       "type": "integer",
+      "per_room": true,
       "title": "每段总结的输入字数上限",
       "description": "长记录分段处理，部分字数留给上下文。",
       "default": 16000,

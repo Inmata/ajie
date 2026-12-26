@@ -24,21 +24,27 @@
   "options": {
     "idle_seconds": {
       "type": "integer",
+      "per_room": true,
       "title": "闲置结束秒数",
+      "description": "从新局生效，进行中的接龙沿用开局时的时限。",
       "default": 1800,
       "minimum": 60,
       "maximum": 86400
     },
     "target_rounds": {
       "type": "integer",
+      "per_room": true,
       "title": "通关轮数",
+      "description": "从新局生效，保留正在进行的通关目标。",
       "default": 10,
       "minimum": 3,
       "maximum": 30
     },
     "bot_rescues": {
       "type": "integer",
+      "per_room": true,
       "title": "机器人救场次数",
+      "description": "从新局生效，填 0 表示接不上时直接认输。",
       "default": 3,
       "minimum": 0,
       "maximum": 10

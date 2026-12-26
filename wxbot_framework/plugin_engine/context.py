@@ -69,6 +69,16 @@ class PluginContext:
     def allows_room(self, room):
         return room not in self._exclude_rooms and (not self._include_rooms or room in self._include_rooms)
 
+    def config_for(self, room):
+        """仅给适用群叠加单独设置。未覆盖的字段随全局配置更新。"""
+        if not self.allows_room(room):
+            return None
+        if "room_overrides" not in self.config:
+            return self.config
+        values = dict(self.config)
+        values.update(values.pop("room_overrides").get(room, {}))
+        return MappingProxyType(values)
+
     def provide(self, feature, implementation):
         """在 on_load 中为清单声明的功能注册本实例提供的函数或对象。"""
         if feature not in self._registering:

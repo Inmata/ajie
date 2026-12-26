@@ -80,6 +80,8 @@ class Participation:
         self._last_sticker = {}
         self._callbacks = {}
         self._repeated = {}
+        self._room_options = {}
+        self._room_planners = {}
 
     def on_load(self, ctx):
         self._thread = None
@@ -93,17 +95,22 @@ class Participation:
         if not self.members.history_enabled:
             raise ValueError("主动发言需要 history_enabled: true")
         self.options = read_options(ctx.config)
+        self._room_options = {room: read_options(ctx.config_for(room))
+                              for room in ctx.config.get("room_overrides", {}) if ctx.allows_room(room)}
         self.room_state = getattr(ctx, "room_state", None)
-        if not self.repeat_only:
-            ctx.llm  # 启动时核对配置，不请求接口。
-            self.planner = JevSpeakPlanner(ctx.jev, threshold=self.options["threshold_percent"] / 100,
-                                           streak_step=self.options["streak_step_percent"] / 100)
-        # 预算挂在成员库上，与定时主动发言（memory/hourly.py）共用同一份计数。
         self.budget = self.members.speak_budget
         if not self.repeat_only:
-            self.budget.configure(limit=self.options["limit"], window_seconds=self.options["window_seconds"],
-                                  gap_seconds=self.options["gap_seconds"], max_streak=self.options["max_streak"],
-                                  streak_reset_messages=self.options["streak_reset_messages"])
+            ctx.llm  # 启动时核对配置，不请求接口。
+
+            def planner(options):
+                return JevSpeakPlanner(ctx.jev, threshold=options["threshold_percent"] / 100,
+                                       streak_step=options["streak_step_percent"] / 100)
+
+            self.planner = planner(self.options)
+            self._room_planners = {room: planner(options) for room, options in self._room_options.items()}
+            # 与定时发言、自动加一共用计数。排除的群继续用预算本身的默认值。
+            limits = {room: self._options_for(room) for room in self.members.groups if ctx.allows_room(room)}
+            ctx.on_cleanup(self.budget.bind_rooms(limits))
         self.clock = time.monotonic
         self._pending = {}  # room -> [首条到达, 最后一条到达, 最后一条消息]
         self._waiting = {}  # room -> (复判到期时刻, 版本, 触发这一轮的消息)：WAIT 后过一会儿再判断一次
@@ -124,6 +131,9 @@ class Participation:
 
     def _enabled_room(self, room):
         return room in self.members.groups
+
+    def _options_for(self, room):
+        return self._room_options.get(room, self.options)
 
     def on_message(self, message, ctx):
         if (not self.active or message.type != 1 or not message.is_group or not self._enabled_room(message.chat_id) or
@@ -158,7 +168,8 @@ class Participation:
         due = []
         with self._lock:
             for room, (first, last, message) in list(self._pending.items()):
-                if now - last >= self.options["quiet_seconds"] or now - first >= self.options["max_wait_seconds"]:
+                options = self._options_for(room)
+                if now - last >= options["quiet_seconds"] or now - first >= options["max_wait_seconds"]:
                     del self._pending[room]
                     due.append((room, message, self._versions.get(room, 0), False))
             for room, (deadline, version, message) in list(self._waiting.items()):
@@ -193,8 +204,9 @@ class Participation:
         with self._lock:
             if self._versions.get(room, 0) != version:
                 return
-            self._waiting[room] = (self.clock() + self.options["wait_recheck_seconds"], version, message)
-        ctx.logger.info("主动发言复判：room=%s 秒=%s", room, self.options["wait_recheck_seconds"])
+            seconds = self._options_for(room)["wait_recheck_seconds"]
+            self._waiting[room] = (self.clock() + seconds, version, message)
+        ctx.logger.info("主动发言复判：room=%s 秒=%s", room, seconds)
 
     def _game_active(self, room):
         if self.room_state is None:
@@ -307,7 +319,8 @@ class Participation:
             with self._lock:
                 version = self._versions.get(room, 0)
         local = datetime.now(BEIJING)
-        if not self.options["start_hour"] <= local.hour < self.options["end_hour"]:
+        options = self._options_for(room)
+        if not options["start_hour"] <= local.hour < options["end_hour"]:
             return False
         refused = self.budget.check(room)
         if refused:
@@ -332,7 +345,7 @@ class Participation:
         # 先取快照再读记录：判断和生成期间 /清空、跨天或有新消息落库时，发送守卫会拒发。
         snapshot = self.members.recent_snapshot(room, limit=1, context=True)
         newer = interjection_probe(self.members, room, baseline=baseline)
-        rows = self.members.recent_rows(room, limit=self.options["context_limit"], include_bot=True, context=True)
+        rows = self.members.recent_rows(room, limit=options["context_limit"], include_bot=True, context=True)
         if not rows or rows[-1].get("bot_generated") or rows[-1].get("is_self"):
             return False
         persona = self.members.personality(room)
@@ -361,7 +374,7 @@ class Participation:
                                                                         persona.prompt or PARTICIPATION,
                                                                         persona.supplement))),
                                           streak=self.budget.streak(room), local_time=describe_local(local))
-            action = self.planner.decide(context)
+            action = self._room_planners.get(room, self.planner).decide(context)
             args = action.args
             ctx.logger.info("主动发言判断：room=%s action=%s p=%s threshold=%s top=%s seconds=%s reason=%s",
                             room, action.type, args.get("probability"), args.get("threshold"), args.get("top"),

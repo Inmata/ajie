@@ -52,6 +52,9 @@ class Plugin:
             parsed = parse(message.text)
             if parsed is None:
                 return
+            options = ctx.config_for(message.chat_id)
+            if options is None:
+                return
             group, name, scope, count = parsed
             trace = getattr(message, "trace_ref", None) if diag.active() else None
             if trace:
@@ -86,7 +89,7 @@ class Plugin:
                                personality=personality, delivery_guard=guard)
                 return
             summarizer = ChatSummarizer(ctx.llm_for(message, personality=personality),
-                                       chunk_chars=self.chunk_chars,
+                                       chunk_chars=options.get("chunk_chars", self.chunk_chars),
                                        display_timezone=ctx.display_timezone)
             summary = summarizer.summarize(snapshot, rows,
                 current=lambda: self.members.snapshot_is_current(snapshot))

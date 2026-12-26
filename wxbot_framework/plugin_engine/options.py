@@ -18,6 +18,7 @@ _COMMON = {
     "exclude_rooms": {"type": "array", "title": "排除这些群", "items": {"type": "string"},
                       "description": "排除名单优先。", "default": []},
 }
+_ORDER = {"at_most": "不能大于", "less_than": "必须小于"}
 
 
 def _check(path, field, value):
@@ -74,9 +75,17 @@ def read_options(manifest):
     if not isinstance(options, dict):
         raise ValueError("plugin.json 的 options 应为对象")
     for key, field in options.items():
-        if not key or key in _COMMON:
+        if not key or key in _COMMON or key == "room_overrides":
             raise ValueError(f"plugin.json 的 options 参数名不可用：{key!r}")
         _declaration(f"options.{key}", field)
+        if "per_room" in field and (type(field["per_room"]) is not bool or field["type"] not in ("integer", "number")):
+            raise ValueError(f"options.{key}.per_room 仅适用于数值参数，需填写布尔值")
+    for key, field in options.items():
+        for rule in _ORDER.keys() & field.keys():
+            target = field[rule]
+            if (not isinstance(target, str) or target not in options or target == key
+                    or any(options[k]["type"] not in ("integer", "number") for k in (key, target))):
+                raise ValueError(f"options.{key}.{rule} 需要另一个数值参数名")
     return options
 
 
@@ -101,13 +110,38 @@ def _fill(path, fields, values, *, strict=True):
         _check(f"{path}.{key}", field, values[key])
 
 
+def _check_order(path, fields, values):
+    for key, field in fields.items():
+        for rule in _ORDER.keys() & field.keys():
+            target = field[rule]
+            if key in values and target in values and (values[key] > values[target] or
+                    rule == "less_than" and values[key] == values[target]):
+                raise ValueError(f"{path} 的{field.get('title', key)}{_ORDER[rule]}{fields[target].get('title', target)}")
+
+
 def validate_options(spec, options):
     """返回本次加载使用的独立快照。老插件未声明 options 时仍可自定义参数。"""
     path = f"plugins.{spec.name}"
     if not isinstance(options, dict):
         raise ValueError(f"{path} 应为对象")
     values = deepcopy(options)
+    overrides = values.pop("room_overrides", {})
     _fill(path, option_schema(spec), values, strict=spec.declares_options)
+    _check_order(path, spec.options, values)
+    if not isinstance(overrides, dict):
+        raise ValueError(f"{path}.room_overrides 需要按群填写")
+    for room, changes in overrides.items():
+        if (not validate_target(room).endswith("@chatroom") or room == "@chatroom"
+                or not isinstance(changes, dict)):
+            raise ValueError(f"{path}.room_overrides 需要群 ID 和参数")
+        for key, value in changes.items():
+            field = spec.options.get(key, {})
+            if not field.get("per_room"):
+                raise ValueError(f"{path}.{key} 不能按群设置")
+            _check(f"{path}.{room}.{key}", field, value)
+        _check_order(f"{path}.{room}", spec.options, {**values, **changes})
+    if overrides:
+        values["room_overrides"] = overrides
     for field in ("include_rooms", "exclude_rooms"):
         for room in values[field]:
             if not validate_target(room).endswith("@chatroom") or room == "@chatroom":

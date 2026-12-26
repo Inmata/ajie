@@ -4,7 +4,7 @@ import { computed, ref, useId } from 'vue'
 import type { Field } from '../api'
 import { applyLabels, type Display } from '../draft'
 
-const props = defineProps<{field: Field; saved?: unknown; error?: string; hidePolicy?: boolean}>()
+const props = defineProps<{field: Field; saved?: unknown; error?: string; hidePolicy?: boolean; placeholder?: string}>()
 const value = defineModel<Display>()
 const multiline = computed({
   get: () => String(value.value ?? ''),
@@ -43,7 +43,7 @@ const describedBy = () => [help.value ? hint : '', props.error ? invalid : ''].j
     </select>
     <input v-else-if="field.type === 'number'" :id="id" v-model.number="value" :name="field.key" type="number"
       :aria-invalid="!!error" :aria-describedby="describedBy()"
-      :min="field.min" :max="field.max" :step="field.step ?? 'any'">
+      :min="field.min" :max="field.max" :step="field.step ?? 'any'" :placeholder="placeholder">
     <div v-else-if="field.type === 'secret'" class="row">
       <input :id="id" v-model="value" :name="field.key" :disabled="value === null" :aria-describedby="describedBy()"
         :type="visible ? 'text' : 'password'" autocomplete="new-password" spellcheck="false"

@@ -51,6 +51,7 @@ class Game:
     rescues_left: int = DEFAULT_RESCUES
     last_player: str = ""
     hint_word: str = ""
+    idle_seconds: int = DEFAULT_IDLE_SECONDS
 
 
 class Plugin:
@@ -81,6 +82,14 @@ class Plugin:
         if type(rescues) is not int or not 0 <= rescues <= 10:
             raise ValueError("idiom_chain.bot_rescues 应为 0–10 的整数")
         self.rescues = rescues
+        self._room_options = {room: ctx.config_for(room) for room in ctx.config.get("room_overrides", {})
+                              if ctx.allows_room(room)}
+
+    def _new_game(self, room, chain):
+        options = self._room_options.get(room, {})
+        return Game(chain.used[0], chain, goal=options.get("target_rounds", self.goal),
+                    rescues_left=options.get("bot_rescues", self.rescues),
+                    idle_seconds=options.get("idle_seconds", self.idle_seconds))
 
     def on_unload(self, ctx):
         self.games.clear()
@@ -102,7 +111,7 @@ class Plugin:
     def _expire(self, ctx, room, now=None):
         """空闲超时的局直接作废，避免后来的四字消息被当成接龙。"""
         game = self.games.get(room)
-        if game and (now if now is not None else time.monotonic()) - game.updated_at > self.idle_seconds:
+        if game and (now if now is not None else time.monotonic()) - game.updated_at > game.idle_seconds:
             self._drop(ctx, room)
             return True
         return False
@@ -127,11 +136,16 @@ class Plugin:
         if parsed is None:
             return None
         current, words = parsed
+        game = self._new_game(room, Chain(current, words))
+        idle = state.get("idle_seconds", game.idle_seconds)
+        if type(idle) is not int or not 60 <= idle <= 86400:
+            return None
         age = idiom_state.updated_age(state)
-        if age is None or age < 0 or age > self.idle_seconds:
+        if age is None or age < 0 or age > idle:
             return None
         # 续局保留剩余空闲时间：重启本身不给这一局续命。
-        game = Game(words[0], Chain(current, words), time.monotonic() - age, goal=self.goal)
+        game.updated_at = time.monotonic() - age
+        game.idle_seconds = idle
         if self.sequence_epoch and state.get("sequence_epoch") == self.sequence_epoch:
             ready_sequence = state.get("ready_sequence", 0)
             if type(ready_sequence) is not int or ready_sequence < 0:
@@ -148,9 +162,9 @@ class Plugin:
                 return None
             game.rounds, game.goal, game.scores = rounds, goal, dict(scores)
             game.hints_left, game.swaps_left = hints, swaps
-            saved_rescues = state.get("rescues_left", self.rescues)
-            game.rescues_left = (saved_rescues if type(saved_rescues) is int and 0 <= saved_rescues <= 10
-                                 else self.rescues)
+            saved_rescues = state.get("rescues_left")
+            if type(saved_rescues) is int and 0 <= saved_rescues <= 10:
+                game.rescues_left = saved_rescues
             last_player, hint_word = state.get("last_player", ""), state.get("hint_word", "")
             if isinstance(last_player, str) and last_player in words and last_player[-1] == current[0]:
                 game.last_player = last_player
@@ -176,7 +190,7 @@ class Plugin:
                     "rescues_left": game.rescues_left,
                     "last_player": game.last_player, "hint_word": game.hint_word,
                     "sequence_epoch": self.sequence_epoch, "ready_sequence": game.chain.ready_sequence,
-                    "idle_seconds": self.idle_seconds,
+                    "idle_seconds": game.idle_seconds,
                     "updated_at": datetime.now(timezone.utc).isoformat()})
         except Exception as error:  # 进度只用于续局，存不下不影响本轮接龙
             ctx.logger.warning("接龙进度保存失败：%s", error)
@@ -268,9 +282,10 @@ class Plugin:
                 ctx.reply(message, self._status(game), delivery_guard=guard)
                 return
             opening = judge.opening()
-            new_game = Game(opening, Chain(opening, (opening,)), goal=self.goal)
-            reply = (f"全群一起上！接对 {self.goal} 次就通关，答错可以重试。\n{self._status(new_game)}\n"
-                     "同字衔接，本局不重复；我出题会尽量留足接法，实在接不上就换个开头继续。\n"
+            new_game = self._new_game(room, Chain(opening, (opening,)))
+            fallback = "实在接不上就换个开头继续" if new_game.rescues_left else "接不上我就认输"
+            reply = (f"全群一起上！接对 {new_game.goal} 次就通关，答错可以重试。\n{self._status(new_game)}\n"
+                     f"同字衔接，本局不重复；我出题会尽量留足接法，{fallback}。\n"
                      "直接发成语，或用“/接龙 成语”明确作答；发送“接龙认输”或“退出接龙”结束。")
             if ctx.reply(message, reply, delivery_guard=guard):
                 self._commit(ctx, room, new_game)

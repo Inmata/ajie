@@ -208,6 +208,8 @@ class SpeakBudget:
                  clock=None):
         self.clock = clock or time.monotonic
         self._sent = {}
+        self._last_sent = {}
+        self._policies = {}
         self._streak = {}
         self._humans_since = {}
         self._inflight = {}  # room -> 本次占位是否已记账
@@ -221,9 +223,24 @@ class SpeakBudget:
             self.limit, self.window_seconds, self.gap_seconds = limit, window_seconds, gap_seconds
             self.max_streak, self.streak_reset_messages = max_streak, streak_reset_messages
 
+    def bind_rooms(self, limits):
+        """热替换时新旧实例短暂共存。卸载或加载失败只撤回本实例的限制，群计数保留。"""
+        token = object()
+        with self._lock:
+            self._policies[token] = limits
+
+        def detach():
+            with self._lock:
+                self._policies.pop(token)
+        return detach
+
+    def _limits(self, room):
+        return next(reversed(self._policies.values()), {}).get(room, {})
+
     def _recent(self, room, now):
         sent = self._sent.setdefault(room, deque())
-        while sent and now - sent[0] >= self.window_seconds:
+        window = self._limits(room).get("window_seconds", self.window_seconds)
+        while sent and now - sent[0] >= window:
             sent.popleft()
         return sent
 
@@ -236,11 +253,13 @@ class SpeakBudget:
             return "busy"
         now = self.clock()
         sent = self._recent(room, now)
-        if len(sent) >= self.limit:
+        limits = self._limits(room)
+        if len(sent) >= limits.get("limit", self.limit):
             return "quota"
-        if sent and now - sent[-1] < self.gap_seconds:
+        # 间隔可长于配额窗口，不能随窗口记录一起过期。
+        if room in self._last_sent and now - self._last_sent[room] < limits.get("gap_seconds", self.gap_seconds):
             return "gap"
-        if self._streak.get(room, 0) >= self.max_streak:
+        if self._streak.get(room, 0) >= limits.get("max_streak", self.max_streak):
             return "streak"
         return None
 
@@ -276,7 +295,9 @@ class SpeakBudget:
             self._record(room)
 
     def _record(self, room):
-        self._recent(room, self.clock()).append(self.clock())
+        now = self.clock()
+        self._recent(room, now).append(now)
+        self._last_sent[room] = now
         self._streak[room] = self._streak.get(room, 0) + 1
         self._humans_since[room] = 0
 
@@ -286,7 +307,7 @@ class SpeakBudget:
             if room not in self._streak:
                 return
             self._humans_since[room] = self._humans_since.get(room, 0) + 1
-            if self._humans_since[room] >= self.streak_reset_messages:
+            if self._humans_since[room] >= self._limits(room).get("streak_reset_messages", self.streak_reset_messages):
                 self._streak.pop(room, None)
                 self._humans_since.pop(room, None)
 

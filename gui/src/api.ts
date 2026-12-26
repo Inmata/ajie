@@ -13,7 +13,10 @@ export type Field = {
   step?: number
   options?: string[]
   default?: unknown
+  per_room?: boolean
 }
+
+export type RoomOverrides = Record<string, Record<string, number | null>>
 
 export type Plugin = {
   name: string
@@ -37,6 +40,7 @@ export type Plugin = {
   errors: number
   fields: Field[]
   settings: Values
+  room_overrides?: RoomOverrides
   include_rooms: string[]
   exclude_rooms: string[]
 }
@@ -165,6 +169,7 @@ type Inputs = {
     name: string
     op: 'enable' | 'disable' | 'reload' | 'save' | 'remove'
     settings?: Values
+    room_overrides?: RoomOverrides
     include_rooms?: string[]
     exclude_rooms?: string[]
     revision?: string
