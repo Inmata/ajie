@@ -1,0 +1,188 @@
+"""从管理台切换配置后，核对已运行的实例、持久配置与各群权限。"""
+import json
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+import test_ajie_management as fixture
+from wxbot_framework.integrations.jev import JevClient
+from wxbot_framework.integrations.llm import LLMClient
+from wxbot_framework.memory.worker import MemoryWorker
+from wxbot_framework.messaging.message import Message
+from wxbot_framework.settings_file import model_settings
+
+
+class LiveChanges(unittest.TestCase):
+    save = fixture.ManagementTest.save
+    start = fixture.ManagementTest.start
+
+    def setUp(self):
+        fixture.ManagementTest.setUp(self)
+        fixture.ManagementTest.configure(self, history=True)
+
+    def plugin(self, name, op, **extra):
+        return self.api(dict(action="plugin", name=name, op=op, revision=self.m.store.load()["revision"], **extra))
+
+    def receive(self, room, sequence):
+        self.receiver.emit(Message("普通发言", room, sender_id=fixture.FRIEND, is_group=True,
+                                   session_id=self.receiver.session_id, sequence=sequence))
+
+    def media(self, name):
+        path = self.temp / name
+        path.mkdir()
+        for filename in ("model.int8.onnx", "tokens.txt"):
+            (path / filename).touch()
+        (path / "曲库.json").write_text('{"songs":[]}', encoding="utf8")
+        return {"media.asr": str(path), "media.songs": str(path)}
+
+    def assert_media(self, paths):
+        app = self.m.runtime.app
+        for name, key in (("voice_recognition", "asr"), ("song_request", "songs")):
+            expected = paths["media." + key]
+            self.assertEqual(app.config["media"][key], expected)
+            self.assertTrue(app.plugins.is_active(name), app.plugins.load_errors)
+            self.assertEqual(app.plugins.records[name].context.media_paths[key], Path(expected))
+        self.assertEqual(Path(app.plugins.records["mention_chat"].instance.songs.directory),
+                         Path(paths["media.songs"]))
+
+    def test_media_move_rebinds_consumer_and_reconnects(self):
+        self.save(self.media("旧媒体"))
+        self.plugin("voice_recognition", "enable")
+        self.plugin("song_request", "enable")
+        self.start()
+        new = self.media("新媒体")
+        self.receiver.connected.clear()
+        self.save(new)
+        self.assertTrue(self.receiver.connected.wait(3))
+        self.assertEqual(self.receiver.starts, 2)
+        self.assert_media(new)
+        for key in new:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.save({key: str(self.temp / "缺失")})
+            self.assertEqual(self.m.state()["config"][key], new[key])
+            self.assert_media(new)
+
+    def test_media_repaired_after_failed_load(self):
+        self.plugin("voice_recognition", "enable")
+        self.plugin("song_request", "enable")
+        self.start()
+        self.assertIn("song_request", self.m.runtime.app.plugins.load_errors)
+        self.assertIn("voice_recognition", self.m.runtime.app.plugins.load_errors)
+        paths = self.media("补全资源")
+        self.save(paths)
+        self.assert_media(paths)
+
+    def test_judge_secret_follows_its_explicit_or_inherited_host(self):
+        self.save({"llm.jev.api_key": "old-judge-only"})
+        changes = {"llm.api_key": "new-primary", "llm.base_url": "https://new.invalid/v1"}
+        with self.assertRaisesRegex(ValueError, "密钥"):
+            self.save(changes)
+        self.save({**changes, "llm.jev.api_key": None})
+        judge = JevClient.from_file(self.m.store.path)
+        self.assertEqual((judge.base_url, judge._api_key), (changes["llm.base_url"], "new-primary"))
+        self.save({"llm.jev.base_url": "https://judge.invalid", "llm.jev.api_key": "independent"})
+        self.save({"llm.api_key": "next", "llm.base_url": "https://next.invalid/v1"})
+        judge = JevClient.from_file(self.m.store.path)
+        self.assertEqual((judge.base_url, judge._api_key), ("https://judge.invalid", "independent"))
+
+    def test_provider_default_effort_reaches_active_writer(self):
+        self.start()
+        for name, expected in (("默认", None), ("low", "low")):
+            self.save({"llm.reasoning_effort": name})
+            self.assertEqual(self.m.state()["config"]["llm.reasoning_effort"], name)
+            self.assertEqual(LLMClient.from_file(self.m.store.path).reasoning_effort, expected)
+            current = self.m.runtime.app.plugins.records["mention_chat"].context.llm
+            self.assertEqual(current.chat_reasoning_effort, expected)
+
+    def test_learning_progress_follows_worker_scope(self):
+        self.save({}, groups=[dict(g, enabled=True) for g in fixture.GROUPS])
+        self.plugin("memory_learning", "save", exclude_rooms=[fixture.OFF])
+        self.plugin("memory_learning", "enable")
+        self.start()
+        self.receive(fixture.OFF, 1)
+        self.receive(fixture.ROOM, 2)
+        state = self.m.state()["learning"]
+        self.assertEqual(self.m.runtime.app.memory_worker.enabled_rooms, {fixture.ROOM})
+        self.assertEqual([r["id"] for r in state["rooms"]], [fixture.ROOM])
+        self.assertEqual(state["pending"], 1)
+        self.plugin("memory_learning", "save", exclude_rooms=[fixture.ROOM, fixture.OFF])
+        self.assertIsNone(self.m.runtime.app.memory_worker)
+        self.assertEqual(self.m.state()["learning"]["pending"], 0)
+
+    def test_restore_refreshes_log_policy_before_next_start(self):
+        self.save({"logs.level": "WARNING", "logs.retention_days": 2})
+        backup = self.api({"action": "backup"})
+        self.save({"logs.level": "DEBUG", "logs.retention_days": 15})
+        self.api({"action": "restore", "id": backup["id"]})
+        self.assertEqual((self.m.log.level, self.m.log.retention), ("WARNING", 2))
+
+    def test_invalid_greeting_never_reports_successful_start(self):
+        with self.assertRaises((ValueError, RuntimeError)):
+            self.save({"maintenance.startup_greeting": {"room": fixture.OFF, "text": "测试用问候"}})
+            self.api({"action": "start"})
+        self.assertFalse(self.m.runtime.running)
+        self.assertEqual(self.receiver.starts, 0)
+
+    def test_busy_mention_cannot_leave_voice_half_enabled(self):
+        self.start()
+        plugins = self.m.runtime.app.plugins
+        record = plugins.records["mention_chat"]
+        record.ready.clear()
+        try:
+            self.receive(fixture.ROOM, 1)
+            self.assertTrue(record.busy())
+            try:
+                self.plugin("voice_reply", "enable")
+            except ValueError:
+                expected = False
+            else:
+                expected = True
+            row = next(p for p in self.m.state()["plugins"] if p["name"] == "voice_reply")
+            self.assertEqual((row["enabled"], row["active"]), (expected, expected))
+            self.assertEqual(plugins.has_feature("media.voice", room=fixture.ROOM), expected)
+        finally:
+            record.ready.set()
+
+    def test_model_change_restarts_learning_only_once(self):
+        self.plugin("memory_learning", "enable")
+        self.start()
+        original = MemoryWorker.start
+        with patch.object(MemoryWorker, "start", autospec=True, side_effect=original) as starts:
+            self.save({"llm.model": "test/new-main"})
+        self.assertEqual(starts.call_count, 1)
+        self.assertEqual(self.m.runtime.app.memory_worker.extractor.model, "test/new-main")
+
+    def migrate(self, **plugins):
+        source = self.temp / "old"
+        source.mkdir()
+        bot = {"wechat_account": fixture.BOT, "backend": "native_text", "plugins": plugins}
+        members = {"database_file": "missing.db", "groups": {fixture.ROOM: [], fixture.OFF: []}, "history_enabled": True}
+        for name, data in (("bot_config", bot), ("members_config", members),
+                           ("llm_config", model_settings(self.m.store.path))):
+            (source / f"{name}.json").write_text(json.dumps(data), encoding="utf8")
+        with patch("ajie.transfer.find_media", return_value={}):
+            self.api({"action": "migrate", "path": str(source), "preview": False})
+        self.start()
+        return self.m.runtime.app
+
+    def test_import_maps_legacy_tool_switch_without_leaving_hidden_veto(self):
+        app = self.migrate(mention_chat={"enabled": True, "tools": {"enabled": False, "vision_threshold": 0.8}})
+        for name, feature in (("web_search", "tools.search"), ("vision", "tools.vision")):
+            self.assertFalse(app.plugins.has_feature(feature, room=fixture.ROOM))
+            self.plugin(name, "enable")
+            self.assertTrue(app.plugins.has_feature(feature, room=fixture.ROOM))
+        tools = app.plugins.records["mention_chat"].instance.tools
+        self.assertIsNotNone(tools)
+        self.assertEqual(tools["vision_threshold"], 0.8)
+
+    def test_import_preserves_repeat_schedule_and_one_editable_room_filter(self):
+        options = dict(start_hour=9, end_hour=18, quiet_seconds=6, max_wait_seconds=15, mention_aliases=["测试别名"])
+        app = self.migrate(proactive_chat=dict(enabled=True, rooms=[fixture.ROOM], **options))
+        for name in ("proactive_chat", "repeat"):
+            context = app.plugins.records[name].context
+            self.assertFalse(context.allows_room(fixture.OFF))
+            self.assertEqual({k: context.config[k] for k in options}, options)
+        self.plugin("proactive_chat", "save", include_rooms=[fixture.OFF])
+        plugin = app.plugins.records["proactive_chat"]
+        self.assertTrue(plugin.context.allows_room(fixture.OFF))
+        self.assertTrue(plugin.instance._enabled_room(fixture.OFF))

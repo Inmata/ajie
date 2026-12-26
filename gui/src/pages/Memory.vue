@@ -68,7 +68,9 @@ async function forget(memory: Memory) {
       <Brain class="lead-icon"/>
       <div class="row between">
         <h3>后台学习</h3>
-        <span class="mark" :class="stats.enabled ? 'active' : 'muted'">{{ stats.enabled ? '已启用' : '已关闭' }}</span>
+        <span class="mark" :class="stats.running ? 'active' : 'muted'">
+          {{ stats.running ? '运行中' : !stats.enabled ? '已关闭' : stats.eligible_rooms ? '已启用，待启动' : '未选中群聊' }}
+        </span>
       </div>
       <dl class="facts">
         <dt>等待处理</dt><dd>{{ stats.pending ?? '—' }}</dd>
@@ -76,10 +78,11 @@ async function forget(memory: Memory) {
         <dt>连续失败合计</dt><dd>{{ stats.failures }} 次</dd>
       </dl>
       <div v-if="stats.error" class="callout error">{{ stats.error }}</div>
-      <button :disabled="!state.running || !stats.enabled || pending.has('learn')" @click="learn">
+      <button :disabled="!stats.running || pending.has('learn')" @click="learn">
         <BookOpenCheck/>{{ pending.has('learn') ? '正在学习…' : '立即学习' }}
       </button>
-      <small v-if="!state.running || !stats.enabled">启动服务并启用后台学习后，可以手动处理积压。</small>
+      <small v-if="stats.enabled && !stats.eligible_rooms">请在后台学习插件里选中要学习的群。</small>
+      <small v-else-if="!stats.running">启动服务并启用后台学习后，可以手动处理积压。</small>
       <button class="link" @click="go('settings', '记忆')"><Settings2/>学习设置</button>
       <small>学习版本 {{ stats.version }}</small>
     </aside>

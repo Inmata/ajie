@@ -43,7 +43,7 @@ export type Task = {
   id: string
   time: string
   stage: string
-  status: 'running' | 'success' | 'failed' | 'cancelled' | 'skipped' | 'pending'
+  status: 'running' | 'success' | 'partial' | 'failed' | 'cancelled' | 'skipped' | 'pending'
   duration_ms: number | null
   room: string
   summary: string
@@ -75,8 +75,15 @@ export type State = {
     replies: number
     tokens: number
     p50_ms: number | null
+    p95_ms: number | null
     paired: number
     unpaired: number
+    untimed: number
+    partial: number
+    status: number
+    unknown: number
+    repeat: number
+    usage_missing: number
     progress: number
     source: string
     notice: string
@@ -84,6 +91,8 @@ export type State = {
   }
   learning: {
     enabled: boolean
+    running: boolean
+    eligible_rooms: number
     pending: number | null
     last_success: string
     error: string

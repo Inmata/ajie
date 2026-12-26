@@ -1,7 +1,7 @@
 import type { Plugin, Room, State, Task } from './api'
 
 export const taskLabels: Record<Task['status'], string> = {
-  running: '运行中', success: '已完成', failed: '失败',
+  running: '运行中', success: '已完成', failed: '失败', partial: '部分交付',
   cancelled: '已取消', skipped: '已跳过', pending: '等待中',
 }
 

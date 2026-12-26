@@ -1,0 +1,337 @@
+"""从本机 HTTP 入口到机器人运行、模拟微信、磁盘与恢复。"""
+from __future__ import annotations
+
+import base64
+from contextlib import closing
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+import zipfile
+
+from PIL import Image
+
+from ajie.management import Management
+from ajie.server import serve
+from ajie.settings import Conflict
+from ajie.transfer import migrate, restore
+from wxbot_framework import diagnostics
+from wxbot_framework.authorization import LOCAL_EDITOR
+from wxbot_framework.messaging.message import Message
+from wxbot_framework.settings_file import model_settings
+
+ROOM, OFF = "123000@chatroom", "222000@chatroom"
+BOT, OWNER, FRIEND = "wxid_example_bot", "wxid_demo_owner", "wxid_friend"
+SECRET = "synthetic-secret-for-http-check"
+PRIVATE = "这句话只能出现在这一次模拟输入中"
+GROUPS = [{"id": ROOM, "enabled": True, "name": "小剧场"}, {"id": OFF, "enabled": False, "name": "已关闭"}]
+
+
+class Model(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        content = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.inputs.append(content)
+        result = {"choices": [{"message": {"role": "assistant", "content": "一共六个。"}, "finish_reason": "stop"}],
+                  "usage": {"prompt_tokens": 77, "completion_tokens": 5}, "model": content.get("model")}
+        body = json.dumps(result).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class Receiver:
+    pid = 999
+    session_id = "local-check"
+    last_error = None
+
+    def __init__(self):
+        self.connected, self.sent = threading.Event(), threading.Event()
+        self.messages = []
+        self.starts = 0
+
+    def start(self, emit):
+        self.starts += 1
+        self.emit = emit
+        self.connected.set()
+
+    def stop(self):
+        self.connected.clear()
+
+    def send_at_text(self, room, content, targets):
+        return self.send_text(room, content)
+
+    def send_text(self, room, content):
+        self.messages.append((room, content))
+        self.sent.set()
+        return True
+
+    def receive(self, text, *, room=ROOM, sender=FRIEND, sequence=1):
+        self.sent.clear()
+        self.emit(Message(text, room, sender_id=sender, is_group=True, sequence=sequence, session_id=self.session_id,
+                          data={"is_at_self": True, "at_members": (BOT,), "self_wxid": BOT,
+                                "native_message_id": str(10000 + sequence)}))
+
+
+class ManagementTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.receiver = Receiver()
+        self.m = Management(self.temp / "instance", backend_factory=lambda: self.receiver)
+        self.api = self.m.action
+        self.addCleanup(self.m.close)
+
+    def configure(self, history=False):
+        target = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        target.inputs = []
+        self.target = target
+        self.enterContext(patch("urllib.request.proxy_bypass", return_value=True))
+        threading.Thread(target=target.serve_forever, args=(0.02,), daemon=True).start()
+        self.addCleanup(target.server_close)
+        self.addCleanup(target.shutdown)
+        self.save({"wechat.account": BOT, "wechat.owner": OWNER, "llm.api_key": SECRET,
+                   "llm.base_url": f"http://127.0.0.1:{target.server_port}/v1", "members.history_enabled": history,
+                   "text_send_delay.enabled": False, "memory.persona_refresh_hours": 0}, groups=GROUPS)
+
+    def save(self, changes, **extra):
+        return self.api(dict(action="save", changes=changes, revision=self.m.store.load()["revision"], **extra))
+
+    def start(self):
+        self.api({"action":"start"})
+        self.assertTrue(self.receiver.connected.wait(3))
+
+    def test_theme_survives_restart_without_invalidating_unsaved_edits(self):
+        state = self.m.state()
+        self.assertEqual(state["theme"], "system")
+        self.api({"action": "theme", "theme": "dark"})
+        with self.assertRaisesRegex(ValueError, "浅色"):
+            self.api({"action": "theme", "theme": "other"})
+        reopened = Management(self.m.directory)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.state()["theme"], "dark")
+        self.api({"action": "save", "revision": state["revision"], "changes": {"persona.name": "小汐"}})
+        self.assertEqual(self.m.state()["config"]["persona.name"], "小汐")
+
+    def test_empty_profile_stays_offline_and_never_allows_all_rooms(self):
+        state = self.m.state()
+        self.assertFalse(state["running"])
+        self.assertEqual([(p["name"], p["state"]) for p in state["plugins"] if p["enabled"]], [("mention_chat","ready")])
+        with self.assertRaisesRegex(ValueError, "微信 ID"):
+            self.api({"action":"start"})
+        self.save({"wechat.account":BOT})
+        with self.assertRaisesRegex(ValueError, "至少启用"):
+            self.api({"action":"start"})
+        with self.assertRaises(Conflict):
+            self.api(dict(action="save",revision=state["revision"],changes={}))
+        self.assertEqual(0, self.receiver.starts)
+
+    def test_loopback_http_auth_and_persona_round_trip(self):
+        self.configure()
+        dist = self.temp / "web"
+        dist.mkdir()
+        (dist / "index.html").write_text("本机管理台", "utf8")
+        with serve(self.m, assets=dist) as server:
+            def request(path, *, action=None, token=True, headers=None):
+                with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=4)) as c:
+                    h = {"Content-Type": "application/json", **(headers or {})}
+                    if token:
+                        h["X-Ajie-Token"] = server.token
+                    c.request("POST" if action else "GET", path, json.dumps(action).encode() if action else None, h)
+                    response = c.getresponse()
+                    return response.status, response.read().decode()
+            self.assertEqual(request("/", token=False),(200,"本机管理台"))
+            self.assertEqual(request("/api/state", token=False)[0],401)
+            self.assertEqual(request("/api/state", headers={"Origin":"http://outside.invalid"})[0],403)
+            self.assertEqual(request("/api/state", headers={"Host":"unrelated.invalid"})[0],403)
+            self.assertEqual(request("/assets/../../instance/ajie.json")[0],404)
+            status, data = request("/api/state")
+            self.assertEqual(status,200)
+            self.assertNotIn(SECRET,data)
+            revision = json.loads(data)["revision"]
+            status, data = request("/api/action",action={"action":"persona_import", "revision":revision,
+                                   "persona":{"name":"豆子","prompt":"从眼前的问题说起。","voice":"星瞳"}})
+            self.assertEqual(status,200,data)
+            status, data = request("/api/action",action={"action":"chat","text":"合计多少？","history":[]})
+            self.assertEqual(status,200,data)
+            self.assertEqual(json.loads(data)["reply"],"一共六个。")
+            self.assertIn("豆子", self.target.inputs[-1]["messages"][0]["content"])
+            self.assertNotIn("你是群里的 A 姐",self.target.inputs[-1]["messages"][0]["content"])
+            self.assertFalse(self.receiver.messages)
+            self.assertFalse(self.m.store.database.exists())
+
+    def test_current_only_text_from_real_plugin_loop_and_restart(self):
+        self.configure()
+        self.start()
+        self.receiver.receive("@A姐\u2005" + PRIVATE, room=OFF)
+        self.receiver.receive("@A姐\u2005" + PRIVATE, sequence=2)
+        self.assertTrue(self.receiver.sent.wait(5), self.m.runtime.app.plugins.load_errors)
+        self.assertEqual([ROOM], [r for r,t in self.receiver.messages])
+        self.assertIn("六个", self.receiver.messages[0][1])
+        self.assertEqual(1,len(self.target.inputs))
+        self.save({"persona.name":"兔子","llm.chat_max_tokens":617})
+        self.assertTrue(self.m.runtime.connected)
+        self.assertEqual(1,self.receiver.starts)
+        self.receiver.receive("@A姐\u2005还有几个", sequence=3)
+        self.assertTrue(self.receiver.sent.wait(5))
+        self.assertNotIn(PRIVATE,json.dumps(self.target.inputs[1],ensure_ascii=False))
+        self.assertIn("兔子", self.target.inputs[-1]["messages"][0]["content"])
+        self.assertEqual(617,self.target.inputs[-1]["max_tokens"])
+        self.api({"action":"stop"})
+        raw = self.m.store.database.read_bytes()
+        self.assertNotIn(PRIVATE.encode(),raw)
+        self.assertNotIn(SECRET,self.m.store.path.read_text("utf8"))
+        self.assertFalse(self.m.state()["tasks"])
+        self.start()
+        self.assertEqual(2,self.receiver.starts)
+
+    def test_elevated_access_can_be_revoked_and_secrets_are_not_forwarded(self):
+        self.configure()
+        old = self.m.store.load()
+        with self.assertRaisesRegex(ValueError,"密钥"):
+            self.save({"llm.base_url":"https://example.org"})
+        self.assertEqual(self.m.store.load(),old)
+        self.save({"wechat.owner":"","llm.api_key":""})
+        self.assertEqual(model_settings(self.m.store.path)["api_key"], SECRET)
+        self.assertFalse(self.m.store.load().get("owner_wxid"))
+        self.save({"llm.api_key": None})
+        self.assertFalse(self.m.state()["config"]["llm.api_key"])
+        with self.assertRaises(ValueError):
+            self.api(dict(action="test_model"))
+
+    def test_group_members_memory_and_stop_only_restore(self):
+        self.configure(history=True)
+        def call(action, **body):
+            return self.api({"action":action, "room":ROOM, **body})
+        aid = call("person",op="bind",wxid=FRIEND,name="松子")["id"]
+        call("person",op="alias",id=aid,alias="+大松")
+        call("person",op="creator",id=aid)
+        row, = call("people")["items"]
+        self.assertEqual(row["relation"],"创造者")
+        self.assertIn("大松", row["aliases"])
+        with self.assertRaises(ValueError):
+            self.api({"action":"people","room":OFF})
+        with self.m.runtime.knowledge(ROOM) as kb:
+            kb.add_memory(ROOM,aid,"日常","人工确认","常去海边散步",LOCAL_EDITOR)
+        item, = call("memories",query="海边")["items"]
+        call("edit_memory",id=item["id"],content="更爱爬山")
+        backup = self.api({"action":"backup"})
+        call("forget_memory",id=item["id"])
+        self.assertFalse(call("memories")["items"])
+        self.start()
+        with self.assertRaises(ValueError):
+            self.api({"action":"restore","id":backup["id"]})
+        self.api({"action":"stop"})
+        rollback = self.api({"action":"restore","id":backup["id"]})
+        self.assertEqual(call("memories")["items"][0]["content"],"更爱爬山")
+        self.api({"action":"restore","id":rollback["rollback"]})
+        self.assertFalse(call("memories")["items"])
+
+    def test_restore_without_source_and_migration_without_live_announcements(self):
+        self.configure()
+        target = self.m.directory
+        with self.m.runtime.knowledge(ROOM) as kb:
+            kb.link(ROOM,FRIEND,"测试人物",LOCAL_EDITOR,create_if_missing=True)
+        source = self.temp / "old"
+        source.mkdir()
+        database = source / "old.sqlite3"
+        database.write_bytes(self.m.store.database.read_bytes())
+        bot = {"wechat_account":BOT,"backend":"native_text","maintenance":{"default_room":ROOM,
+               "announcements":[{"id":"old123","text":"曾经的公告","room":ROOM}],"startup_greeting":{"room":ROOM}},
+               "plugins":{"mention_chat":{"enabled":True}}}
+        for name, value in (("bot_config",bot),("members_config",{"database_file":"old.sqlite3","groups":{ROOM:[]}}),
+                            ("llm_config",model_settings(self.m.store.path))):
+            (source / (name+".json")).write_text(json.dumps(value),"utf8")
+        prev = self.m.store.load()
+        migrate(self.m.store,str(source),True)
+        self.assertEqual(self.m.store.load(),prev)
+        before = database.read_bytes()
+        with patch("ajie.transfer.find_media",return_value={}):
+            result = migrate(self.m.store,str(source),False)
+        self.assertEqual(result["before"],result["after"])
+        self.assertEqual(before,database.read_bytes())
+        self.assertFalse(self.m.store.load()["maintenance"].get("announcements"))
+        self.assertFalse(self.receiver.messages)
+        restore(self.m.store,result["rollback"])
+        self.assertEqual(model_settings(self.m.store.path)["api_key"],SECRET)
+
+    def test_avatar_and_export_leave_personal_content_in_profile(self):
+        self.configure()
+        stream = BytesIO()
+        Image.new("RGB",(50,50),"#f94632").save(stream,format="PNG")
+        data = "data:image/png;base64,"+base64.b64encode(stream.getvalue()).decode()
+        self.api(dict(action="avatar",data=data))
+        self.assertTrue(self.m.state()["avatar"].startswith("data:image/png"))
+        self.api(dict(action="avatar",data=""))
+        self.assertFalse(self.m.state()["avatar"])
+        file = Path(self.api({"action":"export_diagnostics"})["path"])
+        with zipfile.ZipFile(file) as backup:
+            raw = b"".join(backup.read(x) for x in backup.namelist())
+            for marker in (SECRET, OWNER, BOT, ROOM, "小剧场", self.temp.name):
+                self.assertNotIn(marker.encode(), raw)
+
+    def test_learning_progress_keeps_failed_batch_and_clears_on_success(self):
+        self.configure(history=True)
+        with self.m.runtime.knowledge(ROOM) as kb:
+            kb.members.record(Message("一次",ROOM,sender_id=FRIEND,is_group=True,session_id="test",sequence=1))
+            kb.learning.record_error(ROOM,"LLMTimeoutError")
+            kb.learning.record_error(ROOM,"LLMTimeoutError")
+            rows = kb.batch(ROOM)
+            state = self.m.state()["learning"]
+            self.assertEqual((state["pending"],state["failures"]),(1,2))
+            kb.advance(ROOM,rows[0]["id"])
+            self.assertFalse(kb.batch(ROOM))
+            state = self.m.state()["learning"]
+            self.assertEqual((state["pending"],state["failures"]),(0,0))
+            self.assertTrue(state["last_success"])
+
+    def test_background_feature_reload_honors_empty_filtered_rooms(self):
+        self.configure(history=True)
+        self.start()
+        def plugin(name,op,**args):
+            return self.api(dict(action="plugin",name=name,op=op,**args))
+        app = self.m.runtime.app
+        self.save({"memory.enabled":True})
+        self.assertTrue(app.memory_worker.thread.is_alive())
+        plugin("memory_learning","save",exclude_rooms=[ROOM])
+        self.assertIsNone(app.memory_worker)
+        plugin("memory_learning","save",exclude_rooms=[])
+        self.assertEqual(app.memory_worker.enabled_rooms,{ROOM})
+        plugin("memory_learning","disable")
+        self.assertIsNone(app.memory_worker)
+        self.assertFalse(self.m.store.load()["memory"]["enabled"])
+        plugin("scheduled_chat","enable")
+        self.assertIsNotNone(app.hourly_scheduler)
+        self.save({"hourly_chat.enabled":False})
+        self.assertIsNone(app.hourly_scheduler)
+        self.assertTrue(self.receiver.connected.is_set())
+        self.assertEqual(self.target.inputs,[])
+
+    def test_tasks_report_backend_confirmation_and_export_no_messages(self):
+        self.configure(history=True)
+        self.start()
+        self.receiver.receive("@A姐\u2005/人格", sequence=1)
+        self.assertTrue(self.receiver.sent.wait(3))
+        self.assertEqual(self.receiver.messages[0][1], "A 姐")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            state = self.m.state()
+            if state["metrics"]["paired"]:
+                break
+            time.sleep(0.05)
+        self.assertEqual(state["metrics"]["paired"], 1, (state["tasks"],state["metrics"]["notice"]))
+        self.assertIsNotNone(state["metrics"]["p50_ms"])
+        task = self.api(dict(action="task", id=state["tasks"][0]["id"]))
+        self.assertTrue(any("后台已提交" in e["message"] for e in task["events"]))
+        self.assertNotIn(OWNER,json.dumps(task))
+        self.assertEqual(self.target.inputs,[])

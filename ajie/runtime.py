@@ -1,0 +1,219 @@
+"""桌面宿主掌管一个账号。停机时管理台仅检查清单，不运行任何插件。"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime
+import logging
+from pathlib import Path
+import threading
+
+from wxbot_framework import diagnostics as diag
+from wxbot_framework.app.bootstrap import open_knowledge
+from wxbot_framework.app.checks import check_runtime, check_plugins
+from wxbot_framework.app.runtime import BotApplication
+from wxbot_framework.feature_config import feature_options
+from wxbot_framework.integrations.wechat import TEXT_CAPABILITIES
+from wxbot_framework.messaging.pacing import TextSendDelay
+from wxbot_framework.plugin_engine.manager import PluginManager
+from . import VERSION
+from .fields import FIELDS
+from .settings import BACKGROUND, read_field, require_account, require_model
+
+ROOT = Path(__file__).resolve().parents[1]
+LOG = logging.getLogger("Ajie")
+MEDIA_PROVIDERS = {"media.asr": "media.asr", "media.songs": "media.song", "media.voice": "media.voice"}
+
+
+def offline_plugins(store, root=ROOT):
+    return PluginManager(root / "plugins", store, None, TEXT_CAPABILITIES, dormant=True)
+
+
+class Runtime:
+    def __init__(self, store, *, root=ROOT, backend_factory=None):
+        self.root, self.store = Path(root), store
+        self.backend_factory = backend_factory
+        self.app = self.thread = self.started_at = None
+        self.error = ""
+        self.restart_required = False
+        self.lock = threading.RLock()
+        self._cleanup_failed = False
+
+    @property
+    def running(self):
+        return self.thread is not None and self.thread.is_alive()
+
+    @property
+    def connected(self):
+        return bool(self.running and self.app._connection_ready)
+
+    @property
+    def plugins(self):
+        if self.running:
+            return self.app.plugins
+        return offline_plugins(self.store, self.root)
+
+    def start(self):
+        with self.lock:
+            if self.running:
+                raise ValueError("机器人已在运行")
+            if self._cleanup_failed:
+                raise RuntimeError("上次退出尚未清理完成，请先重试停止")
+            data = self.store.load()
+            require_account(data)
+            if data["plugins"]["mention_chat"]["enabled"]:
+                require_model(data)
+            app = BotApplication(self.root, self.store, backend_factory=self.backend_factory)
+            try:
+                check_runtime(app, self.store, data)
+                check_plugins(app, self.store, data, app.plugins.discover())
+            except Exception:
+                app.members.close()
+                raise
+            self.app = app
+            app.settings_changed = lambda section, changes: self.save(
+                self.store.load()["revision"], {f"{section}.{k}": v for k, v in changes.items()})
+            self.restart_required = False
+            self.started_at = datetime.now().astimezone().isoformat(timespec="seconds")
+            self.error = ""
+            logging.getLogger().setLevel(data["log_level"])
+            self.thread = threading.Thread(target=self._run, name="AjieRuntime", daemon=True)
+            self.thread.start()
+            if not app.ready_event.wait(30):
+                app.stop_event.set()
+                raise RuntimeError("启动等待超时，正在停止机器人，请查看本机日志")
+            if self.error:
+                raise RuntimeError(self.error)
+
+    def _run(self):
+        app = self.app
+        logs = app.config["logs"]
+        try:
+            if logs["trace"] and app.members.history_enabled and not app.members.daily_clear:
+                diag.install(self.store.path.parent / ".runtime" / "local-trace", build=VERSION,
+                             policy_file=self.store.path, retention_seconds=logs["retention_days"] * 86400)
+            app.run()
+        except Exception as problem:
+            self.error = f"机器人运行异常（{type(problem).__name__}），请查看本机任务记录"
+            self._cleanup_failed = not app.members.database.closed
+            LOG.error(self.error)
+        finally:
+            diag.uninstall()
+            self.started_at = None
+            app.ready_event.set()
+
+    def stop(self):
+        with self.lock:
+            if self.running:
+                self.app.stop_event.set()
+                self.thread.join(timeout=30)
+                if self.running:
+                    raise RuntimeError("正在等待任务收尾，请稍后重试停止")
+            if self._cleanup_failed:
+                self.app.stop()
+                self._cleanup_failed = False
+            self.restart_required = False
+            self.app = self.thread = None
+            self.started_at = None
+
+    def restart(self):
+        with self.lock:
+            self.stop()
+            self.start()
+
+    def reconnect(self):
+        if not self.running:
+            raise ValueError("请先启动机器人")
+        self.app.commands.put("reconnect")
+
+    def ensure_stopped(self):
+        if self.running or self._cleanup_failed:
+            raise ValueError("请先停止机器人，等待正在运行的任务结束")
+
+    @contextmanager
+    def knowledge(self, room):
+        with self.lock:
+            if self.running:
+                if room not in self.app.members.groups:
+                    raise ValueError("当前实例未启用这个群")
+                yield self.app.knowledge
+                return
+            self.ensure_stopped()
+            data = self.store.load()
+            require_account(data)
+            if room not in data["groups"]:
+                raise ValueError("当前实例未启用这个群")
+            members, knowledge = open_knowledge(data, self.store.path.parent, seed=False)
+            try:
+                yield knowledge
+            finally:
+                members.close()
+
+    def save(self, revision, changes, groups=None):
+        with self.lock:
+            if not self.running:
+                return self.store.apply(revision, changes, groups)
+            app = self.app
+            # 管理命令与界面遵循相同的加锁次序。新设置不跨过进行中的插件调用。
+            with app.plugins._changes, app._background_lock, self.store._write_lock:
+                old = self.store.load()
+                data = self.store.prepare(revision, changes, groups)
+                changed = {k for k in changes if read_field(data, k) != read_field(old, k)}
+                scope_changed = data["groups"] != old["groups"]
+                if scope_changed or changed & {"wechat.account", "wechat.owner", "members.history_enabled",
+                                               "members.daily_clear"}:
+                    raise ValueError("更换账号、群收发范围或记录权限前，请先停止机器人")
+                if not changed and data == old:
+                    return old
+                reloads = {k.split(".")[0] for k in changed if FIELDS[k]["apply"] == "reload"}
+                restarted = {k for k in changed if FIELDS[k]["apply"] == "restart"}
+                if "llm" in reloads and data["plugins"]["mention_chat"]["enabled"]:
+                    require_model(data)
+                targets = []
+                if reloads & {"llm", "media"}:
+                    specs = app.plugins.discover()
+                    media = {MEDIA_PROVIDERS[k] for k in changed if k in MEDIA_PROVIDERS}
+                    for row in app.plugins.status():
+                        name = row["name"]
+                        spec = specs.get(name)
+                        if not spec or not row["enabled"] or name in BACKGROUND:
+                            continue
+                        consumes_media = "chat.mention" in spec.provides and "media" in reloads
+                        if not (media.intersection(spec.provides) or consumes_media
+                                or "llm" in reloads and "llm" in spec.services):
+                            continue
+                        if row["busy"]:
+                            raise ValueError(f"{name} 正在处理任务，请稍后保存")
+                        targets.append(name)
+                    targets.sort(key=lambda name: name == "mention_chat")
+                    if "voice_reply" in targets and "mention_chat" in targets:
+                        # 音色插件切换时，宿主会同步重载已启用的对话实例。
+                        if "mention_chat" in app.plugins.records:
+                            targets.remove("mention_chat")
+                saved = self.store.save(data)
+                try:
+                    self._refresh(saved, reloads, targets)
+                except Exception:
+                    restored = self.store.save(old)
+                    self._refresh(restored, reloads, [n for n in targets if n in app.plugins.records])
+                    raise
+                if restarted:
+                    self.restart_required = True
+                return saved
+
+    def _refresh(self, data, reloads, targets):
+        app = self.app
+        app.members.persona = data["persona"]
+        app.service.text_delay = TextSendDelay.from_config(data["text_send_delay"])
+        logging.getLogger().setLevel(data["log_level"])
+        for name in ("memory", "hourly_chat", "persona", "media", "text_send_delay", "llm", "log_level"):
+            app.config[name] = data[name]
+        for name in targets:
+            row = app.plugins.reload(name)[0]
+            if not row["ok"]:
+                raise ValueError(row["error"] or f"{name} 重载失败")
+        for name, section in BACKGROUND.items():
+            if section in reloads or ("llm" in reloads and data[section]["enabled"]):
+                row = app.plugins.reload(name)[0]
+                if not row["ok"]:
+                    raise ValueError(row["error"])
+        app.memory_options, app.hourly_options = feature_options(app.config)

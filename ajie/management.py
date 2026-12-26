@@ -1,0 +1,225 @@
+"""桌面程序和本机网页共用管理接口。"""
+from __future__ import annotations
+
+import sqlite3
+import time
+
+from wxbot_framework.conversation.dialogue import CHAT_STYLE_PROMPT
+from wxbot_framework.conversation.personality import PersonalityLLM, PersonalityState
+from wxbot_framework.diagnostics.dashboard import overview, task_detail
+from wxbot_framework.integrations.llm import LLMClient, LLMError
+from wxbot_framework.storage.diagnostic_sqlite import diagnostic_reader
+from . import VERSION, assets, community, extensions, transfer
+from .fields import FIELDS
+from .logbook import Logbook
+from .runtime import Runtime
+from .settings import Settings, public_settings, groups_view, require_model
+
+THEMES = ("system", "light", "dark")
+EVENTS = {
+    "start": "启动机器人", "stop": "停止机器人", "restart": "重启机器人", "reconnect": "重连微信",
+    "save": "更新设置", "plugin": "变更插件", "install": "安装本地插件", "chat": "本机试聊",
+    "test_model": "测试模型", "avatar": "更新头像", "backup": "备份实例", "restore": "恢复备份",
+    "migrate": "迁移数据", "learn": "请求后台学习", "person": "维护人物", "cancel": "取消任务",
+    "forget_memory": "停用记忆", "edit_memory": "修订记忆", "persona_import": "导入人格",
+    "persona_export": "导出人格", "export_diagnostics": "导出诊断包",
+}
+
+
+class Management:
+    def __init__(self, directory, **runtime_options):
+        self.store = Settings(directory)
+        self.directory = self.store.path.parent
+        self.theme_file = self.directory / "theme.txt"
+        self.theme = self.theme_file.read_text(encoding="utf-8").strip() if self.theme_file.exists() else "system"
+        if self.theme not in THEMES:
+            self.theme = "system"
+        self.runtime = Runtime(self.store, **runtime_options)
+        data = self.store.load()
+        self.log = Logbook(self.directory, data["logs"]["retention_days"], data["log_level"])
+        self.log.write(f"管理台已就绪 · {VERSION}")
+        self._last_connection = False
+
+    def close(self):
+        self.runtime.stop()
+        self.log.write("管理台已关闭")
+
+    def _learning(self, data, groups):
+        worker = self.runtime.app.memory_worker if self.runtime.running else None
+        if self.store.database.is_file() and data.get("wechat_account"):
+            try:
+                with diagnostic_reader(self.store.database) as db:
+                    result = community.learning_status(db, data, worker)
+                    for group in groups:
+                        n, = db.execute("SELECT count(*) FROM room_members WHERE account=? AND room=?",
+                                        (data["wechat_account"], group["id"])).fetchone()
+                        group["members"] = max(n, group["members"])
+                    return result
+            except sqlite3.Error:
+                result = community.learning_status(None, data, worker)
+                result["error"] = "暂时读取不到学习进度"
+                return result
+        return community.learning_status(None, data, worker)
+
+    def state(self):
+        rt = self.runtime
+        with rt.lock:
+            data = self.store.load()
+            groups = groups_view(data)
+            metrics, tasks = overview(self.store, data, extensions.cancellable_tasks(rt))
+            if self._last_connection != rt.connected:
+                self._last_connection = rt.connected
+                self.log.write("微信已连接" if rt.connected else "微信连接已断开")
+            error = rt.error
+            if rt.running and rt.app._last_connection_error and not rt.connected:
+                error = "等待微信连接，请检查客户端版本与账号。程序会按设定间隔重试。"
+            return {
+                "version": VERSION, "configured": bool(data.get("wechat_account") or data["llm"].get("api_key")),
+                "revision": data["revision"], "running": rt.running, "connected": rt.connected,
+                "mode": "offline" if rt.backend_factory else "wechat",
+                "account": data.get("wechat_account", ""), "started_at": rt.started_at, "error": error,
+                "avatar": assets.avatar(self.directory), "data_dir": str(self.directory), "theme": self.theme,
+                "config": public_settings(data), "fields": list(FIELDS.values()), "groups": groups,
+                "plugins": extensions.present_plugins(rt.plugins), "tasks": tasks, "logs": self.log.tail(),
+                "metrics": metrics, "learning": self._learning(data, groups),
+                "backups": transfer.read_backups(self.directory), "restart_required": rt.restart_required,
+            }
+
+    def _model(self, body):
+        data = self.store.load()
+        require_model(data)
+        client = LLMClient.from_file(self.store.path)
+        text, history = body.get("text"), body.get("history", [])
+        trial = body["action"] == "chat"
+        if trial and (not isinstance(text, str) or not text.strip() or len(text) > 12000):
+            raise ValueError("请输入 1 到 12000 字的试聊内容")
+        if not isinstance(history, list) or len(history) > 100 or any(
+                not isinstance(m, dict) or m.get("role") not in ("assistant", "user") or
+                not isinstance(m.get("content"), str) for m in history):
+            raise ValueError("试聊上下文格式不正确或过长")
+        start = time.perf_counter()
+        try:
+            if trial:
+                state = PersonalityState("preview", **data["persona"])
+                author = PersonalityLLM(client, state, current=lambda: True, for_reply=True)
+                reply = author.complete_text(CHAT_STYLE_PROMPT, text, history=history[-30:])
+            else:
+                reply = client.complete_text("连接检查，只需答一个词。", "请答正常。", max_tokens=128)
+            if not reply or not reply.strip():
+                raise ValueError("接口已响应，但没有返回正文")
+        except LLMError as problem:
+            raise ValueError(f"模型没有完成回复（{type(problem).__name__}），请检查接口和路由") from None
+        result = {"model": client.model, "latency_ms": round((time.perf_counter() - start) * 1000)}
+        if trial:
+            result["reply"] = reply
+        else:
+            result["message"] = "模型已返回正文"
+        return result
+
+    def _find_task(self, ident):
+        data = self.store.load()
+        _, tasks = overview(self.store, data, extensions.cancellable_tasks(self.runtime))
+        for item in tasks:
+            if item["id"] == ident:
+                return task_detail(self.store, data, item)
+        raise ValueError("当前群没有这条可查看的任务")
+
+    def _export(self):
+        state = self.state()
+        data, tasks = self.store.load(), []
+        for item in state["tasks"]:
+            task = {k: v for k, v in item.items() if k != "room"}
+            try:
+                details = task_detail(self.store, data, item)
+                task.update(events=details["events"], truncated=details["truncated"])
+            except ValueError:
+                task.update(events=[], truncated=True)
+            tasks.append(task)
+        return self.log.export(state, tasks)
+
+    def action(self, body):
+        if not isinstance(body, dict) or not isinstance(body.get("action"), str):
+            raise ValueError("请选择操作")
+        action = body["action"]
+        try:
+            result = self._dispatch(action, body)
+        except Exception as exc:
+            if action in EVENTS:
+                self.log.write(f"{EVENTS[action]}失败（{type(exc).__name__}）", "ERROR")
+            raise
+        if action in EVENTS:
+            self.log.write(EVENTS[action] + ("预览完成" if body.get("preview") else "完成"))
+        return result
+
+    def _dispatch(self, action, body):
+        rt = self.runtime
+        if action == "theme":
+            theme = body.get("theme")
+            if theme not in THEMES:
+                raise ValueError("请选择跟随系统、浅色或深色")
+            with rt.lock:
+                temp = self.theme_file.with_suffix(".tmp")
+                temp.write_text(theme, encoding="utf-8")
+                temp.replace(self.theme_file)
+                self.theme = theme
+            return {"theme": theme}
+        if action in ("chat", "test_model"):
+            return self._model(body)
+        if action in ("start", "stop", "restart", "reconnect"):
+            getattr(rt, action)()
+            return {"message": {"start": "已启动，正在连接微信", "stop": "机器人已停止",
+                                "restart": "机器人已重新启动", "reconnect": "已请求重连"}[action]}
+        if action == "save":
+            saved = rt.save(body.get("revision"), body.get("changes", {}), body.get("groups"))
+            self.log.configure(saved)
+            return {"message": "已保存，部分设置需要重启" if rt.restart_required else "设置已保存",
+                    "revision": saved["revision"]}
+        if action in ("plugin", "install"):
+            return extensions.operate(rt, action, body)
+        if action in ("people", "person", "memories", "edit_memory", "forget_memory"):
+            return community.operate(rt, action, body)
+        if action == "learn":
+            if not rt.running or not rt.app.memory_worker:
+                raise ValueError("请先启动机器人并启用后台学习")
+            rt.app.memory_worker.request_immediate()
+            return {"message": "已请求处理积压，完成后会更新各群进度"}
+        if action == "task":
+            return self._find_task(body.get("id"))
+        if action == "cancel":
+            ident = body.get("id")
+            provider = extensions.cancellable_tasks(rt).get(ident)
+            if not provider or not provider.cancel_task(ident):
+                raise ValueError("这条任务已经结束或已进入交付阶段")
+            return {"message": "已取消这条回复"}
+        if action == "media":
+            return assets.media(self.store.load(), self.directory)
+        if action == "avatar":
+            with rt.lock:
+                assets.set_avatar(self.directory, body.get("data"))
+            return {"message": "已更新本机管理台头像"}
+        if action == "persona_export":
+            return {"persona": self.store.load()["persona"]}
+        if action == "persona_import":
+            persona = body.get("persona")
+            if not isinstance(persona, dict) or set(persona) != {"name", "voice", "prompt"}:
+                raise ValueError("人格包应包含名字、默认音色和人格设定")
+            rt.save(body.get("revision"), {f"persona.{k}": v for k, v in persona.items()})
+            return {"message": "已导入人格设置"}
+        if action == "export_diagnostics":
+            return self._export()
+        if action == "backup":
+            with rt.lock:
+                info = transfer.backup(self.store)
+            return {"id": info["id"], "message": "已创建本机备份"}
+        if action in ("restore", "migrate"):
+            with rt.lock:
+                if action == "restore" or body.get("preview") is not True:
+                    rt.ensure_stopped()
+                if action == "restore":
+                    result = transfer.restore(self.store, body.get("id"))
+                else:
+                    result = transfer.migrate(self.store, body.get("path"), body.get("preview"))
+                if action == "restore" or body.get("preview") is not True:
+                    self.log.configure(self.store.load())
+                return result
+        raise ValueError("此操作不可用")

@@ -80,6 +80,13 @@ const subtitle = computed(() => {
         </dl>
         <div class="stack compact">
           <small>已配对 {{ metrics.paired }} 条 · 未配对 {{ metrics.unpaired }} 条 · 进度提示 {{ metrics.progress }} 条</small>
+          <small v-if="metrics.p95_ms != null">95% 的可计时首答用时在 {{ duration(metrics.p95_ms) }} 以内。</small>
+          <small v-if="metrics.partial || metrics.status || metrics.repeat">
+            部分交付 {{ metrics.partial }} 次 · 状态说明 {{ metrics.status }} 条 · 自动加一 {{ metrics.repeat }} 条
+          </small>
+          <small v-if="metrics.unknown || metrics.untimed || metrics.usage_missing">
+            待核对 {{ metrics.unknown }} 条 · 缺耗时 {{ metrics.untimed }} 条 · 缺用量 {{ metrics.usage_missing }} 次
+          </small>
           <small>{{ metrics.source }}。进度提示和收件方微信收到时间另计。</small>
         </div>
         <Trend/>

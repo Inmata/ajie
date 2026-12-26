@@ -1,0 +1,306 @@
+"""只在副本升级数据。旧配置和 SQLite 库均以只读方式打开。"""
+from __future__ import annotations
+
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+import json
+import os
+import re
+import shutil
+import sqlite3
+import tempfile
+import uuid
+
+from wxbot_framework.app.bootstrap import open_knowledge
+from wxbot_framework.config import ConfigStore
+from wxbot_framework.settings_file import protect
+from wxbot_framework.storage.diagnostic_sqlite import diagnostic_reader
+from . import VERSION
+from .settings import CONFIG, HISTORY_PLUGINS, Settings, defaults, update_groups
+
+PORTABLE = (CONFIG, "avatar.png", "data", "local_plugins", "plugin_data", "resources")
+DB_FILE = Path("data/chat.sqlite3")
+BACKUP_NAME = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}\Z")
+TABLES = ("messages", "people", "knowledge_entities", "knowledge_items", "knowledge_edits", "memory_cursors",
+          "persona_versions", "room_personalities", "room_members", "outbound_attempts")
+
+
+def read_json(path):
+    value = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(value, dict):
+        raise ValueError(f"{path.name} 需要是配置对象")
+    return value
+
+
+def counts(db):
+    actual = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    return {name: db.execute(f"SELECT count(*) FROM {name}").fetchone()[0] for name in TABLES if name in actual}
+
+
+def snapshot_database(source, dest):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with diagnostic_reader(source) as original, closing(sqlite3.connect(dest)) as output:
+        original.backup(output, pages=256, sleep=0.02)
+        if output.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise ValueError("数据副本未通过完整性检查，已保留当前实例")
+        return counts(output)
+
+
+def copy_payload(source, dest):
+    dest.mkdir(exist_ok=True, parents=True)
+    for name in PORTABLE:
+        path = source / name
+        if not path.exists():
+            continue
+        if path.is_file():
+            shutil.copy2(path, dest / name)
+        else:
+            def without_journal(directory, filenames):
+                if Path(directory) == source / "data":
+                    return [n for n in filenames if n == "chat.sqlite3" or n.startswith("chat.sqlite3-")]
+                return []
+            shutil.copytree(path, dest / name, ignore=without_journal)
+    if (source / DB_FILE).is_file():
+        return snapshot_database(source / DB_FILE, dest / DB_FILE)
+    return {}
+
+
+def read_backups(directory):
+    folder = directory / "backups"
+    result = []
+    if folder.is_dir():
+        for path in sorted(folder.iterdir(), reverse=True):
+            if not BACKUP_NAME.fullmatch(path.name):
+                continue
+            try:
+                info = read_json(path / "backup.json")
+                result.append({"id": path.name, "time": info["time"], "size": info["size"]})
+            except (OSError, KeyError, ValueError):
+                continue
+    return result
+
+
+def backup(store, reason="manual"):
+    root = store.path.parent
+    now = datetime.now().astimezone()
+    name = now.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8]
+    base = root / "backups"
+    base.mkdir(exist_ok=True)
+    with store._write_lock, tempfile.TemporaryDirectory(dir=base, prefix=".backup-") as temporary:
+        stage = Path(temporary) / name
+        totals = copy_payload(root, stage)
+        size = sum(x.stat().st_size for x in stage.rglob("*") if x.is_file())
+        info = {"time": now.isoformat(timespec="seconds"), "size": size, "id": name,
+                "version": VERSION, "reason": reason, "counts": totals}
+        (stage / "backup.json").write_text(json.dumps(info, ensure_ascii=False), "utf8")
+        stage.replace(base / name)
+    return info
+
+
+def preflight_copy(stage):
+    store = Settings(stage)
+    data = store.load()
+    if data.get("wechat_account") and data["groups"]:
+        members, _ = open_knowledge(data, stage, seed=False)
+        try:
+            db = members.connection()
+            if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("升级后的副本未通过完整性检查")
+            return counts(db)
+        finally:
+            members.close()
+    return {}
+
+
+def activate(store, stage, *, reason):
+    root = store.path.parent
+    staged = Settings(stage)
+    data = staged.load()
+    staged.save(data)
+    saved = backup(store, reason)
+    # 切换时旧实例的每个目录先保留在同一卷内，任一步出错就原地还原。
+    previous = stage.parent / "previous"
+    previous.mkdir()
+    moved, installed = [], []
+    try:
+        for name in PORTABLE:
+            if (root / name).exists():
+                (root / name).replace(previous / name)
+                moved.append(name)
+            if (stage / name).exists():
+                (stage / name).replace(root / name)
+                installed.append(name)
+    except OSError:
+        for name in reversed(installed):
+            (root / name).replace(stage / name)
+        for name in reversed(moved):
+            (previous / name).replace(root / name)
+        raise
+    return saved["id"]
+
+
+def restore(store, ident):
+    if not isinstance(ident, str) or not BACKUP_NAME.fullmatch(ident):
+        raise ValueError("请从本机备份列表选择一份备份")
+    root = store.path.parent
+    source = root / "backups" / ident
+    info = read_json(source / "backup.json")
+    if info.get("id") != ident or not (source / CONFIG).is_file():
+        raise ValueError("备份缺少配置或来源不符")
+    with store._write_lock, tempfile.TemporaryDirectory(dir=root, prefix=".restore-") as temp:
+        stage = Path(temp) / "incoming"
+        totals = copy_payload(source, stage)
+        if info["counts"] != totals:
+            raise ValueError("库内记录数与备份时不符，已保留原数据")
+        if totals:
+            preflight_copy(stage)
+        rollback = activate(store, stage, reason="before_restore")
+    return {"message": "已恢复。恢复前的数据已另行备份", "rollback": rollback}
+
+
+def source_path(root, filename):
+    path = (root / filename).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError("资料位于旧目录之外，请使用包含这份资料的完整副本")
+    return path
+
+
+def find_media(source):
+    paths = {"images": source / ".runtime/群友照片", "voice": source / ".runtime/voice-xuanshen",
+             "asr": source / ".runtime/voice-asr", "songs": source / ".runtime/星瞳点歌库"}
+    # 旧版个人曲库使用当前用户的下载目录。只在本机真实存放曲库时记录其路径。
+    legacy = Path.home() / "Downloads/星瞳点歌库"
+    if not paths["songs"].is_dir() and (legacy / "曲库.json").is_file():
+        paths["songs"] = legacy
+    return {k: str(path) for k, path in paths.items() if path.is_dir()}
+
+
+def convert_legacy(root):
+    old = ConfigStore(root / "bot_config.json").load()
+    members = read_json(source_path(root, old.get("members_config_file") or "members_config.json"))
+    llm = read_json(source_path(root, old.get("llm_config_file", "llm_config.json")))
+    if old.get("backend", "native_text") != "native_text" or not old.get("wechat_account"):
+        raise ValueError("请选择固定账号的群聊机器人配置目录")
+    data = defaults()
+    for key in ("wechat_account", "reconnect_seconds", "plugin_queue_size", "display_timezone", "log_level"):
+        if key in old:
+            data[key] = old[key]
+    for key in ("history_enabled", "daily_clear", "owner_wxid", "groups"):
+        if key in members:
+            data[key] = members[key]
+    allowed = set(old.get("chat_allowlist") or data["groups"])
+    update_groups(data, [{"id": room, "enabled": room in allowed} for room in data["groups"]])
+    for key in ("memory", "hourly_chat", "text_send_delay"):
+        data[key].update(old.get(key, {}))
+    data["memory"].pop("seed_file", None)
+    maintenance = old.get("maintenance", {})
+    if maintenance.get("default_room") in data["groups"]:
+        data["maintenance"]["default_room"] = maintenance["default_room"]
+    for key in ("reasoning_effort", "chat_reasoning_effort"):
+        data["llm"].pop(key, None)
+    for key in ("chat_timeout_seconds", "chat_max_tokens", "detail_max_tokens"):
+        if key not in llm:
+            llm[key] = llm.get("timeout_seconds", 20) if key == "chat_timeout_seconds" else llm.get(
+                "chat_max_tokens", llm.get("max_tokens", 512))
+    for key, value in llm.items():
+        if key in ("jev", "magpie_tools"):
+            data["llm"][key].update(value)
+        else:
+            data["llm"][key] = value
+    for section in (data["llm"], data["llm"]["jev"]):
+        if section.get("api_key"):
+            section["api_key"] = protect(section["api_key"])
+    media = find_media(root)
+    data["media"].update(media)
+    removed = {"personality", "member_identity", "chat_records", "echo", "id_responder"}
+    ignored = []
+    for name, options in old.get("plugins", {}).items():
+        if name in removed:
+            continue
+        if name not in data["plugins"] and name != "stickers":
+            ignored.append(name)
+            continue
+        data["plugins"][name] = options
+    if "stickers" not in data["plugins"]:
+        data["plugins"]["stickers"] = {"enabled": True}
+    features = data["plugins"]
+    use_tools = features["mention_chat"].get("tools", {}).pop("enabled", True)
+    proactive = features["proactive_chat"]
+    legacy_rooms = proactive.pop("rooms", [])
+    if legacy_rooms:
+        allowed = proactive.get("include_rooms") or legacy_rooms
+        proactive["include_rooms"] = [room for room in legacy_rooms if room in allowed]
+        if not proactive["include_rooms"]:
+            proactive["enabled"] = False
+    if data["history_enabled"]:
+        for name in ("vision", "web_search", "image_generation", "cold_reply", "memory_recall", "voice_reply",
+                     "voice_recognition", "song_request"):
+            enabled = features["mention_chat"].get("enabled", True)
+            if name in {"vision", "web_search"}:
+                enabled = enabled and use_tools
+            if name in {"voice_recognition", "song_request"}:
+                enabled = enabled and ("asr" if name == "voice_recognition" else "songs") in media
+            features[name] = {"enabled": enabled}
+        repeat_keys = ("enabled", "include_rooms", "exclude_rooms", "quiet_seconds", "max_wait_seconds",
+                       "start_hour", "end_hour", "mention_aliases")
+        features["repeat"] = {key: proactive[key] for key in repeat_keys if key in proactive}
+    else:
+        for key in HISTORY_PLUGINS:
+            features.setdefault(key, {})["enabled"] = False
+    if not data["history_enabled"] or data["daily_clear"]:
+        data["memory"]["enabled"] = data["hourly_chat"]["enabled"] = False
+    database = source_path(root, members.get("database_file", ".runtime/member_data.sqlite3"))
+    notices = maintenance.get("announcements", [])
+    details = [f"已启用 {len(data['groups'])} 个群，另有 {len(data['inactive_groups'])} 个停用群",
+               f"历史公告 {len(notices)} 条和启动问候不会重发", "保留原模型与推理档位，密钥使用当前 Windows 账号保存",
+               f"复用 {len(media)} 个本机媒体目录的路径，未复制外部模型和素材"]
+    if ignored:
+        details.append("以下额外插件需自行审查后安装 " + "、".join(ignored))
+    return data, database, details
+
+
+def migrate(store, source, preview):
+    if not isinstance(source, str) or not source.strip() or not Path(source).is_absolute():
+        raise ValueError("请填写旧 helper 根目录的完整路径")
+    if type(preview) is not bool:
+        raise ValueError("请选择先预览或应用迁移")
+    root, target = Path(source).resolve(), store.path.parent
+    if target.is_relative_to(root) or root.is_relative_to(target):
+        raise ValueError("新旧目录必须相互独立")
+    data, db_path, details = convert_legacy(root)
+    store.validate(data)
+    if db_path.is_file():
+        with diagnostic_reader(db_path) as db:
+            before = counts(db)
+        if "messages" not in before:
+            raise ValueError("未找到聊天表，当前数据库格式不匹配")
+        details.append(f"聊天 {before.get('messages', 0)} 条，人物及群档案 {before.get('knowledge_entities', 0)} 份，记忆 {before.get('knowledge_items', 0)} 条")
+    else:
+        details.append("未找到原聊天库，将只迁移配置")
+    if preview:
+        return {"message": "预览完成，原目录只读", "details": details}
+    with store._write_lock, tempfile.TemporaryDirectory(dir=target, prefix=".migrate-") as temp:
+        stage = Path(temp) / "incoming"
+        staged = Settings(stage)
+        staged.save(data)
+        original = snapshot_database(db_path, stage / DB_FILE) if db_path.is_file() else {}
+        totals = preflight_copy(stage)
+        for name, value in original.items():
+            if name in {"messages", "knowledge_items", "knowledge_entities", "people", "memory_cursors"} and totals.get(name, 0) < value:
+                raise ValueError(f"副本升级后的 {name} 记录数减少，已保留现有数据")
+        # 保留旧配置的历史发布资料，避免将它们放回发送队列。
+        resources = stage / "resources"
+        resources.mkdir(exist_ok=True)
+        old = read_json(root / "bot_config.json")
+        notices = old.get("maintenance", {})
+        (resources / "archived_notices.json").write_text(json.dumps(notices, ensure_ascii=False), encoding="utf-8")
+        for key, file in ((old.get("memory", {}).get("seed_file"), "knowledge_seed.json"),
+                          (notices.get("upgrade_file"), "applied_upgrade.json")):
+            if key:
+                resource = source_path(root, key)
+                if resource.is_file():
+                    shutil.copy2(resource, resources / file)
+        rollback = activate(store, stage, reason="before_migration")
+    return {"message": "迁移完成。请检查资料，机器人仍保持停止", "details": details,
+            "rollback": rollback, "before": original, "after": totals}
