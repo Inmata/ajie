@@ -83,6 +83,63 @@ class CurrentMessageTests(DeliveryFixture):
         self.plugin.on_message(message, self.ctx)
         wait_for(lambda: not self.plugin.has_pending_callbacks())
 
+    def test_creator_and_friend_stay_distinct_without_group_history(self):
+        from wxbot_framework.authorization import LOCAL_EDITOR
+        from wxbot_framework.memory.knowledge import KnowledgeStore
+        knowledge = KnowledgeStore(self.members)
+        room, author = self.message.chat_id, self.message.sender_id
+        self.members.set_creator(room, knowledge.link(room, author, "甲作者", LOCAL_EDITOR, create_if_missing=True))
+        self.members.set_close_friend(room, knowledge.link(room, "wxid_two", "乙好友", LOCAL_EDITOR, create_if_missing=True))
+        prompts = []
+
+        def write(system, user, **options):
+            prompts.append((system, user))
+            return "周六上午。"
+
+        self.ctx._llm.complete_text = write
+        for i, sender in enumerate((author, "wxid_two", "wxid_three"), 1):
+            self.deliver(replace(self.message, sender_id=sender, sequence=i,
+                                 data={**self.message.data, "native_message_id": str(3200 + i)}))
+        self.assertEqual(len(prompts), 3)
+        self.assertIn("当前发言人是 甲作者 本人", prompts[0][1])
+        self.assertIn("当前发言人是另一位群友", prompts[1][1])
+        self.assertIn("当前发言人是另一位群友", prompts[2][1])
+        self.assertEqual(["当前对话关系" in system for system, _ in prompts], [False, True, False])
+        self.assertEqual(len(self.calls), 3)
+        self.assertIsNone(self.members.connection().execute("SELECT 1 FROM messages LIMIT 1").fetchone())
+
+    def test_new_turn_suppresses_only_own_late_failure_notice(self):
+        self.ctx._jev = SimpleNamespace(noul=lambda *args, **kw: [.99, .01])
+        for i, sender in enumerate((self.message.sender_id, "wxid_two")):
+            self.calls.clear()
+            begun, release = Event(), Event()
+            requests = []
+
+            def write(system, user, **options):
+                requests.append(user)
+                if len(requests) == 1:
+                    self.timeout()
+                if len(requests) == 2:
+                    begun.set()
+                    release.wait(5)
+                    return "刚才那条等超时了。"
+                return "周六上午。"
+
+            self.ctx._llm.complete_text = write
+            first = replace(self.message, sequence=2*i+1, data={**self.message.data, "native_message_id": str(3300+2*i)})
+            second = replace(self.message, sequence=2*i+2, sender_id=sender, text="@机器人\u2005那周末呢",
+                             data={**self.message.data, "native_message_id": str(3301+2*i)})
+            self.plugin.on_message(first, self.ctx)
+            try:
+                self.assertTrue(begun.wait(3))
+                self.plugin.on_message(second, self.ctx)
+                wait_for(lambda: bool(self.calls))
+                self.assertEqual(self.calls, [("answer", "周六上午。")])
+            finally:
+                release.set()
+            wait_for(lambda: not self.plugin.has_pending_callbacks())
+            self.assertEqual([role for role, _ in self.calls], ["answer"] if not i else ["answer", "status"])
+
     def test_writer_and_status_timeout_close_once_without_storing_text(self):
         self.deliver(self.message)
         self.deliver(replace(self.message, sequence=2))

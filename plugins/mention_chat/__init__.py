@@ -6,6 +6,7 @@ import time
 from collections import OrderedDict
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
+from weakref import WeakValueDictionary
 
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.conversation import foreground_trace as trace
@@ -90,6 +91,7 @@ class Plugin:
         self.contextual_model = "google/gemini-decision-1"
         self.contextual_routing = False
         self.frame_cache = FrameCache()
+        self._latest_direct = WeakValueDictionary()
         self._wait = None
         self._status = None
         self._retry = OrderedDict()
@@ -437,7 +439,9 @@ class Plugin:
             number = native_key(message.data.get("native_message_id"))
             if number and not self.frame_cache.claim((self.members.account, message.chat_id, message.sender_id, number)):
                 return
-            self._schedule(turn_key(message), lambda: self._current_message(message, ctx, question, number))
+            key = turn_key(message)
+            self._latest_direct[key] = message
+            self._schedule(key, lambda: self._current_message(message, ctx, question, number))
             return
         if message.is_image:
             if not cold_at_receipt:
@@ -647,7 +651,7 @@ class Plugin:
             with guard():
                 pass
             with budget.work("写回复", budget.answer_until):
-                model = ctx.llm_for(message, personality=persona, for_reply=True)
+                model = ctx.llm_for(message, personality=persona, for_reply=True, speaker=message.sender_id)
                 answer = Dialogue(model).reply(snapshot, quote=quote, detail=wants_detail(question),
                     turn_context="本群未开启历史记录。本轮仅能读当前消息和随附的引用文字，没有查过历史或使用工具。" + missing)
             speak(answer, tier=QA, byte_budget=1023 - len(("@" + name + "\u2005\n").encode()),
@@ -663,7 +667,14 @@ class Plugin:
                 reason = timeout_reason(budget.stage)
             else:
                 reason = MODEL_ERROR_NOTICE
-            self._status.submit(message, ctx, {"结果": reason}, personality=persona, guard=guard,
+            @contextmanager
+            def failure_guard():
+                with guard():
+                    if self._latest_direct.get(turn_key(message)) is not message:
+                        raise SnapshotExpired("对方已发起新一轮提问")
+                    yield
+
+            self._status.submit(message, ctx, {"结果": reason}, personality=persona, guard=failure_guard,
                                 question="" if blocked else question, final=True, failure_notice=reason)
         finally:
             CURRENT.reset(token)
