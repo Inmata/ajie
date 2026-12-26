@@ -9,7 +9,7 @@ wait 则在 ``wait_recheck_seconds`` 后、群里仍然安静时复判一次（�
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
 from . import idiom_state
@@ -63,6 +63,10 @@ def read_options(config):
         raise ValueError("proactive_chat.mention_aliases 应为 1–24 字的字符串列表")
     values["mention_aliases"] = tuple(aliases)
     return values
+
+
+class _ExpiredRemark(Exception):
+    """排到发送时已经错过插话时间。"""
 
 
 class Participation:
@@ -246,7 +250,7 @@ class Participation:
         with self._lock:
             return self._versions.get(room, 0) != version
 
-    def _fresh_guard(self, room, version, newer, guard, *, repeat_text=""):
+    def _fresh_guard(self, room, version, newer, guard, *, deadline, repeat_text=""):
         """发送守卫：在原守卫内、原生发送前再核对一次，使判定贴近真实发送时刻。
 
         原守卫持有聊天记录锁，群消息落库也要拿这把锁：守卫内读到的记录水位之后的消息，
@@ -255,6 +259,8 @@ class Participation:
         @contextmanager
         def guarded():
             with guard():
+                if datetime.now(BEIJING) >= deadline:
+                    raise _ExpiredRemark
                 if self._superseded(room, version) or newer():
                     raise SnapshotExpired("主动发言期间群里有新消息或插件已卸载")
                 yield
@@ -321,6 +327,7 @@ class Participation:
         options = self._options_for(room)
         if not options["start_hour"] <= local.hour < options["end_hour"]:
             return False
+        deadline = local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(hours=options["end_hour"])
         refused = self.budget.check(room)
         if refused:
             ctx.logger.info("主动发言跳过：room=%s reason=%s", room, refused)
@@ -407,11 +414,12 @@ class Participation:
                 material = person_context(self.members, recall.knowledge, ctx.jev, room,
                                           (target_row if target_row is not None else rows[-1])["text"], history=rows,
                                           before_id=rows[-1]["id"] + 1) if recall else ()
-            text = generate_proactive(model, context.lines, local_time=context.local_time,
-                                      recent_bot=self._recent_bot_texts(room),
-                                      stickers=stickers,
-                                      intent=intent, target=target, callback=callback,
-                                      person_messages=material).strip()
+            line = generate_proactive(model, context.lines, local_time=context.local_time,
+                                      recent_bot=self._recent_bot_texts(room), stickers=stickers,
+                                      intent=intent, target=target, callback=callback, person_messages=material)
+            text = line.text
+            if line.until is not None:
+                deadline = min(deadline, datetime.combine(local.date(), line.until, BEIJING))
             sticker_name = text.removeprefix("表情:") if text.startswith("表情:") else ""
             sticker = stickers.get(sticker_name)
             if text.startswith("表情:") and sticker is None:
@@ -440,8 +448,11 @@ class Participation:
                 DELIVERY_PURPOSE.reset(purpose)
         try:
             gate = InterjectionGate(interjection_probe(self.members, room))
+            if datetime.now(BEIJING) >= deadline:
+                raise _ExpiredRemark
             guard = gate.wrap(self._fresh_guard(room, version, lambda: newer() or direct(),
-                                                lambda: ctx.response_guard(snapshot, persona), repeat_text=repeat_text))
+                                                lambda: ctx.response_guard(snapshot, persona),
+                                                deadline=deadline, repeat_text=repeat_text))
             if sticker is not None:
                 if ctx.reply_image(message, sticker, delivery_guard=guard):
                     self._last_sticker[room] = sticker_name
@@ -451,6 +462,10 @@ class Participation:
             else:
                 speak(text, tier=QA if repeat_text else CHAT, byte_budget=1023, interjected=gate,
                       result=result, send_at=send)
+        except _ExpiredRemark:
+            stage("delivery", "expired", count=len(result.sent))
+            ctx.logger.info("主动发言已过时：room=%s reason=expired", room)
+            return bool(result.sent)
         finally:
             # 拆分发送中途抛异常时，已发出的部分照样计入配额。
             self.budget.release(room, sent=bool(result.sent))

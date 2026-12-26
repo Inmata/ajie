@@ -44,7 +44,7 @@ class HistoryPreviewTests(TestCase):
             self.assertLessEqual(len(view), limit)
         writer = Mock()
         writer.complete_json.return_value = {"speak": True, "text": "那就好"}
-        self.assertEqual(generate_proactive(writer, context.lines), "那就好")
+        self.assertEqual(generate_proactive(writer, context.lines).text, "那就好")
         self.assertIn(conclusion, writer.complete_json.call_args.args[1])
         self.assertEqual(rows[2]["text"], long_answer)
 

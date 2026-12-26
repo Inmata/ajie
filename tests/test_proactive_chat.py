@@ -195,7 +195,7 @@ class GenerateTests(unittest.TestCase):
         return model
 
     def test_returns_text_when_speaking(self):
-        self.assertEqual(generate_proactive(self.model({"speak": True, "text": " 我在呢 "}), [(1, "P1", "在吗")]),
+        self.assertEqual(generate_proactive(self.model({"speak": True, "text": " 我在呢 "}), [(1, "P1", "在吗")]).text,
                          "我在呢")
 
     def test_retry_still_similar_gives_up_instead_of_repeating(self):
@@ -204,14 +204,26 @@ class GenerateTests(unittest.TestCase):
             with self.subTest(retry=retry):
                 model = MagicMock()
                 model.complete_json.side_effect = [{"speak": True, "text": prior}, {"speak": True, "text": retry}]
-                self.assertEqual(generate_proactive(model, [(1, "P1", "在吗")], recent_bot=(prior,)), expected)
+                self.assertEqual(generate_proactive(model, [(1, "P1", "在吗")], recent_bot=(prior,)).text, expected)
                 self.assertEqual(model.complete_json.call_count, 2)
+
+    def test_rewording_keeps_the_earlier_deadline_and_rejects_mistyped_times(self):
+        model = MagicMock()
+        previous = "记得确认取票口"
+        model.complete_json.side_effect = [{"speak": True, "text": previous, "until": "14:50"},
+                                           {"speak": True, "text": "去晚了可得排队", "until": "15:10"}]
+        line = generate_proactive(model, [(1, "P1", "几点出发")], recent_bot=(previous,))
+        self.assertEqual(line.text, "去晚了可得排队")
+        self.assertEqual(line.until.isoformat(), "14:50:00")
+        for invalid in ("25:00", "12:60", 1500):
+            writer = self.model({"speak": True, "text": "来得及", "until": invalid})
+            self.assertFalse(generate_proactive(writer, [(2, "P3", "赶得上么")]).text)
 
     def test_declines_and_rejects_bad_output(self):
         for result in ({"speak": False, "text": "不说"}, {"speak": True, "text": ""}, {"speak": True, "text": "@张三 你好"},
                        {"speak": True, "text": "长" * 61}, {"speak": "yes", "text": "嗯"}, ["bad"]):
             with self.subTest(result=result):
-                self.assertEqual(generate_proactive(self.model(result), [(1, "P1", "在吗")]), "")
+                self.assertEqual(generate_proactive(self.model(result), [(1, "P1", "在吗")]).text, "")
 
 
 class JevChoiceTests(unittest.TestCase):
@@ -432,6 +444,49 @@ class PluginTests(unittest.TestCase):
             return True
         self.ctx.reply.side_effect = reply
         return sent
+
+    def test_expired_suggestion_drops_at_send_without_using_room_quota(self):
+        local = timezone(timedelta(hours=8))
+        stamp = datetime(2026, 12, 19, 18, 59, 50, tzinfo=local)
+        self.plugin.members.recent_rows.return_value[-1].update(
+            text="七点截单啊，吃面要加啥", received_at=stamp.isoformat())
+        self.model.complete_json.return_value = {"speak": True, "text": "能让他把酱单装吗", "until": "19:00"}
+        sent = []
+
+        def late(message, text, *, delivery_guard):
+            nonlocal stamp
+            stamp += timedelta(minutes=4)
+            with delivery_guard():
+                sent.append(text)
+            return True
+
+        self.ctx.reply.side_effect = late
+        with patch("plugins._shared.participation.datetime", wraps=datetime) as clock:
+            clock.now.side_effect = lambda tz: stamp.astimezone(tz)
+            with self.assertLogs(self.ctx.logger, level="INFO") as logs:
+                self.assertFalse(self.consider())
+        self.ctx.reply.assert_called_once()
+        self.assertIn("expired", " ".join(logs.output))
+        self.assertEqual(sent, [])
+        self.assertEqual(self.plugin.budget.count(ROOM), 0)
+
+    def test_room_end_hour_also_limits_an_ordinary_draft(self):
+        stamp = datetime(2026, 12, 19, 18, 59, 59, tzinfo=timezone(timedelta(hours=8)))
+        self.plugin.options = read_options({"end_hour": 19})
+        self.plugin.members.recent_rows.return_value[-1].update(received_at=stamp.isoformat())
+
+        def delay(*args, **kwargs):
+            nonlocal stamp
+            stamp += timedelta(seconds=1)
+            return {"speak": True, "text": "来了"}
+
+        self.model.complete_json.side_effect = delay
+        with patch("plugins._shared.participation.datetime", wraps=datetime) as clock:
+            clock.now.side_effect = lambda tz: stamp.astimezone(tz)
+            self.assertFalse(self.consider())
+        self.model.complete_json.assert_called_once()
+        self.ctx.reply.assert_not_called()
+        self.assertEqual(self.plugin.budget.count(ROOM), 0)
 
     def test_message_just_before_native_send_is_refused_in_guard(self):
         sent = []

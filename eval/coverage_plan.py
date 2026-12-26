@@ -106,6 +106,8 @@ PLAN = {
     "ROOM02": Coverage(("test_proactive_chat.PluginTests.test_room02_writer_can_step_back_after_a_positive_planner_vote",),
                        "群友要求暂停及后续原话进入两段判断，写手选沉默时不发送也不占额度",
                        "真实模型能否判断谈话边界和新的邀请", True),
+    "ROOM05": link("test_proactive_chat", "PluginTests", "expired_suggestion_drops_at_send_without_using_room_quota",
+                   "截单后发送前取消，记录过期且不消耗配额", "模型是否能从真实聊天里认出临时截止时间"),
     "ACK01": notice("three_tools_address_current_request_and_never_count_progress_as_answer", "受理与实质首答分开计"),
     "ACK02": image("new_image_request_delivers_one_model_written_receipt", "生图入口只投递一次生成的接话"),
     "ACK03": notice("three_tools_address_current_request_and_never_count_progress_as_answer", "进度携带当前查询对象"),
