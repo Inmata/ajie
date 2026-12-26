@@ -4,5 +4,7 @@ from __future__ import annotations
 from .messaging.delivery import LegacyService, ServiceFacade
 from .messaging.message import CapabilityError, Message
 from .plugin_engine.context import PluginContext
+from .plugin_engine.manifest import PluginSpec, option_schema, validate_options
 
-__all__ = ["Message", "PluginContext", "CapabilityError", "ServiceFacade", "LegacyService"]
+__all__ = ["Message", "PluginContext", "CapabilityError", "ServiceFacade", "LegacyService",
+           "PluginSpec", "option_schema", "validate_options"]

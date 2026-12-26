@@ -1,15 +1,12 @@
-"""插件清单解析与贡献元数据；不依赖运行时、具体插件或应用层。
-
-清单新增可选的 ``services`` / ``optional_services`` 声明，与后端 ``requires``
-能力分开：旧清单缺少声明时按“需求未知”处理，仍可正常加载。
-"""
+"""插件清单、依赖及贡献元数据。发现阶段不执行插件代码。"""
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..config import validate_name
+from .options import option_schema, read_options, validate_options
 
 CONTRIBUTOR_FALLBACK = "Inmata"
 
@@ -26,17 +23,32 @@ class PluginSpec:
     contributors: tuple = ()
     services: frozenset = frozenset()
     optional_services: frozenset = frozenset()
+    source: str = "official"
+    version: str = ""
+    default_enabled: bool = True
+    dependencies: frozenset = frozenset()
+    provides: frozenset = frozenset()
+    options: dict = field(default_factory=dict)
+    declares_options: bool = False
+    commands: dict = field(default_factory=dict)
+    admin_commands: dict = field(default_factory=dict)
 
 
-def _string_list(manifest, key, *, required=False):
-    if key not in manifest:
-        return None
-    value = manifest[key]
-    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+def _string_list(manifest, key):
+    value = manifest.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
         raise ValueError(f"plugin.json 的 {key} 应为字符串数组")
-    if required and not value:
-        raise ValueError(f"plugin.json 的 {key} 不能为空数组")
     return frozenset(value)
+
+
+def _commands(manifest, key):
+    commands = manifest.get(key, {})
+    if not isinstance(commands, dict) or not all(
+        name.startswith("/") and name[1:].strip() and isinstance(detail, str) and detail.strip()
+        for name, detail in commands.items()
+    ):
+        raise ValueError(f"plugin.json 的 {key} 应按斜杠命令填写说明")
+    return commands
 
 
 def read_manifest(directory):
@@ -45,6 +57,14 @@ def read_manifest(directory):
     manifest = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
     if not isinstance(manifest, dict):
         raise ValueError("plugin.json 应为 JSON 对象")
+    if "name" in manifest:
+        validate_name(manifest["name"])
+    if manifest.get("entry", "__init__.py") != "__init__.py":
+        raise ValueError("插件入口必须是 __init__.py")
+    if not isinstance(manifest.get("version", ""), str):
+        raise ValueError("plugin.json 的 version 应为字符串")
+    if type(manifest.get("default_enabled", True)) is not bool:
+        raise ValueError("plugin.json 的 default_enabled 应为布尔值")
     api = manifest.get("api", "v1")
     requires = manifest.get("requires", ["text.receive"])
     if api not in ("v1", "legacy") or not isinstance(requires, list) or not all(isinstance(x, str) for x in requires):
@@ -63,25 +83,40 @@ def read_manifest(directory):
         "author": author.strip(),
         "pull_request_author": pr_author.strip(),
         "contributors": tuple(item.strip() for item in contributors),
-        "services": _string_list(manifest, "services") or frozenset(),
-        "optional_services": _string_list(manifest, "optional_services") or frozenset(),
+        "name": manifest.get("name"),
+        "version": manifest.get("version", ""),
+        "default_enabled": manifest.get("default_enabled", True),
+        "services": _string_list(manifest, "services"),
+        "optional_services": _string_list(manifest, "optional_services"),
+        "dependencies": frozenset(validate_name(x) for x in _string_list(manifest, "dependencies")),
+        "provides": _string_list(manifest, "provides"),
+        "options": read_options(manifest),
+        "declares_options": "options" in manifest,
+        "commands": _commands(manifest, "commands"),
+        "admin_commands": _commands(manifest, "admin_commands"),
     }
 
 
-def spec_for(directory, root):
+def spec_for(directory, root, *, source="official"):
     """把插件目录解析为 ``PluginSpec``；目录名即插件名。"""
     directory, root = Path(directory), Path(root)
     name = validate_name(directory.name)
     path = directory / "__init__.py"
     if not path.is_file():
         raise ValueError("插件目录缺少 __init__.py")
-    if not path.resolve().is_relative_to(root):
+    if directory.resolve().parent != root.resolve() or path.resolve().parent != directory.resolve():
         raise ValueError("插件源文件必须位于插件目录内")
+    if source == "local" and not (directory / "plugin.json").is_file():
+        raise ValueError("本地插件缺少 plugin.json")
     manifest = read_manifest(directory)
-    return PluginSpec(name, path, manifest["api"], manifest["description"],
-                      frozenset(manifest["requires"]), manifest["author"],
-                      manifest["pull_request_author"], manifest["contributors"],
-                      manifest["services"], manifest["optional_services"])
+    if (manifest.pop("name") or name) != name:
+        raise ValueError("plugin.json 的 name 与插件目录名不一致")
+    if name in manifest["dependencies"]:
+        raise ValueError("插件不能依赖自身")
+    if source == "local":
+        manifest["default_enabled"] = False
+    manifest["requires"] = frozenset(manifest["requires"])
+    return PluginSpec(name, path, source=source, **manifest)
 
 
 def contribution_rows(contributors=None):

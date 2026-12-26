@@ -28,7 +28,13 @@ class VoiceTranscriber:
             str(directory / "model.int8.onnx"), str(directory / "tokens.txt"),
             num_threads=2, language="auto", use_itn=True)
 
+    def close(self):
+        self._recognizer = None
+
     def transcribe(self, audio, metadata):
+        recognizer = self._recognizer
+        if recognizer is None:
+            return ""
         if not audio.startswith(SILK_HEADERS):
             diag.emit("voice.asr", status="unsupported_format")
             return ""
@@ -51,9 +57,9 @@ class VoiceTranscriber:
         if not samples:
             diag.emit("voice.asr", status="empty")
             return ""
-        stream = self._recognizer.create_stream()
+        stream = recognizer.create_stream()
         stream.accept_waveform(SAMPLE_RATE, [sample / 32768.0 for sample in samples])
-        self._recognizer.decode_stream(stream)
+        recognizer.decode_stream(stream)
         result = stream.result
         text = result.text.strip()
         if any(character.isalnum() for character in text):

@@ -104,12 +104,14 @@ class LLMClient:
 
     @classmethod
     def from_file(cls, path):
-        return cls(json.loads(Path(path).read_text(encoding="utf-8-sig")))
+        from ..settings_file import model_settings
+        return cls(model_settings(path))
 
     @classmethod
     def learning_from_file(cls, path):
         """Only the background memory worker uses this route. Never override the destination or key."""
-        options = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        from ..settings_file import model_settings
+        options = model_settings(path)
         if not isinstance(options, dict):
             raise ValueError("大模型配置必须是 JSON 对象")
         if "learning" not in options or options["learning"] == {}:

@@ -106,6 +106,12 @@ class NativeFileHelperBackend:
 
 
 class NativeTextBackend(NativeFileHelperBackend):
+    def stop(self):
+        result = self.raw.stop()
+        if self.raw.transcriber is not None:
+            self.raw.transcriber.close()
+        return result
+
     @property
     def scope(self):
         # 连接日志会展示该范围；必须与后端实际声明的图片能力一致。
@@ -120,7 +126,7 @@ class NativeTextBackend(NativeFileHelperBackend):
         from text_service import NativeTextService
         # 图片目录可按配置覆盖；未配置图片名单时沿用群收发名单，避免下载名单外的图片。
         image_allowlist = config.get("image_allowlist", config.get("chat_allowlist", ()))
-        model = Path(root) / ".runtime/voice-asr"
+        model = Path(config.get("media", {}).get("asr") or Path(root) / ".runtime/voice-asr")
         transcriber = None
         if voice_rooms and (model / "model.int8.onnx").is_file() and (model / "tokens.txt").is_file():
             try:

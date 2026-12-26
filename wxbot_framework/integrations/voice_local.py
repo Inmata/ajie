@@ -23,8 +23,16 @@ _PYTHON = _RUNTIME / "venv/Scripts/python.exe"
 _log = logging.getLogger(__name__)
 
 
+def missing_voice_files(root):
+    missing = [name for name in ("parrots-src", "deps-zh", "nltk-data", "parrots-chinese-roberta-wwm-ext-large",
+                                 "parrots-chinese-hubert-base") if not (root / name).is_dir()]
+    if not (root / "venv/Scripts/python.exe").is_file():
+        missing.append("venv/Scripts/python.exe")
+    return missing
+
+
 class LocalVoice:
-    def __init__(self, voice):
+    def __init__(self, voice, *, directory=None):
         self._lock = Lock()
         self._responses = Queue()
         self._ready = Event()
@@ -34,21 +42,26 @@ class LocalVoice:
         self._pending_request = None
         self._worker_event = None
         self._diagnostic_binding = None
+        root = Path(directory) if directory else _RUNTIME
+        python = root / "venv/Scripts/python.exe" if directory else _PYTHON
         self._process = subprocess.Popen(
-            [str(_PYTHON), "-u", "-X", "utf8", __file__, voice],
-            cwd=_RUNTIME, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            [str(python), "-u", "-X", "utf8", __file__, voice],
+            cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
-        Thread(target=self._read_responses, name="LocalVoice", daemon=True).start()
+        self._reader = Thread(target=self._read_responses, name="LocalVoice", daemon=True)
+        self._reader.start()
         self._diagnostics = Thread(target=self._read_diagnostics, name="LocalVoice.log", daemon=True)
         self._diagnostics.start()
 
     @staticmethod
-    def available_voices():
-        if not _PYTHON.is_file():
+    def available_voices(directory=None):
+        root = Path(directory) if directory else _RUNTIME
+        python = root / "venv/Scripts/python.exe" if directory else _PYTHON
+        if not python.is_file() or (directory and missing_voice_files(root)):
             return ()
         return tuple(name for name, folder in _SPEAKERS.items() if all(
-            (_RUNTIME / "speakers" / folder / file).is_file()
+            (root / "speakers" / folder / file).is_file()
             for file in ("config.json", "ref.wav", "gpt.ckpt", "sovits.pth")))
 
     def _read_responses(self):
@@ -190,12 +203,30 @@ class LocalVoice:
             self._process.terminate()
         self._process.wait()
         self._process.stdin.close()
+        self._reader.join(timeout=1)
         self._diagnostics.join(timeout=1)
 
 
 _KANA = re.compile(r"[ぁ-ゖァ-ヺーｦ-ﾟ]")
 _SCRIPT = re.compile(r"(?P<english>[A-Za-z]+)|[㐀-鿿々ぁ-ヺーｦ-ﾟ]+")
 _EN_PUNCTUATION = str.maketrans("，。！？；：、’", ",.!?;:,'")
+INITIALISM = re.compile(r"(?<![A-Za-z])(?:[A-Z]{2,3}|[BCDFGHJKLMNPQRSTVWXYZ]{4,8}|[A-Z](?:\.[A-Z]){1,7})(?![A-Za-z])")
+
+
+def speech_units(text):
+    """只在发音层拆出独立的大写缩写，原始回复和微信回执仍使用原文。"""
+    start = 0
+    for match in INITIALISM.finditer(text):
+        if start < match.start():
+            yield {"text": text[start:match.start()], "spell": False}
+        yield {"text": match.group().replace(".", ""), "spell": True}
+        start = match.end()
+    if start < len(text):
+        yield {"text": text[start:], "spell": False}
+
+
+def _spoken_text(text):
+    return "".join(", ".join(unit["text"]) if unit["spell"] else unit["text"] for unit in speech_units(text))
 
 
 def _xingtong_passages(text):
@@ -222,6 +253,7 @@ def _voice_samples(model, voice, text):
     import numpy as np
     import torch
 
+    text = _spoken_text(text)
     passages = _xingtong_passages(text) if voice == "星瞳" else [("zh", text)]
     max_seconds = 2 + len(text) / 4
     rate = model.sampling_rate
@@ -253,6 +285,7 @@ class _DecodeLimitReached(Exception):
 def _xingtong_samples(model, text, trace):
     import numpy as np
 
+    text = _spoken_text(text)
     max_samples = int((2 + len(text) / 4) * model.sampling_rate)
     chunks = []
     alternatives = []

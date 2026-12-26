@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import copy
 import logging
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from time import monotonic_ns
 from types import MappingProxyType
 
@@ -13,11 +13,13 @@ from ..messaging.reply_piece import CURRENT_PIECE, scoped_entry
 from ..messaging.text_receipts import PendingText, TextNotSubmitted
 from ..integrations.reply_budget import CURRENT
 from ..integrations.reply_measure import DELIVERY_PURPOSE, emit
+from .packages import checked_path
 
 
 class PluginContext:
     def __init__(self, name, options, service, capabilities, *, llm_config_path=None, member_store=None,
-                 knowledge_store=None, room_state_store=None, display_timezone=None, message_watermarks=None):
+                 knowledge_store=None, room_state_store=None, display_timezone=None, message_watermarks=None,
+                 data_directory=None, feature_options=None, managed_features=False, media_paths=None):
         self.name = name
         self.config = MappingProxyType(copy.deepcopy(options))
         self.logger = logging.getLogger(f"Plugin.{name}")
@@ -38,6 +40,41 @@ class PluginContext:
         self._room_state = room_state_store
         self.display_timezone = display_timezone
         self._message_watermarks = message_watermarks
+        self._data_directory = data_directory
+        self._feature_options = feature_options
+        self._managed_features = managed_features
+        self.media_paths = MappingProxyType(dict(media_paths or dict.fromkeys(("songs", "voice", "asr", "images"))))
+        self._resources = ExitStack()
+        self._include_rooms = frozenset(options.get("include_rooms", ()))
+        self._exclude_rooms = frozenset(options.get("exclude_rooms", ()))
+
+    @property
+    def data_dir(self):
+        """本插件的持久目录。只在首次使用时创建，代码更新和卸载均保留。"""
+        if self._data_directory is None:
+            raise CapabilityError("尚未配置插件数据目录")
+        directory = checked_path(self._data_directory / self.name)
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+
+    def on_cleanup(self, callback, *args, **kwargs):
+        """注册按相反顺序执行的清理动作，加载中途失败时同样执行。"""
+        return self._resources.callback(callback, *args, **kwargs)
+
+    def allows_room(self, room):
+        return room not in self._exclude_rooms and (not self._include_rooms or room in self._include_rooms)
+
+    def feature_options(self, feature, *, room=None):
+        if self._feature_options is not None:
+            return self._feature_options(feature, room=room)
+        return None
+
+    def has_feature(self, feature, *, room=None):
+        return self.feature_options(feature, room=room) is not None
+
+    def feature_enabled(self, feature, *, room=None):
+        """旧回放按原路径执行，A 姐实例仅使用实际启用的能力。"""
+        return not self._managed_features or self.has_feature(feature, room=room)
 
     def message_watermark(self, room):
         """当前群已进入框架的最大接收序号，包含仍在落库或排队的消息。"""

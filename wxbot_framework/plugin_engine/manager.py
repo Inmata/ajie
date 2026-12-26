@@ -2,176 +2,108 @@
 from __future__ import annotations
 
 import copy
-import importlib.util
-import json
 import logging
-import queue
-import sys
 import threading
 import types
-import uuid
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
-from .. import diagnostics as diag
 from ..config import validate_name
 from ..conversation import cold_state
-from ..sdk import PluginContext, LegacyService
+from ..integrations.media_resources import media_paths
+from ..sdk import PluginContext
 from ..messaging.ordering import MessageWatermarks
-from .manifest import CONTRIBUTOR_FALLBACK, spec_for
+from . import packages
+from .manifest import CONTRIBUTOR_FALLBACK, option_schema, spec_for, validate_options
+from .record import PluginRecord, _Busy
+from .source import create_module, release_module
 
 logger = logging.getLogger("Plugins")
 
 
-class PluginRecord:
-    def __init__(self, spec, instance, context, module_name, queue_size):
-        self.spec, self.instance, self.context = spec, instance, context
-        self.module_name = module_name
-        self.queue = queue.Queue(maxsize=queue_size)
-        self.stop_event = threading.Event()
-        self.callback_lock = threading.RLock()
-        self.active = True
-        self.handled = self.errors = self.dropped = 0
-        self.last_error = ""
-        self.thread = threading.Thread(target=self._run, name=f"Plugin.{spec.name}", daemon=True)
-
-    def _trace(self, kind, root, scope, status):
-        if root:
-            diag.emit(kind, root=root, scope=scope, plugin=self.spec.name, status=status)
-
-    def enqueue(self, message):
-        root = getattr(message, "trace_ref", None)
-        scope = getattr(message, "trace_scope", None) if root else None
-        if not self.active:
-            self._trace("plugin.queue", root, scope, "inactive")
-            return
-        try:
-            self.queue.put_nowait(message)
-        except queue.Full:
-            self.dropped += 1
-            self._trace("plugin.queue", root, scope, "queue_full")
-            if self.dropped == 1 or self.dropped % 100 == 0:
-                self.context.logger.warning("插件队列已满，累计丢弃 %d 条", self.dropped)
-        else:
-            self._trace("plugin.queue", root, scope, "enqueued")
-
-    def _run(self):
-        try:
-            while not self.stop_event.is_set():
-                try:
-                    message = self.queue.get(timeout=0.2)
-                except queue.Empty:
-                    continue
-                root = getattr(message, "trace_ref", None)
-                scope = getattr(message, "trace_scope", None) if root else None
-                outcome = "inactive" if root else None
-                try:
-                    with self.callback_lock:
-                        if not self.active:
-                            continue
-                        try:
-                            if root:
-                                self._trace("plugin.callback", root, scope, "started")
-                                with diag.bound(root, scope=scope):
-                                    self._dispatch_callback(message)
-                                outcome = "returned"
-                            else:
-                                self._dispatch_callback(message)
-                            self.handled += 1
-                        except BaseException as error:
-                            if root:
-                                outcome = "failed"
-                            self.errors += 1
-                            self.last_error = str(error)
-                            self.context.logger.exception("插件处理消息失败；继续处理后续消息")
-                finally:
-                    if outcome is not None:
-                        self._trace("plugin.callback", root, scope, outcome)
-                    self.queue.task_done()
-        finally:
-            self.unload()
-
-    def _dispatch_callback(self, message):
-        if self.spec.api == "legacy":
-            service = LegacyService(self.context._service, message.session_id)
-            self.instance.on_message(message.protocol, copy.deepcopy(dict(message.data)), service)
-        else:
-            self.instance.on_message(message, self.context)
-
-    def unload(self):
-        try:
-            if self.spec.api == "v1" and callable(getattr(self.instance, "on_unload", None)):
-                self.instance.on_unload(self.context)
-        except (Exception, SystemExit):
-            self.context.logger.exception("插件资源释放失败")
-        finally:
-            for name in list(sys.modules):
-                if name == self.module_name or name.startswith(self.module_name + "."):
-                    sys.modules.pop(name, None)
-
-    def deactivate(self, *, force=False):
-        # 热重载遇到正在执行的长回调时保留原插件，避免两份实例同时回复。
-        acquired = self.callback_lock.acquire(timeout=0 if force else 2)
-        if not acquired and not force:
-            raise RuntimeError(f"插件 {self.spec.name} 正在处理消息，请稍后重试")
-        try:
-            pending = getattr(self.instance, "has_pending_callbacks", None)
-            if not force and self.spec.api == "v1" and callable(pending) and pending():
-                raise RuntimeError(f"插件 {self.spec.name} 正在处理消息，请稍后重试")
-            self.active = False
-            self.stop_event.set()
-        finally:
-            if acquired:
-                self.callback_lock.release()
-
-    def join(self):
-        """有界等待线程退出；返回是否已退出，供停止流程报告未完成。"""
-        self.thread.join(timeout=3)
-        if self.thread.is_alive():
-            self.context.logger.warning("插件退出仍在等待回调或 on_unload；主程序继续清理连接")
-            return False
-        return True
+class _Missing(ValueError):
+    pass
 
 
 class PluginManager:
     def __init__(self, directory, store, service, capabilities, queue_size=128, *, member_store=None,
-                 knowledge_store=None, room_state_store=None):
+                 knowledge_store=None, room_state_store=None, local_directory=None, data_directory=None,
+                 dormant=False, on_features_changed=None):
         self.directory = Path(directory).resolve()
+        base = store.path.parent if isinstance(getattr(store, "path", None), Path) else self.directory.parent
+        self.local_directory = Path(local_directory or base / "local_plugins")
+        self.data_directory = Path(data_directory or base / "plugin_data")
+        self.dormant = dormant
+        self._on_features_changed = on_features_changed
         self.store, self.service = store, service
         self.capabilities = frozenset(capabilities)
         self.queue_size = queue_size
+        self._changes = threading.RLock()
         self._lock = threading.RLock()
         self.records = {}
-        self.load_errors = {}
+        self._retiring = {}
+        self._discovery_errors = {}
+        self._failures = {}
         self.config = store.load()
         self.member_store = member_store
         self.knowledge_store = knowledge_store
         self.room_state_store = room_state_store
         self._message_watermarks = MessageWatermarks()
 
+    @property
+    def load_errors(self):
+        return {**self._failures, **self._discovery_errors}
+
     def is_active(self, name):
         with self._lock:
             record = self.records.get(name)
             return bool(record and record.active)
 
+    def feature_options(self, feature, *, room=None):
+        with self._lock:
+            for record in self.records.values():
+                if (record.active and feature in record.spec.provides and record.context.allows_room(room)):
+                    return copy.deepcopy(dict(record.context.config))
+        return None
+
+    def has_feature(self, feature, *, room=None):
+        return self.feature_options(feature, room=room) is not None
+
+    def cold_enabled(self, room):
+        """只有本群同时提供冷处理和艾特回复时才把消息交给冷处理插件。"""
+        with self._lock:
+            return self.has_feature("chat.cold", room=room) and self.has_feature("chat.mention", room=room)
+
     def discover(self):
-        specs = {}
-        for directory in sorted(self.directory.iterdir()):
-            if not directory.is_dir() or directory.name.startswith("_"):
-                continue
-            if not (directory / "__init__.py").is_file():
-                continue
-            try:
-                spec = spec_for(directory, self.directory)
-            except Exception as error:
-                self.load_errors[directory.name] = str(error)
-                logger.error("插件 %s 无法发现：%s", directory.name, error)
-                continue
-            specs[spec.name] = spec
-        return specs
+        with self._changes:
+            self._discovery_errors.clear()
+            specs = {}
+            for local, root in ((False, self.directory), (True, self.local_directory)):
+                if not root.is_dir():
+                    continue
+                if local:
+                    root = packages.checked_path(root)
+                for directory in sorted(root.iterdir()):
+                    name = directory.name
+                    if name.startswith(("_", ".")) or not directory.is_dir():
+                        continue
+                    if local and (self.directory / name).exists():
+                        logger.warning("忽略与官方目录重名的本地插件：%s", name)
+                        continue
+                    if not local and not (directory / "__init__.py").is_file():
+                        continue
+                    try:
+                        spec = packages.local_spec(directory) if local else spec_for(directory, root)
+                    except (ValueError, OSError) as error:
+                        self._discovery_errors[name] = str(error)
+                        logger.error("插件 %s 清单无效：%s", name, error)
+                        continue
+                    specs[spec.name] = spec
+            return specs
 
     def contributions(self):
-        """按发现顺序确定插件贡献；缺失的署名回退仓库默认维护者。"""
         rows = []
         for spec in sorted(self.discover().values(), key=lambda item: item.name):
             author = spec.author or CONTRIBUTOR_FALLBACK
@@ -184,116 +116,319 @@ class PluginManager:
     def contribution_rows(self, names=None):
         """供公告使用；指定插件时严格保持声明顺序。"""
         by_name = {row["plugin"]: row for row in self.contributions()}
-        if names is not None:
-            return [by_name.get(name, {"plugin": name}) for name in names]
-        order = list(dict.fromkeys([*names, *sorted(by_name)]))
-        return [by_name[name] for name in order if name in by_name]
+        return [by_name.get(name, {"plugin": name}) for name in (names if names is not None else by_name)]
 
-    def _prepare(self, spec):
+    def _participants(self, specs):
+        if self.dormant:
+            return {n: spec for n, spec in specs.items() if self._enabled(n, spec)}
+        return {n: record.spec for n, record in self.records.items() if record.active}
+
+    def _check_dependencies(self, spec, participants):
         missing = spec.requires - self.capabilities
         if missing:
             raise RuntimeError(f"缺少后端能力：{', '.join(sorted(missing))}")
-        options = self.config.get("plugins", {}).get(spec.name, {})
+        graph, pending = {}, [spec]
+        while pending:
+            current = pending.pop()
+            if current.name in graph:
+                continue
+            graph[current.name] = current.dependencies
+            missing = current.dependencies - participants.keys() - {spec.name}
+            if missing:
+                raise RuntimeError(f"依赖插件不可用：{', '.join(sorted(missing))}")
+            pending.extend(participants[n] for n in current.dependencies if n not in graph)
+        try:
+            TopologicalSorter(graph).prepare()
+        except CycleError as error:
+            raise ValueError("插件存在循环依赖") from error
+        for name, provider in participants.items():
+            overlap = spec.provides & provider.provides
+            if name != spec.name and overlap:
+                raise RuntimeError(f"插件 {name} 已提供同名功能：{', '.join(sorted(overlap))}")
+
+    def _prepare(self, spec, options):
         context = PluginContext(spec.name, options, self.service, self.capabilities,
                                 llm_config_path=self.store.path.parent / self.config.get("llm_config_file", "llm_config.json"),
                                 member_store=self.member_store, knowledge_store=self.knowledge_store,
                                 room_state_store=self.room_state_store,
                                 display_timezone=self.config.get("display_timezone", "Asia/Shanghai"),
-                                message_watermarks=self._message_watermarks)
-        # 每次使用独立模块名并重新编译源文件，热重载不复用旧入口字节码。
-        # 插件目录作为伪包：插件内的相对导入（如 plugins/_shared）与热重载都依赖它。
-        # 每次加载都刷新路径，避免复用其它插件目录留下的陈旧伪包。
-        package = sys.modules.get("_wxbot_plugins")
-        if package is None:
-            package = types.ModuleType("_wxbot_plugins")
-            sys.modules[package.__name__] = package
-        package.__path__ = [str(self.directory)]
-        module_name = f"_wxbot_plugins.{spec.name}_{uuid.uuid4().hex}"
-        module_spec = importlib.util.spec_from_file_location(module_name, spec.path,
-                                                            submodule_search_locations=[str(spec.path.parent)])
-        module = importlib.util.module_from_spec(module_spec)
-        sys.modules[module_name] = module
+                                message_watermarks=self._message_watermarks, data_directory=self.data_directory,
+                                feature_options=self.feature_options, managed_features="ajie_version" in self.config,
+                                media_paths=(media_paths(self.config, self.store.path.parent)
+                                             if "ajie_version" in self.config or "media" in self.config else None))
+        module = create_module(spec, self.directory)
         record = None
         try:
-            exec(compile(spec.path.read_bytes(), str(spec.path), "exec"), module.__dict__)
+            module.__loader__.exec_module(module)
             instance = module.Plugin()
-            if not callable(getattr(instance, "on_message", None)):
-                raise TypeError("Plugin 必须实现 on_message")
-            record = PluginRecord(spec, instance, context, module_name, self.queue_size)
+            record = PluginRecord(spec, instance, context, module.__name__, self.queue_size)
+            if not record.receives_messages and not (spec.api == "v1" and spec.provides):
+                raise TypeError("Plugin 必须实现 on_message 或声明提供的功能")
             if spec.api == "v1" and callable(getattr(instance, "on_load", None)):
                 instance.on_load(context)
             return record
         except BaseException:
-            if record is not None:
+            if record:
                 record.unload()
             else:
-                for name in list(sys.modules):
-                    if name == module_name or name.startswith(module_name + "."):
-                        sys.modules.pop(name, None)
+                release_module(module.__name__)
             raise
+
+    def _enabled(self, name, spec):
+        return self.config.get("plugins", {}).get(name, {}).get("enabled", spec.default_enabled if spec else False)
+
+    def _order(self, specs):
+        names = set(specs) | self.records.keys() | self._discovery_errors.keys() | self.config.get("plugins", {}).keys()
+        stopping = {n for n in names if not self._enabled(n, specs.get(n))}
+        graph = {n: self.records[n].spec.dependencies & stopping if n in self.records else ()
+                 for n in sorted(stopping)}
+        order = list(reversed(tuple(TopologicalSorter(graph).static_order())))
+        starting = names - stopping
+        graph = {n: specs[n].dependencies & starting if n in specs else () for n in sorted(starting)}
+        sorter = TopologicalSorter(graph)
+        try:
+            sorter.prepare()
+        except CycleError:
+            pass  # 继续加载与循环无关的插件。
+        while sorter.is_active():
+            ready = sorted(sorter.get_ready())
+            order.extend(ready)
+            sorter.done(*ready)
+        blocked = starting - set(order)
+        return order + sorted(blocked), blocked
+
+    def _require_idle(self, name):
+        retired = self._retiring.get(name)
+        if retired:
+            if retired.thread.is_alive():
+                raise _Busy(f"插件 {name} 正在释放资源，请稍后重试")
+            self._retiring.pop(name)
+            if retired.unload_error:
+                raise RuntimeError(retired.unload_error)
+        previous = self.records.get(name)
+        if previous:
+            previous.require_idle()
+        return previous
+
+    def _switch(self, name, specs, *, changes=None, enabled=None, remove=False):
+        """先准备候选，再将配置与分发目标一起切换。任何可失败的准备都保留旧实例。"""
+        spec = specs.get(name)
+        previous = self._require_idle(name)
+        raw = {**self.config.get("plugins", {}).get(name, {}), **(changes or {})}
+        if enabled is None:
+            enabled = raw.get("enabled", spec.default_enabled if spec else False)
+        if type(enabled) is not bool:
+            raise ValueError(f"plugins.{name}.enabled 必须为布尔值")
+        if not spec and not (previous and not enabled and changes):
+            if name in self._discovery_errors:
+                raise ValueError(self._discovery_errors[name])
+            raise _Missing(f"未找到插件：{name}")
+        participants = self._participants(specs)
+        if not enabled and (previous or (self.dormant and name in participants)):
+            dependents = sorted(n for n, other in participants.items() if name in other.dependencies)
+            if dependents:
+                raise RuntimeError(f"请先停用依赖此插件的插件：{', '.join(dependents)}")
+        if enabled or (changes and changes.keys() != {"enabled"}):
+            options = validate_options(spec, raw)
+        candidate = None
+        if enabled:
+            self._check_dependencies(spec, participants)
+            if not self.dormant:
+                candidate = self._prepare(spec, options)
+        if self.dormant and (enabled or (changes is None and not remove)):
+            packages.check_sources(spec.path.parent)
+        try:
+            if candidate and candidate.receives_messages:
+                candidate.thread.start()
+            with self._lock:
+                # 准备期间仍向原实例分发，提交前再次检查期间送达的消息。
+                if previous:
+                    previous.require_idle()
+                # 音色切换会重新加载对话实例以释放合成资源。先核对消费者，避免先写开关再报忙。
+                if any("media.voice" in r.spec.provides for r in (candidate, previous) if r):
+                    for record in self.records.values():
+                        if "chat.mention" in record.spec.provides:
+                            record.require_idle()
+                if remove:
+                    self.config = self.store.remove_plugin(name)
+                elif changes is not None:
+                    if changes.keys() == {"enabled"}:
+                        self.config = self.store.set_enabled(name, changes["enabled"])
+                    else:
+                        self.config = self.store.set_plugin_options(name, changes)
+                if candidate:
+                    self.records[name] = candidate
+                else:
+                    self.records.pop(name, None)
+        except BaseException:
+            if candidate:
+                self._finish(candidate)
+            raise
+        return previous
+
+    def _finish(self, record):
+        if not record:
+            return
+        record.deactivate(force=True)
+        if not record.join():
+            self._retiring[record.spec.name] = record
+            raise _Busy(f"插件 {record.spec.name} 的旧实例仍在释放资源")
+        if record.unload_error:
+            raise RuntimeError(record.unload_error)
+
+    def _result(self, name, spec, error=None):
+        active = self.is_active(name)
+        enabled = self._enabled(name, spec)
+        if error is None:
+            self._failures.pop(name, None)
+            state = "active" if active else ("enabled" if enabled else "disabled")
+        elif isinstance(error, _Busy):
+            state = "busy"
+        elif isinstance(error, _Missing):
+            state = "missing"
+        else:
+            state = "failed"
+            self._failures[name] = str(error) or type(error).__name__
+            logger.error("插件 %s 操作失败：%s", name, error)
+        return {"ok": error is None, "name": name, "state": state, "enabled": enabled,
+                "active": active, "busy": state == "busy",
+                "error": (str(error) or type(error).__name__) if error is not None else ""}
+
+    def _publish(self, original, results):
+        if not self._on_features_changed or self.dormant:
+            return results
+        changed = {}
+        for row in results:
+            name = row["name"]
+            before, after = original.get(name), self.records.get(name)
+            if before is not after:
+                features = frozenset(f for item in (before, after) if item for f in item.spec.provides)
+                if features:
+                    changed[name] = features
+        if changed:
+            try:
+                self._on_features_changed(frozenset().union(*changed.values()))
+            except (Exception, SystemExit) as error:
+                detail = f"插件已切换，后台服务应用失败：{error}"
+                logger.exception(detail)
+                for row in results:
+                    if row["name"] in changed:
+                        self._failures[row["name"]] = detail
+                        row.update(ok=False, state="failed", error=detail)
+        return results
+
+    def _change(self, name, *, changes=None, enabled=None, raise_error=False):
+        with self._changes:
+            original = self.records.copy()
+            spec = None
+            try:
+                validate_name(name)
+                specs = self.discover()
+                spec = specs.get(name)
+                with self.store._write_lock if changes is not None else nullcontext():
+                    self.config = self.store.load()
+                    previous = self._switch(name, specs, changes=changes, enabled=enabled)
+                self._finish(previous)
+            except (Exception, SystemExit) as error:
+                result = self._result(name, spec, error)
+                if raise_error:
+                    self._publish(original, [result])
+                    raise
+            else:
+                result = self._result(name, spec)
+            return self._publish(original, [result])[0]
 
     def load_one(self, name):
-        validate_name(name)
-        spec = self.discover().get(name)
-        if spec is None:
-            raise ValueError(f"未找到插件：{name}")
-        candidate = self._prepare(spec)
-        previous = self.records.get(name)
-        try:
-            with self._lock:
-                if previous is not None:
-                    previous.deactivate()
-                self.records[name] = candidate
-                candidate.thread.start()
-            if previous is not None:
-                previous.join()
-            self.load_errors.pop(name, None)
-            logger.info("已加载插件：%s (%s)", name, spec.api)
-        except Exception:
-            candidate.unload()
-            raise
-
-    def disable(self, name, *, persist=True):
-        validate_name(name)
-        with self._lock:
-            record = self.records.get(name)
-            if record is not None:
-                record.deactivate()
-            if persist:
-                try:
-                    self.config = self.store.set_enabled(name, False)
-                except Exception:
-                    # 回调已停止，明确报告配置保存错误；不会重新启动半关闭实例。
-                    self.records.pop(name, None)
-                    raise
-            self.records.pop(name, None)
-        if record is not None:
-            record.join()
-        logger.info("已停用插件：%s", name)
+        return self._change(name, enabled=True, raise_error=True)
 
     def enable(self, name):
-        if name not in self.discover():
-            raise ValueError(f"未找到插件：{name}")
-        self.config = self.store.set_enabled(name, True)
-        self.load_one(name)
+        return self._change(name, changes={"enabled": True})
+
+    def disable(self, name, *, persist=True):
+        return self._change(name, changes={"enabled": False} if persist else None, enabled=False)
+
+    def configure(self, name, changes):
+        if not isinstance(changes, dict):
+            raise ValueError("插件参数应为对象")
+        return self._change(name, changes=changes)
 
     def reload(self, name=None):
-        self.config = self.store.load()
-        specs = self.discover()
         if name is not None:
-            validate_name(name)
-            if name not in specs and name not in self.records:
-                raise ValueError(f"未找到插件：{name}")
-        targets = [name] if name else sorted(set(specs) | set(self.records))
-        for target in targets:
+            return [self._change(name)]
+        with self._changes:
+            original = self.records.copy()
+            specs = self.discover()
             try:
-                if target not in specs or not self.config.get("plugins", {}).get(target, {}).get("enabled", True):
-                    self.disable(target, persist=False)
+                self.config = self.store.load()
+            except (ValueError, OSError) as error:
+                return [self._result(n, specs.get(n), error) for n in self._order(specs)[0]]
+            names, blocked = self._order(specs)
+            results = []
+            for target in names:
+                spec = specs.get(target)
+                try:
+                    if target in blocked:
+                        raise ValueError("插件依赖存在循环，无法按顺序加载")
+                    self._finish(self._switch(target, specs))
+                except (Exception, SystemExit) as error:
+                    results.append(self._result(target, spec, error))
                 else:
-                    self.load_one(target)
+                    results.append(self._result(target, spec))
+            return self._publish(original, results)
+
+    def install(self, source, *, trusted=False):
+        return self._package("", source, trusted, installing=True)
+
+    def update(self, name, source, *, trusted=False):
+        return self._package(name, source, trusted)
+
+    def uninstall(self, name):
+        return self._package(name, None, False, remove=True)
+
+    @contextmanager
+    def _pause(self, name):
+        # 旧实例可能按 __file__ 读取资源。换包期间仅暂停它，新消息留在原队列。
+        with self._lock:
+            previous = self._require_idle(name)
+            if previous:
+                previous.ready.clear()
+        try:
+            yield
+        finally:
+            if previous:
+                previous.ready.set()
+
+    def _package(self, name, source, trusted, *, installing=False, remove=False):
+        with self._changes:
+            original = self.records.copy()
+            spec = None
+            try:
+                if not remove:
+                    supplied, source = packages.read_source(source, trusted)
+                    if installing:
+                        name = supplied
+                    elif supplied != name:
+                        raise ValueError("更新包与目标插件名称不一致")
+                validate_name(name)
+                specs = self.discover()
+                spec = specs.get(name)
+                target = packages.package_target(self.directory, self.local_directory, name, installing=installing)
+                with nullcontext() if remove else packages.staged(target, source) as candidate:
+                    with self.store._write_lock, self._pause(name):
+                        self.config = self.store.load()
+                        with packages.mounted(target, candidate):
+                            if not remove:
+                                specs[name] = packages.local_spec(target)
+                            previous = self._switch(name, specs,
+                                                    changes={"enabled": False} if installing else None,
+                                                    enabled=False if remove else None, remove=remove)
+                            spec = None if remove else specs[name]
+                self._finish(previous)
             except (Exception, SystemExit) as error:
-                self.load_errors[target] = str(error)
-                logger.exception("插件 %s 加载失败，其他插件继续运行", target)
+                result = self._result(name, spec, error)
+            else:
+                result = self._result(name, spec)
+            return self._publish(original, [result])[0]
 
     def capture(self, message):
         return self._message_watermarks.capture(message)
@@ -301,8 +436,6 @@ class PluginManager:
     def dispatch(self, message):
         # 同时支持直接分发（测试/嵌入入口）；正常入口已在落库前 capture。
         message = self.capture(message)
-        with self._lock:
-            records = tuple(self.records.values())
         if message.is_group and self.room_state_store is not None:
             try:
                 states = self.room_state_store.snapshot(message.chat_id)
@@ -310,46 +443,85 @@ class PluginManager:
                 logger.warning("读取群功能快照失败，消息继续分发", exc_info=True)
                 states = {}
             data = {**message.data, "room_states": states}
-            if not message.is_self and cold_state.member_active(states.get(cold_state.FEATURE), message.sender_id):
-                data["cold_at_ingress"] = True
+            if data.get("cold_at_ingress") or (
+                    not message.is_self and cold_state.member_active(states.get(cold_state.FEATURE), message.sender_id)):
+                if not isinstance(self.config, dict) or "ajie_version" not in self.config or self.cold_enabled(message.chat_id):
+                    data["cold_at_ingress"] = True
+                else:
+                    data.pop("cold_at_ingress", None)
             message = replace(message, data=types.MappingProxyType(data))
-        if message.data.get("cold_at_ingress"):
-            records = (record for record in records if getattr(record.instance, "handles_cold_messages", False))
-        for record in records:
-            record.enqueue(message)
+        with self._lock:
+            for record in self.records.values():
+                if message.data.get("cold_at_ingress") and not getattr(record.instance, "handles_cold_messages", False):
+                    continue
+                record.enqueue(message)
 
     def status(self):
-        specs = self.discover()
-        with self._lock:
+        with self._changes:
+            specs = self.discover()
             rows = []
-            for name in sorted(set(specs) | set(self.records)):
+            errors = self.load_errors
+            participants = self._participants(specs)
+            for name in sorted(self._order(specs)[0]):
                 record = self.records.get(name)
                 spec = specs.get(name)
-                missing = spec.requires - self.capabilities if spec else frozenset()
-                rows.append({"name": name, "active": bool(record and record.active),
-                             "enabled": self.config.get("plugins", {}).get(name, {}).get("enabled", True),
-                             "api": spec.api if spec else "unknown", "missing_capabilities": sorted(missing),
-                             "handled": record.handled if record else 0, "errors": record.errors if record else 0,
-                             "dropped": record.dropped if record else 0,
-                             "error": self.load_errors.get(name) or (record.last_error if record else "")})
+                enabled = self._enabled(name, spec)
+                active = bool(record and record.active)
+                missing = spec.requires - self.capabilities if spec else ()
+                dependencies = spec.dependencies if spec else frozenset()
+                missing_dependencies = sorted(dependencies - participants.keys())
+                options = copy.deepcopy(self.config.get("plugins", {}).get(name, {}))
+                error = errors.get(name, "")
+                busy = name in self._retiring and self._retiring[name].thread.is_alive()
+                try:
+                    busy = busy or bool(active and record.busy())
+                    if spec:
+                        options = validate_options(spec, options)
+                except (Exception, SystemExit) as problem:
+                    if enabled:
+                        error = error or str(problem)
+                if busy:
+                    state = "busy"
+                elif name in self._discovery_errors:
+                    state = "failed"
+                elif not spec:
+                    state, error = "missing", f"未找到插件：{name}"
+                elif error:
+                    state = "failed"
+                else:
+                    state = "active" if active else ("enabled" if enabled else "disabled")
+                rows.append({
+                    "name": name, "active": active, "enabled": enabled, "state": state, "busy": busy,
+                    "api": spec.api if spec else "unknown", "source": spec.source if spec else "missing",
+                    "version": spec.version if spec else "", "description": spec.description if spec else "",
+                    "services": sorted(spec.services) if spec else [],
+                    "optional_services": sorted(spec.optional_services) if spec else [],
+                    "missing_capabilities": sorted(missing), "dependencies": sorted(dependencies),
+                    "requires": sorted(spec.requires) if spec else [],
+                    "missing_dependencies": missing_dependencies, "provides": sorted(spec.provides) if spec else [],
+                    "commands": spec.commands if spec else {}, "admin_commands": spec.admin_commands if spec else {},
+                    "options": options, "schema": option_schema(spec) if spec else {},
+                    "handled": record.handled if record else 0, "errors": record.errors if record else 0,
+                    "dropped": record.dropped if record else 0,
+                    "error": error or (record.last_error if record else ""),
+                })
             return rows
 
     def shutdown(self):
-        """停用全部插件并等待退出；返回超时仍未退出的插件名。
-
-        已退出的记录被移除，再次调用不会重复执行卸载；超时未退出的记录保留，
-        待其线程结束后再次调用可完成收尾。
-        """
-        with self._lock:
-            records = tuple(self.records.values())
+        """有界等待，在途回调和清理超时的实例保留到下次停止确认。"""
+        with self._changes:
+            with self._lock:
+                records = tuple(self.records.values()) + tuple(self._retiring.values())
+                for record in records:
+                    record.deactivate(force=True)
+            pending = []
             for record in records:
-                record.deactivate(force=True)
-        pending = []
-        for record in records:
-            if record.join():
-                with self._lock:
-                    if self.records.get(record.spec.name) is record:
-                        self.records.pop(record.spec.name, None)
-            else:
-                pending.append(record.spec.name)
-        return pending
+                name = record.spec.name
+                if record.join():
+                    with self._lock:
+                        for collection in (self.records, self._retiring):
+                            if collection.get(name) is record:
+                                collection.pop(name)
+                elif name not in pending:
+                    pending.append(name)
+            return pending

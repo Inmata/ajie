@@ -95,7 +95,8 @@ class JevClient:
     @classmethod
     def from_file(cls, path):
         """从大模型配置文件读取：可选的 "jev" 段优先，缺省项取主模型配置。"""
-        options = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        from ..settings_file import model_settings
+        options = model_settings(path)
         if not isinstance(options, dict):
             raise ValueError("大模型配置必须是 JSON 对象")
         section = options.get("jev", {})

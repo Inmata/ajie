@@ -1,5 +1,15 @@
 {
   "api": "v1",
-  "description": "插件开发模板",
+  "version": "1.0.0",
+  "description": "发送 /hello 时按配置打招呼",
+  "default_enabled": false,
+  "commands": {"/hello": "打个招呼"},
+  "options": {
+    "greeting": {
+      "type": "string",
+      "title": "问候语",
+      "default": "你好，插件正在运行 🌸"
+    }
+  },
   "requires": ["text.receive", "text.send"]
 }

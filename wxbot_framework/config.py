@@ -79,10 +79,20 @@ class ConfigStore:
         return data
 
     def set_enabled(self, name, enabled):
+        return self.set_plugin_options(name, {"enabled": bool(enabled)})
+
+    def set_plugin_options(self, name, changes):
         validate_name(name)
         with self._write_lock:
             data = self.load()
-            data.setdefault("plugins", {}).setdefault(name, {})["enabled"] = bool(enabled)
+            data.setdefault("plugins", {}).setdefault(name, {}).update(changes)
+            return self.save(data)
+
+    def remove_plugin(self, name):
+        validate_name(name)
+        with self._write_lock:
+            data = self.load()
+            data.get("plugins", {}).pop(name, None)
             return self.save(data)
 
     def update_section(self, section, changes):

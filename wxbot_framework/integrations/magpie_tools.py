@@ -448,7 +448,8 @@ class MagpieTools:
     @classmethod
     def from_file(cls, path):
         """从大模型配置文件读取可选的 ``magpie_tools`` 段；缺省项用本机默认值。"""
-        document = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        from ..settings_file import model_settings
+        document = model_settings(path)
         if not isinstance(document, dict):
             raise ValueError("大模型配置必须是 JSON 对象")
         section = document.get("magpie_tools", {})

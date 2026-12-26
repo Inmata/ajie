@@ -1,0 +1,10 @@
+{
+  "api": "v1",
+  "name": "echo",
+  "version": "1.0.0",
+  "options": {
+    "prefix": {"type": "string", "title": "回声前缀", "default": "echo "}
+  },
+  "description": "发送 echo 文字，原样回复后面的文字",
+  "requires": ["text.receive", "text.send"]
+}

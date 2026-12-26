@@ -1,0 +1,115 @@
+"""插件参数的声明、默认值和校验。管理界面和实际加载共用一份声明。"""
+from __future__ import annotations
+
+import math
+from copy import deepcopy
+
+from ..messaging.text import validate_target
+
+
+_TYPES = {
+    "string": (str,), "boolean": (bool,), "integer": (int,),
+    "number": (int, float), "array": (list,), "object": (dict,),
+}
+_COMMON = {
+    "enabled": {"type": "boolean", "title": "启用"},
+    "include_rooms": {"type": "array", "title": "仅在这些群启用", "items": {"type": "string"},
+                      "description": "留空时不限制会话，填写后不接收私聊。", "default": []},
+    "exclude_rooms": {"type": "array", "title": "排除这些群", "items": {"type": "string"},
+                      "description": "排除名单优先。", "default": []},
+}
+
+
+def _check(path, field, value):
+    kind = field["type"]
+    if type(value) not in _TYPES[kind] or (type(value) is float and not math.isfinite(value)):
+        raise ValueError(f"{path} 类型应为 {kind}")
+    if "enum" in field and value not in field["enum"]:
+        raise ValueError(f"{path} 不在可选值内")
+    if "minimum" in field and value < field["minimum"]:
+        raise ValueError(f"{path} 不能小于 {field['minimum']}")
+    if "maximum" in field and value > field["maximum"]:
+        raise ValueError(f"{path} 不能大于 {field['maximum']}")
+    if kind == "array" and "items" in field:
+        for index, item in enumerate(value):
+            _check(f"{path}[{index}]", field["items"], item)
+    if kind == "object" and "properties" in field:
+        _fill(path, field["properties"], value)
+
+
+def _declaration(path, field):
+    if not isinstance(field, dict) or field.get("type") not in tuple(_TYPES):
+        raise ValueError(f"{path} 缺少有效 type")
+    for key in ("title", "description"):
+        if key in field and not isinstance(field[key], str):
+            raise ValueError(f"{path}.{key} 应为字符串")
+    if "required" in field and type(field["required"]) is not bool:
+        raise ValueError(f"{path}.required 应为布尔值")
+    for key in ("minimum", "maximum"):
+        if key in field and (field["type"] not in ("number", "integer")
+                             or type(field[key]) not in (float, int) or not math.isfinite(field[key])):
+            raise ValueError(f"{path}.{key} 仅适用于数值，且应为有限数值")
+    if "minimum" in field and "maximum" in field and field["minimum"] > field["maximum"]:
+        raise ValueError(f"{path} 最小值不能超过最大值")
+    if "items" in field:
+        if field["type"] != "array":
+            raise ValueError(f"{path}.items 仅用于数组")
+        _declaration(f"{path}.items", field["items"])
+    if "properties" in field:
+        if field["type"] != "object" or not isinstance(field["properties"], dict):
+            raise ValueError(f"{path}.properties 应为对象参数的字段声明")
+        for key, child in field["properties"].items():
+            _declaration(f"{path}.{key}", child)
+    if "enum" in field:
+        if not isinstance(field["enum"], list) or not field["enum"]:
+            raise ValueError(f"{path}.enum 应为非空数组")
+        for value in field["enum"]:
+            _check(f"{path}.enum", field, value)
+    if "default" in field:
+        _check(f"{path}.default", field, field["default"])
+
+
+def read_options(manifest):
+    options = manifest.get("options", {})
+    if not isinstance(options, dict):
+        raise ValueError("plugin.json 的 options 应为对象")
+    for key, field in options.items():
+        if not key or key in _COMMON:
+            raise ValueError(f"plugin.json 的 options 参数名不可用：{key!r}")
+        _declaration(f"options.{key}", field)
+    return options
+
+
+def option_schema(spec):
+    fields = deepcopy({**_COMMON, **spec.options})
+    fields["enabled"]["default"] = spec.default_enabled
+    return fields
+
+
+def _fill(path, fields, values, *, strict=True):
+    unknown = values.keys() - fields.keys()
+    if strict and unknown:
+        raise ValueError(f"{path} 存在未声明参数：{', '.join(sorted(unknown))}")
+    for key, field in fields.items():
+        if key not in values:
+            if "default" in field:
+                values[key] = deepcopy(field["default"])
+            elif field.get("required"):
+                raise ValueError(f"{path}.{key} 为必填项")
+            else:
+                continue
+        _check(f"{path}.{key}", field, values[key])
+
+
+def validate_options(spec, options):
+    """返回本次加载使用的独立快照。老插件未声明 options 时仍可自定义参数。"""
+    path = f"plugins.{spec.name}"
+    if not isinstance(options, dict):
+        raise ValueError(f"{path} 应为对象")
+    values = deepcopy(options)
+    _fill(path, option_schema(spec), values, strict=spec.declares_options)
+    for field in ("include_rooms", "exclude_rooms"):
+        for room in values[field]:
+            if not validate_target(room).endswith("@chatroom") or room == "@chatroom":
+                raise ValueError(f"{path}.{field} 需要群 ID")
+    return values
