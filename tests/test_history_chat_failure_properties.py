@@ -1,10 +1,10 @@
 import socket
-import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from unittest.mock import patch
 
 import test_history_chat_properties as http_fixtures
+from support.loopback import local_server
 from wxbot_framework.integrations.llm import LLMClient, LLMError
 
 
@@ -21,11 +21,7 @@ class ChatFailureProperties(unittest.TestCase):
                 if timeout:
                     server = http_fixtures.ModelDeliveryProperties.server(self, interval=0.045)
                 else:
-                    server = ThreadingHTTPServer(("127.0.0.1", 0), ClosingHandler)
-                    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02},
-                                     daemon=True).start()
-                    self.addCleanup(server.server_close)
-                    self.addCleanup(server.shutdown)
+                    server = self.enterContext(local_server(ClosingHandler))
                 client = LLMClient({"api_key": "offline-test",
                                     "base_url": f"http://127.0.0.1:{server.server_port}/v1",
                                     "chat_timeout_seconds": 1})

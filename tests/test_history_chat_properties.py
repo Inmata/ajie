@@ -7,12 +7,13 @@ import subprocess
 import threading
 import time
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.request import Request
 
+from support.loopback import local_server
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 from wxbot_framework.integrations.llm import LLMClient, LLMError
 
@@ -52,17 +53,13 @@ class ModelDeliveryProperties(unittest.TestCase):
         self.enterContext(patch("urllib.request.proxy_bypass", return_value=True))
 
     def server(self, *, reason="stop", content="模型完整正文", interval=None, status=200):
-        server = ThreadingHTTPServer(("127.0.0.1", 0), ModelHandler)
+        server = self.enterContext(local_server(ModelHandler))
         server.requests = []
         server.reason = reason
         server.content = content
         server.interval = interval
         server.status = status
         server.stopped = threading.Event()
-        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02},
-                         daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
         self.addCleanup(server.stopped.set)
         return server
 

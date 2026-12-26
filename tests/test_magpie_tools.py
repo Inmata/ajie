@@ -1,14 +1,14 @@
 """Magpie MCP 适配的离线验证：请求形状、响应解析、超时、错误与图片校验。"""
 import contextlib
 import json
-import threading
 import time
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
+from support.loopback import local_server
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 
 from wxbot_framework.integrations.magpie_tools import (MagpieResult, MagpieTools, MagpieToolsAuthError,
@@ -257,15 +257,8 @@ def slow_mcp_server(script):
         pass
 
     Handler.script = staticmethod(script)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield "http://127.0.0.1:%d" % server.server_address[1]
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
+    with local_server(Handler) as server:
+        yield f"http://127.0.0.1:{server.server_port}"
 
 
 class SlowStreamTests(unittest.TestCase):
@@ -326,18 +319,10 @@ class RedirectTests(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(b"{}")
 
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            endpoint = _McpEndpoint("http://127.0.0.1:%d/mcp/magpie/vision"
-                                    % server.server_address[1], timeout=5)
+        with local_server(Handler) as server:
+            endpoint = _McpEndpoint(f"http://127.0.0.1:{server.server_port}/mcp/magpie/vision", timeout=5)
             with self.assertRaises(MagpieToolsUnavailableError):
                 endpoint.call("analyze_image", {"image": "x"})
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=5)
         self.assertEqual(paths, ["/mcp/magpie/vision"])
 
 

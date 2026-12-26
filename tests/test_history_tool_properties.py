@@ -1,8 +1,7 @@
 """外部工具入口的离线历史属性。"""
-from contextlib import contextmanager
 from dataclasses import replace
 import json
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import threading
 import time
 from types import SimpleNamespace
@@ -10,19 +9,8 @@ import unittest
 from unittest.mock import patch
 from urllib.request import Request
 
+from support.loopback import local_server
 from wxbot_framework.integrations.llm import LLMClient
-
-
-@contextmanager
-def local_server(handler):
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield f"http://127.0.0.1:{server.server_address[1]}"
-        finally:
-            server.shutdown()
-            thread.join()
 
 
 class ToolProperties(unittest.TestCase):
@@ -43,26 +31,16 @@ class ToolProperties(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(payload)
 
-        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-            port = server.server_address[1]
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
-            try:
-                options = {"api_key": "fixture-key", "model": "fixture-model"}
-                for host in ("example.invalid", "192.0.2.8"):
-                    with self.subTest(host=host), self.assertRaises(ValueError):
-                        LLMClient({**options, "base_url": f"http://{host}:{port}/v1"})
-                for host in ("127.0.0.1", "localhost"):
-                    with self.subTest(host=host):
-                        try:
-                            client = LLMClient({**options, "base_url": f"http://{host}:{port}/v1"})
-                        except ValueError as error:
-                            self.fail(f"{host} 的本机地址被配置校验拒绝：{error}")
-                        self.assertEqual(client.complete_json("复述输入", host), {"reply": host})
-                self.assertEqual(received, [("/v1/chat/completions", host) for host in ("127.0.0.1", "localhost")])
-            finally:
-                server.shutdown()
-                thread.join()
+        with local_server(Handler) as server:
+            options = {"api_key": "fixture-key", "model": "fixture-model"}
+            for host in ("example.invalid", "192.0.2.8"):
+                with self.subTest(host=host), self.assertRaises(ValueError):
+                    LLMClient({**options, "base_url": f"http://{host}:{server.server_port}/v1"})
+            for host in ("127.0.0.1", "localhost"):
+                with self.subTest(host=host):
+                    client = LLMClient({**options, "base_url": f"http://{host}:{server.server_port}/v1"})
+                    self.assertEqual(client.complete_json("复述输入", host), {"reply": host})
+            self.assertEqual(received, [("/v1/chat/completions", host) for host in ("127.0.0.1", "localhost")])
 
     def test_jev_total_deadline_stops_dripping_headers_without_affecting_a_fast_reply(self):
         from wxbot_framework.integrations.jev import JevClient, JevError
@@ -90,26 +68,18 @@ class ToolProperties(unittest.TestCase):
                 except OSError:
                     pass
 
-        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
-            try:
-                client = JevClient({"base_url": f"http://127.0.0.1:{server.server_address[1]}",
-                                    "api_key": "fixture-key", "timeout_seconds": 1})
-                questions = [{"instructions": "判断", "true": "是", "false": "否"}]
-                self.assertEqual(client.noul({"slow": False}, questions), [0.8])
-                started = time.monotonic()
-                try:
-                    result = client.noul({"slow": True}, questions)
-                except JevError:
-                    result = None
-                self.assertEqual(entered, [False, True])
-                self.assertEqual(result, None, answered)
-                self.assertLess(time.monotonic() - started, 1.7)
-                self.assertEqual(client.noul({"slow": False}, questions), [0.8])
-            finally:
-                server.shutdown()
-                thread.join()
+        with local_server(Handler) as server:
+            client = JevClient({"base_url": f"http://127.0.0.1:{server.server_port}",
+                                "api_key": "fixture-key", "timeout_seconds": 1})
+            questions = [{"instructions": "判断", "true": "是", "false": "否"}]
+            self.assertEqual(client.noul({"slow": False}, questions), [0.8])
+            started = time.monotonic()
+            with self.assertRaises(JevError):
+                client.noul({"slow": True}, questions)
+            self.assertEqual(entered, [False, True])
+            self.assertEqual(answered, [False])
+            self.assertLess(time.monotonic() - started, 1.7)
+            self.assertEqual(client.noul({"slow": False}, questions), [0.8])
 
     def test_cold_magpie_start_completes_inside_default_and_respects_shorter_call_window(self):
         import test_magpie_tools as fixtures
@@ -226,8 +196,8 @@ class ToolProperties(unittest.TestCase):
                 except OSError:
                     pass
 
-        with local_server(Proxy) as url, patch("urllib.request.proxy_bypass", return_value=False):
-            opener = build_deadline_opener({"https": url})
+        with local_server(Proxy) as server, patch("urllib.request.proxy_bypass", return_value=False):
+            opener = build_deadline_opener({"https": f"http://127.0.0.1:{server.server_port}"})
             request = Request("https://fixture.invalid/api", data=b"{}", method="POST")
             start = time.monotonic()
             with self.assertRaises(OSError):
@@ -272,8 +242,8 @@ class ToolProperties(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(response)
 
-        with local_server(Mcp) as url:
-            endpoint = _McpEndpoint(url, timeout=1.5)
+        with local_server(Mcp) as server:
+            endpoint = _McpEndpoint(f"http://127.0.0.1:{server.server_port}", timeout=1.5)
             start = time.monotonic()
             with self.assertRaises(MagpieToolsUnavailableError):
                 endpoint.call("analyze_image", {"image": "fixture"}, timeout=0.35)

@@ -71,7 +71,7 @@ class GateTests(unittest.TestCase):
         self.resume()
         self.resume()
         self.assertEqual(self.calls,["11111"]*3)
-        self.assertTrue(all(row[1]=="not_submitted" for row in self.states()))
+        self.assertEqual(self.states(), [(0, "not_submitted", "answer")] * 3)
 
     def test_two_competing_checks_one_tail(self):
         p = PendingText(img.ROOM,"22222",(),time.monotonic())

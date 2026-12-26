@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
 
+from support.empty_database import empty_database
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 
 from support.commands import command
@@ -51,6 +52,7 @@ class DailySummaryTests(unittest.TestCase):
                    "groups": {ROOM: [], OTHER_ROOM: []}}
         self.path = self.root / "members.json"
         self.path.write_text(json.dumps(options), encoding="utf-8")
+        (self.root / options["database_file"]).write_bytes(empty_database())
         self.stores = []
         self.store = self.new_store()
         self.store.register("测试成员", ROOM, CAT)

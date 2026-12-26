@@ -4,10 +4,13 @@ import json
 import logging
 import threading
 import time
+from contextlib import ExitStack
+from support.empty_database import empty_database
+from support.loopback import local_server
 from support.observed_reply import observed_reply
 import unittest
 from dataclasses import replace
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -56,18 +59,22 @@ class Handler(BaseHTTPRequestHandler):
                 result = {"content": [{"type": "text", "text": self.server.errors[params["name"]]}],
                           "isError": True}
             elif params["name"] == "generate_image":
+                pending = self.server.pending or not self.server.release.is_set()
                 self.server.submitted.set()
-                result = {"_meta": {"usemagpie.ai/pending": "img_contract"},
-                          "content": [{"type": "text", "text": "still being made"}], "isError": False}
+                if pending:
+                    result = {"_meta": {"usemagpie.ai/pending": "img_contract"},
+                              "content": [{"type": "text", "text": "still being made"}], "isError": False}
+                else:
+                    result = self.image()
             elif params["name"] == "analyze_image":
                 result = {"content": [{"type": "text", "text": "左侧旧职业为软件开发，右侧为白底肖像"}]}
-            else:
+            elif params["name"] == "generation_result":
                 self.server.waiting.set()
                 self.server.release.wait(5)
-                result = ({"content": [{"type": "text", "text": "generation failed"}], "isError": True}
-                          if self.server.fail else
-                          {"content": [{"type": "image", "mimeType": "image/png",
-                                        "data": base64.b64encode(self.server.image).decode()}], "isError": False})
+                result = self.image()
+            else:
+                self.send_error(400)
+                return
         body = json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -77,6 +84,12 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         except OSError:
             pass
+
+    def image(self):
+        if self.server.fail:
+            return {"content": [{"type": "text", "text": "generation failed"}], "isError": True}
+        return {"content": [{"type": "image", "mimeType": "image/png",
+                             "data": base64.b64encode(self.server.image).decode()}], "isError": False}
 
 
 def fixture_number(label):
@@ -163,20 +176,23 @@ def lookup(tool_name, **arguments):
 
 class ImageGenerationTests(unittest.TestCase):
     def setUp(self):
-        self.directory = RecyclableTemporaryDirectory()
-        self.root = Path(self.directory.name).resolve()
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.resources = ExitStack()
+        self.addCleanup(self.resources.close)
+        self.root = Path(self.resources.enter_context(RecyclableTemporaryDirectory())).resolve()
+        self.server = self.resources.enter_context(local_server(Handler))
         self.server.calls, self.server.image, self.server.fail = [], PNG, False
         self.server.errors = {}
+        # 待处理协议和并发场景保留任务轮询，其余用例走服务直接返回成品的路径。
+        self.server.pending = False
         self.server.submitted, self.server.release = threading.Event(), threading.Event()
         self.server.waiting = threading.Event()
         self.server.release.set()
-        self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.server_thread.start()
         self.magpie = MagpieTools({"base_url": "http://127.0.0.1:%d" % self.server.server_address[1]})
         self.client = MagpieImages(self.magpie, self.root / "output")
         config = self.root / "members.json"
-        config.write_text(json.dumps({"database_file": "members.db", "history_enabled": True,
+        database = self.root / "members.db"
+        database.write_bytes(empty_database())
+        config.write_text(json.dumps({"database_file": database.name, "history_enabled": True,
                                       "daily_clear": False, "groups": {ROOM: []}}), encoding="utf-8")
         self.members = MemberStore(config, "wxid_robot")
         self.members.initialize()
@@ -193,10 +209,9 @@ class ImageGenerationTests(unittest.TestCase):
         self.plugin = Plugin()
         self.plugin.members, self.plugin.room_state = self.members, None
         self.plugin._status = StatusReplies(self.ctx.logger)
-        self.output_patch = patch("plugins.mention_chat.image_reply.OUTPUT_DIR", self.root / "output")
-        self.output_patch.start()
+        self.resources.enter_context(patch("plugins.mention_chat.image_reply.OUTPUT_DIR", self.root / "output"))
         self.portraits = self.root / "群友照片"
-        self.enterContext(patch("plugins.mention_chat.portraits.PORTRAIT_ROOT", self.portraits))
+        self.resources.enter_context(patch("plugins.mention_chat.portraits.PORTRAIT_ROOT", self.portraits))
         self.plugin.actions = ReplyActions()
         self.plugin.image_reply.start(self.ctx, self.plugin._status)
         self.sequence = 0
@@ -206,14 +221,10 @@ class ImageGenerationTests(unittest.TestCase):
         self.server.release.set()
         self.plugin.image_reply.close()
         self.plugin._status.close()
-        self.output_patch.stop()
         self.service.close()
         self.members.close()
-        self.server.shutdown()
-        self.server.server_close()
-        self.server_thread.join()
         RECENT_IMAGES.clear()
-        self.directory.cleanup()
+        self.resources.close()
 
     def message(self, text="/生图 水彩橘猫", *, sender="wxid_member", record=True, **changes):
         self.sequence += 1
@@ -261,6 +272,7 @@ class ImageGenerationTests(unittest.TestCase):
         return path
 
     def test_mcp_pending_then_large_image_keeps_binary_and_one_submission(self):
+        self.server.pending = True
         self.server.image = PNG + b"\0" * (2 * 1024 * 1024)
         first = self.client.submit("水彩橘猫", filename="large")
         self.assertEqual(first.task_id, "img_contract")
@@ -292,6 +304,7 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertTrue(self.ctx._llm.plans)
 
     def test_safety_rejection_explains_reason_without_retry_or_raw_error(self):
+        self.server.pending = True
         rejection = ("no image: api.openai.com: 400 Bad Request: Your request was rejected by the safety system. "
                      "If you believe this is an error, contact us at help.openai.com and include the request ID req_test.")
         for tool in ("generate_image", "generation_result"):
@@ -310,6 +323,7 @@ class ImageGenerationTests(unittest.TestCase):
                 self.assertEqual(sum(c["name"] == "generate_image" for c in self.server.calls), 1)
 
     def test_interrupted_image_result_explains_the_failure_without_resubmitting(self):
+        self.server.pending = True
         self.server.errors = {"generation_result": "no image: unexpected EOF"}
         self.plugin.on_message(self.message(), self.ctx)
         self.wait_done()
@@ -1396,6 +1410,7 @@ class ImageGenerationTests(unittest.TestCase):
                 self.assertIn("引用", self.backend.texts[-1][1])
 
     def test_quoted_image_and_recent_own_image_reach_magpie_even_with_planning_failure(self):
+        self.server.pending = True
         quoted, _ = self.reference_fixture("old-person", sender="wxid_other")
         recent, _ = self.reference_fixture("clothes")
         self.reference_fixture("bystander", sender="wxid_other")
@@ -1728,6 +1743,7 @@ class ImageGenerationTests(unittest.TestCase):
             self.assertIn("群友23", result.instruction)
 
     def test_named_profile_and_poster_copy_reach_image_model(self):
+        self.server.pending = True
         self.profile_fixture()
         self.poster_fixture()
         drawing = "画一张复古台球厅风格海报，标题「老猫子征婚启事」，正文「三十来岁，开过球房，现在看盘」。"
@@ -1748,6 +1764,7 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertEqual(self.backend.images, [(ROOM, self.server.image)])
 
     def test_context_can_lookup_full_profile_by_alias_and_inspect_exact_edit_reference(self):
+        self.server.pending = True
         self.profile_fixture()
         self.message("帮猫老板更新下面这张人物卡。")
         reference = self.poster_fixture()
@@ -1911,6 +1928,7 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertEqual(self.backend.images, [(ROOM, PNG)])
 
     def test_explicit_edit_delivers_first_result_without_review_or_redraw(self):
+        self.server.pending = True
         reference = self.poster_fixture()
         self.server.image = PNG
         with patch.object(self.ctx._llm, "complete_json", return_value={
