@@ -1,4 +1,5 @@
 export type Values = Record<string, unknown>
+export type Persona = {name: string; voice: string; prompt: string}
 export type Theme = 'system' | 'light' | 'dark'
 
 export type Field = {
@@ -77,6 +78,7 @@ export type State = {
   avatar: string
   data_dir: string
   config: Values
+  presets: Record<string, Persona>
   fields: Field[]
   transcription: {
     state: 'stopped' | 'disabled' | 'waiting' | 'ready' | 'failed'
@@ -188,7 +190,7 @@ type Inputs = {
     revision?: string
   }
   install: {path: string; trusted: true; name?: string}
-  chat: {text: string; history: ChatLine[]}
+  chat: {text: string; history: ChatLine[]; persona?: Persona}
   room_persona: {room: string}
   preview_room_persona: {room: string; revision: number}
   change_room_persona: {room: string; revision: number} & PersonaChange
@@ -211,7 +213,8 @@ type Inputs = {
   avatar: {data: string}
   restore: {id: string}
   migrate: {path: string; preview: boolean}
-  persona_import: {persona: Values; revision: string}
+  persona_import: {persona: Values; preview: true}
+  change_preset: {revision: string; label: string} & ({op: 'save'; persona: Persona} | {op: 'delete'})
 }
 
 type Outputs = {
@@ -229,7 +232,9 @@ type Outputs = {
   media: {items: FileItem[]}
   migrate: {details: string[]; rollback?: string}
   export_diagnostics: {path: string}
-  persona_export: {persona: Values}
+  persona_export: {persona: Persona}
+  persona_import: {persona: Persona}
+  change_preset: {revision: string}
 }
 
 export type Action = keyof Inputs | 'start' | 'stop' | 'restart' | 'reconnect' | 'test_model' |

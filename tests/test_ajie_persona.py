@@ -35,6 +35,45 @@ class PersonaMemoryTests(unittest.TestCase):
     def change(self, revision, op, **payload):
         return self.call("change_room_persona", op=op, revision=revision, **payload)
 
+    def test_trial_and_presets_leave_live_persona_and_chat_database_untouched(self):
+        draft = {"name": "山雀", "prompt": "先聊一本书。", "voice": "清音"}
+        saved = self.call("persona_export")["persona"]
+        revision = self.m.store.load()["revision"]
+        self.assertEqual(self.call("persona_import", preview=True, persona=draft)["persona"], draft)
+        self.call("chat", text="书名是什么？", persona=draft)
+        prompt = self.host.target.inputs[-1]["messages"][0]["content"]
+        self.assertIn("山雀", prompt)
+        self.assertIn("先聊一本书。", prompt)
+        self.assertNotIn(saved["prompt"], prompt)
+        self.assertFalse(self.m.store.database.exists())
+        self.assertFalse(self.host.receiver.messages)
+        updated = self.call("change_preset", op="save", label=" 读书 ", revision=revision, persona=draft)
+        self.assertEqual(self.m.state()["presets"], {"读书": draft})
+        self.assertEqual(self.call("persona_export"), {"persona": saved})
+        with self.assertRaisesRegex(ValueError, "其他操作更新"):
+            self.call("change_preset", op="delete", label="读书", revision=revision)
+        backup = self.call("backup")
+        self.call("change_preset", op="delete", label="读书", **updated)
+        self.assertFalse(self.m.state()["presets"])
+        self.call("restore", id=backup["id"])
+        self.assertEqual(self.m.state()["presets"], {"读书": draft})
+        self.call("chat", text="再问一次")
+        self.assertIn(saved["prompt"], self.host.target.inputs[-1]["messages"][0]["content"])
+        self.assertNotIn("先聊一本书。", self.host.target.inputs[-1]["messages"][0]["content"])
+
+    def test_trial_and_presets_reject_private_payloads_before_model_use(self):
+        persona = self.call("persona_export")["persona"]
+        revision = self.m.store.load()["revision"]
+        for changes in ({"groups": {}}, {"prompt": "长" * 24001}, {"name": "  "}, {"voice": 3}):
+            draft = persona | changes
+            with self.subTest(field=next(iter(changes))):
+                with self.assertRaises(ValueError):
+                    self.call("chat", text="测试", persona=draft)
+                with self.assertRaises(ValueError):
+                    self.call("change_preset", op="save", label="样本", revision=revision, persona=draft)
+        self.assertFalse(self.host.target.inputs)
+        self.assertEqual(self.m.store.load()["revision"], revision)
+
     def test_preview_filters_a_single_group_and_leaves_current_persona_untouched(self):
         self.call("person", op="bind", wxid=fixture.FRIEND, name="小枣")
         with self.m.runtime.knowledge(ROOM) as kb:

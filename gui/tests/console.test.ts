@@ -865,7 +865,43 @@ it('运行中的微信可重连，停止和重启都需确认', async () => {
   expect(calls('stop')).toHaveLength(1)
 })
 
-it('导入人格只发送确认后的 JSON 与当前版本', async () => {
+it('预设可以先试聊，保存预设不覆盖已启用的人格，保存草稿沿用更新后的版本', async () => {
+  const persona = {name: '小卷', voice: '清音', prompt: '先简明地说结论。'}
+  state.presets = {读书: persona}
+  respond = data => {
+    if (data.action === 'change_preset') {
+      state.revision = 'r2'
+      return {revision: 'r2'}
+    }
+    return {reply: '好。', model: 'offline-fixture', latency_ms: 30}
+  }
+  await mount()
+  await click('人格与试聊')
+  await enter('[aria-label="试聊内容"]', '之前的对话')
+  await click('发送')
+  await click('本机预设')
+  await click('放入草稿')
+  expect(element<HTMLInputElement>('[name="persona.name"]').value).toBe('小卷')
+  expect(page()).toContain('正在试用草稿')
+  expect(page()).toContain('下条消息将开始新对话')
+  await enter('[aria-label="试聊内容"]', '新问题')
+  await click('发送')
+  expect(calls('chat').at(-1)).toEqual({action: 'chat', text: '新问题', history: [], persona})
+  expect(page()).not.toContain('之前的对话')
+  await click('本机预设')
+  await enter('#preset-name', '朗读')
+  await click('存为预设')
+  expect(calls('change_preset')).toEqual([{action: 'change_preset', op: 'save', label: '朗读', persona, revision: 'r1'}])
+  await click('关闭窗口', 'dialog')
+  expect(calls('save')).toHaveLength(0)
+  await click('保存修改')
+  expect(calls('save')).toEqual([{action: 'save', revision: 'r2', changes: {
+    'persona.name': '小卷', 'persona.prompt': persona.prompt, 'persona.voice': '清音',
+  }}])
+})
+
+it('导入人格确认后进入草稿，允许直接撤销', async () => {
+  respond = data => ({persona: data.persona})
   await mount()
   await click('人格与试聊')
   const field = element<HTMLInputElement>('input[accept="application/json,.json"]')
@@ -875,7 +911,12 @@ it('导入人格只发送确认后的 JSON 与当前版本', async () => {
   await settle()
   expect(calls('persona_import')).toHaveLength(0)
   await click('确认导入')
-  expect(calls('persona_import')).toEqual([{action: 'persona_import', persona, revision: 'r1'}])
+  expect(calls('persona_import')).toEqual([{action: 'persona_import', persona, preview: true}])
+  expect(element<HTMLInputElement>('[name="persona.name"]').value).toBe('测试名')
+  await click('撤销修改')
+  await click('放弃修改')
+  expect(element<HTMLInputElement>('[name="persona.name"]').value).toBe('A 姐')
+  expect(calls('save')).toHaveLength(0)
 })
 
 it('任务采样不可用时保留后台说明，空样本不会计成零延迟', async () => {

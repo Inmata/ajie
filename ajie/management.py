@@ -13,7 +13,7 @@ from . import VERSION, assets, community, extensions, transfer
 from .fields import FIELDS
 from .logbook import Logbook
 from .runtime import Runtime
-from .settings import Settings, public_settings, groups_view, require_model
+from .settings import Settings, checked_persona, public_settings, groups_view, require_model
 
 THEMES = ("system", "light", "dark")
 LIVE_VIEWS = ("status", "home", "tasks", "logs", "rooms", "memory", "plugins", "backups", "media")
@@ -25,7 +25,7 @@ EVENTS = {
     "forget_memory": "停用记忆", "edit_memory": "修订记忆", "persona_import": "导入人格",
     "preview_room_persona": "试生成群人格",
     "restore_memory": "恢复记忆", "change_room_persona": "更新群人格", "change_room_voice": "更新群音色",
-    "persona_export": "导出人格", "export_diagnostics": "导出诊断包",
+    "change_preset": "管理人格预设", "persona_export": "导出人格", "export_diagnostics": "导出诊断包",
 }
 
 
@@ -97,7 +97,8 @@ class Management:
                 result.update(version=VERSION, configured=bool(data.get("wechat_account") or data["llm"].get("api_key")),
                               mode="offline" if rt.backend_factory else "wechat", account=data.get("wechat_account", ""),
                               avatar=assets.avatar(self.directory), data_dir=str(self.directory),
-                              config=public_settings(data), fields=list(FIELDS.values()))
+                              config=public_settings(data), fields=list(FIELDS.values()),
+                              presets=data.get("persona_presets", {}))
             activity, counts = rt.plugins.activity() if rt.running else (None, {})
             if activity != self._activity:
                 self._activity = activity
@@ -139,10 +140,12 @@ class Management:
                 not isinstance(m, dict) or m.get("role") not in ("assistant", "user") or
                 not isinstance(m.get("content"), str) for m in history):
             raise ValueError("试聊上下文格式不正确或过长")
+        if trial:
+            persona = checked_persona(body["persona"]) if "persona" in body else data["persona"]
         start = time.perf_counter()
         try:
             if trial:
-                state = PersonalityState("preview", **data["persona"])
+                state = PersonalityState("preview", **persona)
                 author = PersonalityLLM(client, state, current=lambda: True, for_reply=True)
                 reply = author.complete_text(CHAT_STYLE_PROMPT, text, history=history[-30:])
             else:
@@ -247,10 +250,15 @@ class Management:
             return {"message": "已更新本机管理台头像"}
         if action == "persona_export":
             return {"persona": self.store.load()["persona"]}
+        if action == "change_preset":
+            with rt.lock:
+                revision = self.store.change_preset(body.get("revision"), body.get("op"), body.get("label"),
+                                                    body.get("persona"))
+            return {"revision": revision}
         if action == "persona_import":
-            persona = body.get("persona")
-            if not isinstance(persona, dict) or set(persona) != {"name", "voice", "prompt"}:
-                raise ValueError("人格包应包含名字、默认音色和人格设定")
+            persona = checked_persona(body.get("persona"))
+            if body.get("preview"):
+                return {"persona": persona}
             rt.save(body.get("revision"), {f"persona.{k}": v for k, v in persona.items()})
             return {"message": "已导入人格设置"}
         if action == "export_diagnostics":

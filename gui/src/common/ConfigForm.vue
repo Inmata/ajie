@@ -9,7 +9,7 @@ import SaveBar from './SaveBar.vue'
 const props = defineProps<{group: string; bucket?: (field: Field) => string}>()
 const emit = defineEmits<{saved: []}>()
 const {state, pending, offline} = useConsole()
-const {fields, values, saved, dirty, validation, conflict, requiresStop, reset, save} = useDraft(
+const {fields, values, saved, revision, dirty, validation, conflict, requiresStop, reset, save} = useDraft(
   () => state.value.fields.filter(field => (field.group || '系统') === props.group),
   () => state.value.config,
 )
@@ -17,7 +17,7 @@ const sections = computed(() => fieldGroups(fields.value, props.bucket || (() =>
 async function submit() {
   if (dirty.value && await save()) emit('saved')
 }
-defineExpose({dirty, conflict})
+defineExpose({dirty, conflict, revision, values})
 </script>
 
 <template>

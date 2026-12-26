@@ -112,6 +112,17 @@ def update_groups(data, groups):
                 image_allowlist=images)
 
 
+def checked_persona(persona):
+    if not isinstance(persona, dict) or set(persona) != {"name", "voice", "prompt"}:
+        raise ValueError("人格包应包含名字、默认音色和人格设定")
+    values = {key: checked("persona." + key, value) for key, value in persona.items()}
+    if not values["name"] or len(values["name"]) > 64:
+        raise ValueError("请填写 1 到 64 字的名字")
+    if not values["voice"] or len(values["prompt"]) > 24000:
+        raise ValueError("请填写默认音色，人格设定须在 24000 字以内")
+    return values
+
+
 def public_settings(data):
     return {k: (bool(read_field(data, k)) if k in PRIVILEGED else read_field(data, k)) for k in FIELDS}
 
@@ -167,10 +178,7 @@ class Settings(ConfigStore):
         if data.get("owner_wxid"):
             if validate_account(data["owner_wxid"]) == data.get("wechat_account"):
                 raise ValueError("维护者与机器人要用两个微信账号")
-        if not data["persona"]["name"].strip() or len(data["persona"]["name"]) > 64:
-            raise ValueError("请填写 1 到 64 字的名字")
-        if not data["persona"]["voice"] or len(data["persona"]["prompt"]) > 24000:
-            raise ValueError("请填写默认音色，人格设定须在 24000 字以内")
+        checked_persona(data["persona"])
         if set(data["groups"]) != set(data["chat_allowlist"]):
             raise ValueError("启用群和微信收发列表不一致")
         management = maintenance_options(data)
@@ -195,6 +203,22 @@ class Settings(ConfigStore):
             for plugin, section in BACKGROUND.items():
                 data["plugins"].setdefault(plugin, {})["enabled"] = data[section]["enabled"]
             return super().save({**data, "revision": uuid.uuid4().hex})
+
+    def change_preset(self, revision, op, label, persona):
+        if not isinstance(label, str) or not 1 <= len(label.strip()) <= 64:
+            raise ValueError("请给预设取一个 1 到 64 字的名字")
+        label = label.strip()
+        with self._write_lock:
+            data = self.load()
+            verify_revision(data, revision)
+            presets = data.setdefault("persona_presets", {})
+            if op == "save":
+                presets[label] = checked_persona(persona)
+            elif op == "delete" and label in presets:
+                del presets[label]
+            else:
+                raise ValueError("请选择已有的人格预设")
+            return self.save(data)["revision"]
 
     def set_plugin_options(self, name, changes):
         if name not in BACKGROUND:

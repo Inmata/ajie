@@ -55,9 +55,9 @@ field("模型", "llm.magpie_tools.base_url", "工具服务地址", "http://127.0
 field("模型", "llm.magpie_tools.timeout_seconds", "工具超时（秒）", 45, low=1, high=120, decimal=True, apply="reload")
 field("模型", "llm.magpie_tools.max_result_chars", "工具结果保留字符", 4000, low=200, high=20000, apply="reload")
 field("人格", "persona.name", "名字", "A 姐", apply="live")
+field("人格", "persona.voice", "默认音色", "星瞳", apply="live", help="群内单独设置的音色优先。")
 field("人格", "persona.prompt", "人格设定", "", kind="textarea", apply="live",
       help="留空使用内置人格。填写后用这份设定替换默认口吻，仍保留真实身份、关系和功能边界。")
-field("人格", "persona.voice", "默认音色", "星瞳", apply="live", help="群内单独设置的音色优先。")
 field("聊天", "members.history_enabled", "保存聊天记录", False, path="history_enabled", apply="stop",
       help="关闭时停用依赖记录的插件，保留人物目录和本机原记录。只根据本轮艾特和明确引用回复。")
 field("聊天", "members.daily_clear", "每天清空聊天记录", False, path="daily_clear", apply="stop",

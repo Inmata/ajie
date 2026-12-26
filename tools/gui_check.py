@@ -43,6 +43,37 @@ def dismiss_notice(page):
         close.click()
 
 
+def preset_check(page, app, picture):
+    saved = app.store.load()["persona"]
+    name = page.get_by_label("名字", exact=True)
+    name.fill("云尾")
+    page.get_by_label("人格设定", exact=True).fill("喜欢讲笑话，也爱聊电影。")
+    button(page, "本机预设").click()
+    page.get_by_placeholder("预设名称", exact=True).fill("一起看电影")
+    button(page, "存为预设").click()
+    expect(button(page, "放入草稿")).to_be_enabled()
+    picture("presets")
+    button(page, "关闭窗口").click()
+    expect(button(page, "保存修改")).to_be_enabled()
+    button(page, "撤销修改").click()
+    button(page, "放弃修改").click()
+    expect(name).to_have_value(saved["name"])
+    button(page, "本机预设").click()
+    button(page, "放入草稿").click()
+    expect(name).to_have_value("云尾")
+    expect(page.get_by_text("正在试用草稿", exact=False)).to_be_visible()
+    assert app.store.load()["persona"] == saved
+    button(page, "撤销修改").click()
+    button(page, "放弃修改").click()
+    button(page, "本机预设").click()
+    button(page, "删除预设 一起看电影").click()
+    button(page, "删除预设").click()
+    expect(page.get_by_text("还没有本机预设。")).to_be_visible()
+    button(page, "关闭窗口").click()
+    dismiss_notice(page)
+    print("预设保存、撤销、重新载入和删除保持当前人格不变")
+
+
 def room_voice_check(page, app, picture):
     voice = page.get_by_label("本群音色", exact=True)
     save = button(page, "保存群音色")
@@ -355,7 +386,9 @@ def check(label="screens", review=None, photo=None):
                     elif name == "media":
                         expect(page.locator(".resource").first).to_be_visible()
                     picture(name)
-                    if name == "plugins":
+                    if name == "persona":
+                        preset_check(page, app, picture)
+                    elif name == "plugins":
                         room_options_check(page, app, picture)
                 draft_check(page, app, receiver, picture)
                 if review:

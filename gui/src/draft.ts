@@ -115,5 +115,5 @@ export function useDraft(
     return true
   }
 
-  return {fields, values, saved, changed, dirty, conflict, requiresStop, validation, prepare, reset, save}
+  return {fields, values, saved, revision, changed, dirty, conflict, requiresStop, validation, prepare, reset, save}
 }
