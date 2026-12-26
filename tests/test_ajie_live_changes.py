@@ -94,6 +94,79 @@ class LiveChanges(unittest.TestCase):
             current = self.m.runtime.app.plugins.records["mention_chat"].context.llm
             self.assertEqual(current.chat_reasoning_effort, expected)
 
+    def test_tool_settings_reach_all_live_clients_and_refuse_busy_switch(self):
+        self.save({"logs.trace": False})
+        for name in ("web_search", "vision", "image_generation"):
+            self.plugin(name, "enable")
+        self.start()
+        manager = self.m.runtime.plugins
+        chat = manager.records["mention_chat"]
+        changes = {"llm.magpie_tools.base_url": "http://127.0.0.1:39123",
+                   "llm.magpie_tools.timeout_seconds": 17, "llm.magpie_tools.max_result_chars": 777}
+        old = self.m.store.load()["llm"]["magpie_tools"]
+        for feature in ("tools.search", "tools.vision", "tools.image"):
+            with self.subTest(feature=feature), manager.borrow_service(feature, fixture.ROOM) as current:
+                self.assertIsNotNone(current)
+                with self.assertRaisesRegex(ValueError, "正在处理任务"):
+                    self.save(changes)
+                self.assertEqual(self.m.store.load()["llm"]["magpie_tools"], old)
+        self.save(changes)
+        with manager.borrow_service("tools.search", fixture.ROOM) as search, \
+                manager.borrow_service("tools.vision", fixture.ROOM) as vision, \
+                manager.borrow_service("tools.image", fixture.ROOM) as images:
+            for client in (search, vision.client):
+                self.assertEqual((client.base_url, client.timeout, client.max_result_chars),
+                                 (changes["llm.magpie_tools.base_url"], 17, 777))
+            self.assertEqual(images._client.endpoint.url, changes["llm.magpie_tools.base_url"] + "/mcp/magpie/image")
+        self.assertIs(manager.records["mention_chat"], chat)
+        self.assertEqual(self.receiver.starts, 1)
+
+    def test_image_planner_rebinds_its_own_cached_writer_and_judge(self):
+        self.save({"logs.trace": False})
+        self.plugin("image_generation", "enable")
+        self.start()
+        manager = self.m.runtime.plugins
+        with manager.borrow_service("tools.image", fixture.ROOM) as images:
+            original = images._ctx.llm.model, images._ctx.jev.model
+        self.save({"llm.model": "offline/writer", "llm.jev.model": "offline/judge"})
+        with manager.borrow_service("tools.image", fixture.ROOM) as images:
+            self.assertNotEqual((images._ctx.llm.model, images._ctx.jev.model), original)
+            self.assertEqual((images._ctx.llm.model, images._ctx.jev.model), ("offline/writer", "offline/judge"))
+
+    def test_local_optional_clients_follow_settings_and_failed_switch_restores_tools(self):
+        self.save({"logs.trace": False})
+        self.plugin("web_search", "enable")
+        for service in ("llm", "jev", "magpie"):
+            folder = self.temp / ("probe_" + service)
+            folder.mkdir()
+            (folder / "plugin.json").write_text(json.dumps({
+                "name": folder.name, "dependencies": ["web_search"], "provides": ["probe." + service],
+                "optional_services": [service],
+            }), encoding="utf8")
+            (folder / "__init__.py").write_text(f"""
+class Plugin:
+    def on_load(self, ctx):
+        client = ctx.{service}
+        if "{service}" == "magpie" and client.timeout == 13:
+            raise ValueError("模拟工具配置冲突")
+        ctx.provide("probe.{service}", client)
+""", encoding="utf8")
+            self.api({"action": "install", "path": str(folder), "trusted": True})
+            self.plugin(folder.name, "enable")
+        self.start()
+        manager = self.m.runtime.plugins
+        original = self.m.store.load()["llm"]["magpie_tools"]["base_url"]
+        self.save({"llm.model": "offline/new", "llm.jev.model": "offline/judge"})
+        for feature, model in (("probe.llm", "offline/new"), ("probe.jev", "offline/judge")):
+            with manager.borrow_service(feature, fixture.ROOM) as client:
+                self.assertEqual(client.model, model)
+        with self.assertRaisesRegex(ValueError, "模拟工具配置冲突"):
+            self.save({"llm.magpie_tools.base_url": "http://127.0.0.1:39123", "llm.magpie_tools.timeout_seconds": 13})
+        self.assertEqual(self.m.store.load()["llm"]["magpie_tools"]["base_url"], original)
+        for feature in ("tools.search", "probe.magpie"):
+            with manager.borrow_service(feature, fixture.ROOM) as client:
+                self.assertEqual(client.base_url, original)
+
     def test_learning_progress_follows_worker_scope(self):
         self.save({}, groups=[dict(g, enabled=True) for g in fixture.GROUPS])
         self.plugin("memory_learning", "save", exclude_rooms=[fixture.OFF])

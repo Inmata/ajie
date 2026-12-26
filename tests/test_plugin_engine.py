@@ -438,6 +438,30 @@ class Plugin:
         self.assertIs(self.manager.records["sample"], original)
         self.assertEqual(original.instance.calls, ["新消息"])
 
+    def test_disabled_update_checks_saved_settings_and_keeps_old_package_usable(self):
+        original = {"greeting": {"type": "string", "default": "你好"}}
+        renamed = {"salutation": {"type": "string", "default": "早安"}}
+        source = self.plugin("greet", folder=self.root / "input", options=original, version="1")
+        self.assertTrue(self.manager.install(source, trusted=True)["ok"])
+        self.assertTrue(self.manager.configure("greet", {"greeting": "欢迎回来"})["ok"])
+        self.plugin("greet", folder=source.parent, options=renamed, version="2")
+        dormant = PluginManager(self.official, self.store, None, {"text.receive"}, dormant=True)
+        for manager in (dormant, self.manager):
+            with self.subTest(dormant=manager.dormant):
+                result = manager.update("greet", source, trusted=True)
+                self.assertFalse(result["ok"])
+                self.assertIn("greeting", result["error"])
+                self.assertEqual(self.manager.discover()["greet"].version, "1")
+        self.assertTrue(self.manager.enable("greet")["ok"])
+        self.assertEqual(self.manager.records["greet"].context.config["greeting"], "欢迎回来")
+        self.assertTrue(self.manager.disable("greet")["ok"])
+        self.plugin("greet", folder=source.parent, options=original, version="3")
+        self.assertTrue(dormant.update("greet", source, trusted=True)["ok"])
+        self.assertFalse(self.row("greet")["enabled"])
+        self.assertTrue(self.manager.enable("greet")["ok"])
+        self.assertEqual(self.row("greet")["version"], "3")
+        self.assertEqual(self.manager.records["greet"].context.config["greeting"], "欢迎回来")
+
     def test_dormant_install_configure_and_update_never_import_code(self):
         manager = PluginManager(self.official, self.store, None, {"text.receive"}, dormant=True)
         self.addCleanup(manager.shutdown)

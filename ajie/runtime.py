@@ -201,22 +201,26 @@ class Runtime:
                     raise ValueError("更换账号、群收发范围或记录权限前，请先停止机器人")
                 if not changed and data == old:
                     return old
-                reloads = {k.split(".")[0] for k in changed if FIELDS[k]["apply"] == "reload"}
+                reloads = {"magpie" if k.startswith("llm.magpie_tools.") else k.partition(".")[0]
+                           for k in changed if FIELDS[k]["apply"] == "reload"}
                 restarted = {k for k in changed if FIELDS[k]["apply"] == "restart"}
                 if "llm" in reloads and data["plugins"]["mention_chat"]["enabled"]:
                     require_model(data)
                 targets = []
                 rows = app.plugins.status() if reloads else ()
-                if reloads & {"llm", "media"}:
+                if reloads & {"llm", "magpie", "media"}:
                     specs = app.plugins.discover()
                     media = {MEDIA_PROVIDERS[k] for k in changed if k in MEDIA_PROVIDERS}
+                    services = reloads & {"llm", "magpie"}
+                    if changed & {"llm.base_url", "llm.api_key"} or any(k.startswith("llm.jev.") for k in changed):
+                        services.add("jev")
                     for row in rows:
                         name = row["name"]
                         spec = specs.get(name)
                         if not spec or not row["enabled"] or name in BACKGROUND:
                             continue
                         if not (media.intersection(spec.provides)
-                                or "llm" in reloads and "llm" in spec.services):
+                                or services.intersection(spec.services | spec.optional_services)):
                             continue
                         targets.append(name)
                 targets.extend(name for name, section in BACKGROUND.items()

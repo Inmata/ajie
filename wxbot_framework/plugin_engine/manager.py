@@ -245,7 +245,7 @@ class PluginManager:
             previous.require_idle()
         return previous
 
-    def _switch(self, name, specs, *, changes=None, enabled=None, remove=False):
+    def _switch(self, name, specs, *, changes=None, enabled=None, remove=False, updating=False):
         """先准备候选，再将配置与分发目标一起切换。任何可失败的准备都保留旧实例。"""
         spec = specs.get(name)
         previous = self._require_idle(name)
@@ -263,7 +263,8 @@ class PluginManager:
             dependents = sorted(n for n, other in participants.items() if name in other.dependencies)
             if dependents:
                 raise _Dependency(f"请先停用依赖此插件的插件：{', '.join(dependents)}")
-        if enabled or (changes and changes.keys() != {"enabled"}):
+        # 停用期间也要检验已保存的参数。新版若删掉旧字段，配置界面无法再提交它。
+        if enabled or (changes and changes.keys() != {"enabled"}) or (updating and raw.keys() - {"enabled"}):
             options = validate_options(spec, raw)
         candidate = None
         if enabled:
@@ -453,7 +454,8 @@ class PluginManager:
                                 specs[name] = packages.local_spec(target)
                             previous = self._switch(name, specs,
                                                     changes={"enabled": False} if installing else None,
-                                                    enabled=False if remove else None, remove=remove)
+                                                     enabled=False if remove else None, remove=remove,
+                                                     updating=not (installing or remove))
                             spec = None if remove else specs[name]
                 self._finish(previous)
             except (Exception, SystemExit) as error:

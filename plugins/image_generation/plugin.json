@@ -8,6 +8,13 @@
   "dependencies": [
     "mention_chat"
   ],
+  "services": [
+    "llm",
+    "magpie"
+  ],
+  "optional_services": [
+    "jev"
+  ],
   "provides": [
     "tools.image"
   ],
