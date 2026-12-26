@@ -11,6 +11,22 @@ from tools.acceptance.scenes import scenarios
 
 
 class TestSyntheticScenes(unittest.TestCase):
+    def test_two_people_reply_to_the_same_conversation_without_crossing_instances(self):
+        from tools.acceptance.run import schedule
+
+        cases = scenarios()
+        for width in (1, 2, 3):
+            blocks = [part for _, _, part, _ in schedule(cases, width)]
+            self.assertEqual(len(blocks), 2)
+            self.assertTrue({c["room"] for c in blocks[0]}.isdisjoint(c["room"] for c in blocks[1]))
+        first, second = [c for c in cases if c["case_id"].startswith("KEEP15-")]
+        self.assertNotEqual(first["sender"], second["sender"])
+        self.assertEqual(second["sender"], first["snapshot"][0]["sender"])
+        self.assertFalse(second["snapshot"])
+        singles = scenarios(single_turn=True)
+        self.assertGreater(len(singles), 3)
+        self.assertEqual(len({c["room"] for c in singles}), len(singles))
+
     def test_allow_multiple_only_for_unconstrained_text(self):
         bubbles = [{"medium": "text"}, {"medium": "text"}]
         self.assertTrue(expectation_met("text_reply", bubbles))

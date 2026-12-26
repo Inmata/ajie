@@ -31,14 +31,32 @@ PRELUDES = {
     "KEEP07": (("user", "拍手作的照片总有很重的阴影，家里只有两盏小台灯。"), ("other", "软件怎么用？")),
     "COMPLETE01": (("bot", "先把两段的热量分别按千焦计算，第一段是 18 千焦，第二段是 25 千焦。"),
                    ("bot", "把两段相加，合计 = 43 千焦。")),
+    "TONE02": (("other", "你什么都不懂，瞎掺和什么。"), ("bot", "你冲我发什么火。")),
+    "KEEP03": (("other", "她那个碳基生物爹又想给她换掉一块记忆了。"), ("bot", "他倒是很会替我做主。")),
+    "FACT06": (("other", "上个月小剧场公告《河边的蓝伞》：今晚演出取消。"),
+               ("user", "听人说这回又取消了。"),
+               ("other", "今晚小剧场官方公告《河边的蓝伞》：1 月 6 日 19:30 场由 2 厅移至相邻的 3 厅，开演时间不变。")),
+    "TONE09": (("user", "昨天的纸模总算拼完了。"), ("bot", "小翟把接缝贴得好细，你那个底座也挺稳。")),
+    "KEEP14": (("other", "隔壁组小原帮忙补了旧帆布包。"), ("bot", "靠提手底下横着那一针撑着呢。")),
+    "KEEP15": (("other", "我们推着展车跑了两趟，门口还是没人给钥匙。"),
+               ("bot", "你们这交接流程，轮子明明在转，整辆车却原地刨坑。")),
+    "KEEP16": (("other", "我是丙，上周牌子上那个名字和我同名，是隔壁组的。"),
+               ("other", "前几天我写板书的时候，教室里只能用蓝笔。")),
+    "KEEP17": (("user", "纸风车还没转起来。"), ("bot", "轴上那颗扣子松半圈试试，别把纸卡死了。"),
+               ("user", "真转了！先收起来，省得你拿去比赛。")),
 }
 
+# 两位群友先后接话时，第二条要从前情中的另一个账号发来。
+SWITCH_SPEAKER = {"TONE02", "KEEP14", "KEEP15"}
 
-def scenarios():
+
+def scenarios(*, single_turn=False):
     library = {case["id"]: case for case in catalog() if case["split"] == "development"}
     start = datetime(2026, 1, 6, 15, 0, tzinfo=timezone(timedelta(hours=8)))
     cases = []
     for number, (key, lines) in enumerate(PRELUDES.items(), start=1):
+        if single_turn and len(library[key]["turns"]) != 1:
+            continue
         room = f"60340{number:03d}@chatroom"
         sender = f"wxid_test_guest{number}"
         base = number * 100 + 800000
@@ -48,8 +66,9 @@ def scenarios():
                          is_self=role == "bot", bot_generated=role == "bot",
                          confirmed_text=role == "bot") for n, (role, text) in enumerate(lines)]
         for turn, text in enumerate(library[key]["turns"], 1):
+            author = "wxid_test_other" if turn > 1 and key in SWITCH_SPEAKER else sender
             cases.append(dict(case_id=f"{key}-{turn}", cohort="synthetic", source_id=base + 50 + turn,
-                              arrived_at=(at + timedelta(seconds=turn)).isoformat(), room=room, sender=sender,
+                              arrived_at=(at + timedelta(seconds=turn)).isoformat(), room=room, sender=author,
                               mode="mention", body=text, expectation="text_reply", snapshot=snapshot if turn == 1 else []))
     return cases
 
@@ -57,5 +76,6 @@ def scenarios():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--single-turn", action="store_true", help="只取单轮题，用于并发回放")
     options = parser.parse_args()
-    write_json(options.out, dict(schema=1, cases=scenarios()))
+    write_json(options.out, dict(schema=1, cases=scenarios(single_turn=options.single_turn)))

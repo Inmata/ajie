@@ -28,6 +28,10 @@ def schedule(cases, batch_size):
         by_cohort[case["cohort"]].append(case)
     for cohort, group in by_cohort.items():
         split = (len(group) // 2 // batch_size) * batch_size
+        # 同一道合成题的相邻轮次依赖上轮实际交付，不能拆到另一个全新实例。
+        if cohort == "synthetic":
+            while split and "room" in group[split] and group[split - 1].get("room") == group[split]["room"]:
+                split -= batch_size
         blocks = (group[:split], group[split:]) if split else (group,)
         for index, block in enumerate(blocks, 1):
             order = SIDES if index == 1 else SIDES[::-1]
