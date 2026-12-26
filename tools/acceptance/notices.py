@@ -208,7 +208,8 @@ def run():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--helium-low", action="store_true", required=True, help="仅用已批准的固定网关和脚本内虚构题")
-    parser.parse_args()
+    parser.add_argument("--out", type=Path, default=OUTPUT, help="新建的本机验收目录")
+    OUTPUT = parser.parse_args().out
     report = run()
     print("主模型调用", report["calls"], "路由核对", report["route_audit"]["valid"])
     raise SystemExit(0 if report["complete"] else 1)
