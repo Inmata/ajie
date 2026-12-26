@@ -13,6 +13,86 @@ def event(case, kind, ms, **fields):
 
 
 class AcceptanceReportTest(unittest.TestCase):
+    def numbered_delivery(self, observed, *, count=3):
+        words = ["开门先通风。", "工具用完归位。", "下班记得关窗。"]
+        events = [event("shift", "ingress", 10)]
+        for i, text in enumerate(words[:count], 1):
+            events.append(event("shift", "submitted", 10 + i, delivery_id=900 + i,
+                                purpose="answer", medium="text", body=text))
+        for offset, i in enumerate(observed):
+            events.append(event("shift", "received", 20 + offset, delivery_id=900 + i, verified=True,
+                                purpose="answer", medium="text", body=words[i - 1]))
+        events.append(event("shift", "end", 40, expectation=count, status="ok",
+                            text_difference={"category": "layout_only"}))
+        return events
+
+    def test_repeated_sample_does_not_extend_delivery_or_duplicate_a_part(self):
+        rows = self.numbered_delivery([1, 1, 2, 2], count=2)
+        result = build_report({"shift": rows}, {"shift": rows})
+        pair = result["pairs"][0]
+        self.assertTrue(pair["comparable"])
+        report = pair["baseline"]
+        self.assertEqual(report["confirmed_answers"], 2)
+        self.assertEqual(report["first_answer_ms"], 10)
+        self.assertEqual(report["final_answer_ms"], 12)
+        self.assertEqual(report["delivery_check"], dict(received_parts=[1, 2], unconfirmed_parts=[],
+                                                        duplicate_receipts=2))
+        self.assertEqual(report["text_check"]["text_difference"], {"category": "layout_only"})
+        self.assertNotIn("开门先通风", json.dumps(result, ensure_ascii=False))
+
+    def test_missing_middle_is_located_even_if_an_extra_echo_restores_the_count(self):
+        for observed in ([1, 3], [1, 1, 3], [3, 1, 3]):
+            with self.subTest(observed=observed):
+                rows = self.numbered_delivery(observed)
+                pair = build_report({"shift": rows}, {"shift": rows})["pairs"][0]
+                report = pair["baseline"]
+                self.assertFalse(pair["comparable"])
+                self.assertEqual(report["state"], "evidence_gap")
+                self.assertEqual(report["confirmed_answers"], 2)
+                self.assertEqual(report["delivery_check"]["received_parts"], list(dict.fromkeys(observed)))
+                self.assertEqual(report["delivery_check"]["unconfirmed_parts"], [2])
+                self.assertIn("missing_receiver_confirmation", report["gaps"])
+                self.assertIsNone(report["final_answer_ms"])
+
+    def test_incompatible_number_or_body_cannot_fill_a_delivery_gap(self):
+        for change, reason in [({"delivery_id": 908}, "unmatched_receiver_confirmation"),
+                               ({"body": "另一轮的答复。"}, "conflicting_delivery"),
+                               ({"delivery_id": None}, "unidentified_delivery")]:
+            with self.subTest(change=change):
+                rows = self.numbered_delivery([1, 2, 3])
+                rows[5].update(change)
+                report = build_report({"shift": rows}, {})["pairs"][0]["baseline"]
+                self.assertIn(reason, report["gaps"])
+                self.assertEqual(report["delivery_check"]["unconfirmed_parts"], [2])
+                self.assertEqual(report["confirmed_answers"], 2)
+
+    def test_unlabelled_legacy_receipts_have_no_invented_ordinals(self):
+        rows = self.numbered_delivery([1, 2], count=2)
+        for row in rows:
+            row.pop("delivery_id", None)
+        report = build_report({"shift": rows}, {})["pairs"][0]["baseline"]
+        self.assertEqual(report["state"], "passed")
+        self.assertEqual(report["confirmed_answers"], 2)
+        self.assertIsNone(report["delivery_check"])
+
+    def test_known_submissions_without_a_receiver_remain_unconfirmed(self):
+        rows = self.numbered_delivery([], count=2)
+        report = build_report({"shift": rows}, {})["pairs"][0]["baseline"]
+        self.assertEqual(report["state"], "receipt_unknown")
+        self.assertEqual(report["delivery_check"]["unconfirmed_parts"], [1, 2])
+        self.assertEqual(report["first_backend_answer_ms"], 1)
+        self.assertIsNone(report["first_answer_ms"])
+
+    def test_mixed_numbering_preserves_known_timing_without_guessing_which_part(self):
+        rows = self.numbered_delivery([1, 3])
+        rows[1].pop("delivery_id")
+        rows.insert(1, event("shift", "received", 11, purpose="progress", medium="text", verified=True))
+        report = build_report({"shift": rows}, {})["pairs"][0]["baseline"]
+        self.assertEqual(report["first_backend_answer_ms"], 1)
+        self.assertEqual(report["first_progress_ms"], 1)
+        self.assertIn("unidentified_delivery", report["gaps"])
+        self.assertIsNone(report["delivery_check"]["unconfirmed_parts"])
+
     def test_acknowledged_failure_never_counts_as_a_fast_answer(self):
         events = [
             event("case", "ingress", 0),

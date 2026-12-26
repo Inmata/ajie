@@ -94,6 +94,27 @@ class FieldTests(unittest.TestCase):
 
 
 class GroupReplayTests(unittest.TestCase):
+    def test_import_uses_the_same_numbered_receipts_as_the_report(self):
+        from eval.from_replay import response
+        from tools.acceptance.gateway import HELIUM_LOW
+        from tools.acceptance.report import build_report
+        model = dict(kind="model", purpose="写回复", status="ok", model=HELIUM_LOW.model,
+                     provider="agy-tui", served_model=HELIUM_LOW.model, reasoning_effort=HELIUM_LOW.effort,
+                     response_id="fixture", pinned_route=True, gateway_tries="1", usage_source="response",
+                     at_ns=1_000_000)
+        rows = [dict(kind="ingress", at_ns=0), model]
+        for i, text in enumerate(("门口集合。", "带上水杯。"), 1):
+            part = dict(delivery_id=i, purpose="answer", medium="text", body=text)
+            rows.append(dict(kind="submitted", at_ns=i*3_000_000, **part))
+            rows.append(dict(kind="received", at_ns=i*3_000_000+1_000_000, verified=True, **part))
+        rows.extend([dict(rows[3], at_ns=8_000_000), dict(kind="end", at_ns=9_000_000, expectation=2)])
+        rows = [dict(e, cohort="synthetic") for e in rows]
+        observation = build_report({"case": rows}, {})["pairs"][0]["baseline"]
+        self.assertEqual([e["text"] for e in response(observation, rows)["events"]], ["门口集合。", "带上水杯。"])
+        rows.pop(5)
+        with self.assertRaisesRegex(ValueError, "收件分段"):
+            response(observation, rows)
+
     def test_roles_quote_and_bare_mentions_are_wire_data_not_answer_hints(self):
         from eval.group_chat import cases, requests, review_context
         from tools.acceptance.replay import native_message

@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from tools.acceptance.gateway import HELIUM_LOW
-from tools.acceptance.report import read_events
+from tools.acceptance.report import delivery_evidence, read_events
 from . import group_chat
 from .answers import SIDES, measure_side
 from .compare import prepare
@@ -44,13 +44,20 @@ def response(observation, stream):
     attempt = {k: call[k] for k in ("provider", "model", "served_model", "reasoning_effort", "status")}
     start = observation["ingress_ns"]
     records = []
+    deliveries = []
     for event in stream:
-        if event["kind"] != "received" or not event.get("verified"):
+        if event["kind"] == "received" and event.get("verified"):
+            if event["medium"] != "text" or not event.get("body"):
+                raise ValueError("本组仅支持有收件正文的文字题")
+        elif event["kind"] != "submitted":
             continue
-        if event["medium"] != "text" or not event.get("body"):
-            raise ValueError("本组仅支持有收件正文的文字题")
         if not start <= event["at_ns"] <= observation["end_ns"]:
             raise ValueError("收件回执超出当前请求的记录范围")
+        deliveries.append(event)
+    _, received, _, gaps = delivery_evidence(sorted(deliveries, key=lambda event: event["at_ns"]))
+    if gaps:
+        raise ValueError("收件分段缺失或与提交记录不符")
+    for event in received:
         records.append(dict(kind=event["purpose"], text=event["body"], medium="text", verified=True,
                             at_ms=round((event["at_ns"] - start) / 1e6, 3)))
     if sum(event["kind"] == "answer" for event in records) != observation["confirmed_answers"]:

@@ -205,6 +205,64 @@ def expectation_met(expected, answers):
     return False
 
 
+def delivery_evidence(events):
+    """按本轮隔离收件端的分件编号对账。旧日志没有编号时，保留原有观测，段号未知。"""
+    submitted = [e for e in events if e["kind"] == "submitted" and e.get("purpose") == "answer"
+                 and e.get("verified") is not False
+                 and e.get("status") in (None, "ok", "success", "submitted", "confirmed")]
+    received = [e for e in events if e["kind"] == "received" and e.get("verified") is not False]
+    if not any(e.get("purpose") == "answer" and e.get("delivery_id") is not None for e in submitted + received):
+        return submitted, received, None, []
+
+    # 编号只在当前请求内使用。正文仅用于核对同号记录，不写入报告。
+    identities, conflicts, gaps = {}, set(), set()
+    sent, seen = {}, {}
+    confirmed = []
+    numbered_submissions = True
+    duplicates = 0
+    for rows, index in ((submitted, sent), (received, seen)):
+        for row in rows:
+            number = row.get("delivery_id")
+            if type(number) not in (int, str) or number == "":
+                if row.get("purpose") == "answer":
+                    gaps.add("unidentified_delivery")
+                    if index is sent:
+                        numbered_submissions = False
+                else:
+                    confirmed.append(row)
+                continue
+            known = identities.setdefault(number, {})
+            for field in ("purpose", "medium", "body"):
+                value = row.get(field)
+                if value is not None and known.setdefault(field, value) != value:
+                    conflicts.add(number)
+            if number in index:
+                if index is seen and number not in conflicts:
+                    duplicates += 1
+            else:
+                index[number] = row
+    if conflicts:
+        gaps.add("conflicting_delivery")
+    positions = {number: i for i, number in enumerate(sent, 1)} if numbered_submissions else {}
+    order = []
+    for number, row in seen.items():
+        if number in conflicts:
+            continue
+        if row.get("purpose") == "answer" and positions:
+            if number not in positions:
+                gaps.add("unmatched_receiver_confirmation")
+                continue
+            order.append(positions[number])
+        confirmed.append(row)
+    missing = [i for number, i in positions.items() if number not in seen or number in conflicts]
+    if missing:
+        gaps.add("missing_receiver_confirmation")
+    detail = dict(received_parts=order if positions else None, unconfirmed_parts=missing if positions else None,
+                  duplicate_receipts=duplicates)
+    confirmed.sort(key=lambda row: row["at_ns"])
+    return list(sent.values()) if numbered_submissions else submitted, confirmed, detail, sorted(gaps)
+
+
 def analyze_case(events, plan):
     gaps = []
     valid = []
@@ -241,15 +299,12 @@ def analyze_case(events, plan):
     expected = closing.get("expectation", plan.get("expectation"))
     reported_status = closing.get("status")
     in_window = [event for event in valid if start <= event["at_ns"] <= end] if has_window else []
-    confirmed = [event for event in in_window if event["kind"] == "received"
-                 and event.get("verified") is not False]
+    submitted, confirmed, delivery_check, delivery_gaps = delivery_evidence(in_window)
     answers = [event for event in confirmed if event.get("purpose") == "answer"]
+    if answers or delivery_gaps != ["missing_receiver_confirmation"]:
+        gaps.extend(delivery_gaps)
     progress = [event for event in confirmed if event.get("purpose") == "progress"]
     progress_signal = [event for event in in_window if event["kind"] == "progress"]
-    submitted = [event for event in in_window if event["kind"] == "submitted"
-                 and event.get("purpose") == "answer"
-                 and event.get("verified") is not False
-                 and event.get("status") in (None, "ok", "success", "submitted", "confirmed")]
     unknown = [event for event in in_window if event["kind"] == "receipt_unknown"]
     unverified = [event for event in in_window if event["kind"] == "received"
                   and event.get("verified") is False]
@@ -280,7 +335,8 @@ def analyze_case(events, plan):
         state = "progress_only"
     else:
         state = "no_answer"
-    if source == "history" and not answers and expected != "silence":
+    if not answers and (delivery_gaps == ["missing_receiver_confirmation"]
+                        or source == "history" and expected != "silence"):
         gaps.append("missing_receiver_confirmation")
     final = latest if state == "passed" else None
     first_submission = submitted[0]["at_ns"] if submitted else None
@@ -307,7 +363,8 @@ def analyze_case(events, plan):
                 last_answer_ms=elapsed_ms(start, latest),
                 last_submission_ms=elapsed_ms(start, last_submission),
                 observed_ms=elapsed_ms(start, end) if has_window else None,
-                confirmed_answers=len(answers), unknown_receipts=len(unknown), unverified_receipts=len(unverified),
+                delivery_check=delivery_check, confirmed_answers=len(answers),
+                unknown_receipts=len(unknown), unverified_receipts=len(unverified),
                 late_receipts=late, first_answer_coverage=coverage(valid, start, first),
                 final_answer_coverage=coverage(valid, start, final),
                 calls=calls, model_cache=cache_groups(calls), accounting=account_calls(calls),
