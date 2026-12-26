@@ -33,7 +33,7 @@ async function submit() {
       <h2>你好，我是 A 姐</h2>
       <p>可以先填模型，和我聊两句。等你选好群、按下启动，再去微信里见。</p>
       <div class="stack compact">
-        <Migrate @done="go('home', '', true)"/>
+        <Migrate :has-draft="dirty" @done="go('home', '', true)"/>
         <button class="link" @click="go('home')">先看看管理台<ArrowRight/></button>
       </div>
     </section>

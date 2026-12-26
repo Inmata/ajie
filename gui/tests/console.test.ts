@@ -232,6 +232,33 @@ it('轮询保留模型草稿，外部改动阻止覆盖，清除密钥需确认'
   expect(calls('save')[0]).toEqual({action: 'save', revision: 'r2', changes: {'llm.api_key': null}})
 })
 
+it('测试连接期间保存了另一个地址，旧接口的回包不能给新配置报成功', async () => {
+  let finish!: () => void
+  respond = data => {
+    if (data.action === 'save') {
+      Object.assign(state.config, data.changes)
+      state.revision = 'r2'
+      return {}
+    }
+    const reply = {model: '同名模型', latency_ms: 321}
+    if (calls('test_model').length === 1) return new Promise(resolve => { finish = () => resolve(reply) })
+    return reply
+  }
+  await mount()
+  await click('模型连接')
+  await click('测试连接')
+  await enter('[name="llm.base_url"]', 'https://new.invalid')
+  await click('保存修改')
+  finish()
+  await settle()
+  expect(page()).not.toContain('上次测试')
+  expect(page()).not.toContain('模型已响应')
+  expect(page()).toContain('请重新测试连接')
+  await click('测试连接')
+  expect(page()).toContain('上次测试')
+  expect(page()).toContain('模型已响应')
+})
+
 it('无法保存时保留草稿并支持取消离开页面', async () => {
   respond = () => Response.json({error: '输入值不合适'}, {status: 400})
   await mount()
@@ -476,6 +503,34 @@ it('群详情区分继承和覆盖，清除设置只更新当前群', async () =
     {action: 'change_room_voice', room: roomId, voice: '炫神'},
     {action: 'change_room_voice', room: roomId, voice: null},
   ])
+})
+
+it('群音色未保存时，切页、切群和停用当前群都能取消并保留选择', async () => {
+  state.groups[1]!.enabled = true
+  respond = data => data.action === 'room_voice'
+    ? {voice: '星瞳', override: null, default_voice: '星瞳', choices: ['星瞳', '清音']}
+    : {items: []}
+  await mount()
+  await click('群与成员')
+  const selector = '[aria-label="本群音色"]'
+  const other = '.room-item:nth-child(2) button'
+  await enter(selector, '清音')
+  await click('模型连接')
+  await click('取消')
+  expect(element<HTMLSelectElement>(selector).value).toBe('清音')
+  for (const trigger of [other, '[aria-label="启用测试一群"]']) {
+    element(trigger).click()
+    await settle()
+    await click('取消')
+    expect(element<HTMLSelectElement>(selector).value).toBe('清音')
+  }
+  expect(calls('save')).toHaveLength(0)
+  element(other).click()
+  await settle()
+  await click('放弃修改')
+  expect(calls('room_voice').at(-1)?.room).toBe(otherId)
+  expect(element<HTMLSelectElement>(selector).value).toBe('')
+  expect(calls('change_room_voice')).toHaveLength(0)
 })
 
 it('群学习进度保留每群游标与连续失败，修订和忘记各自绑定同一条记录', async () => {
@@ -733,6 +788,87 @@ it('初次设置导入失败可重试，读完迁移结果后进入概览', asyn
   await click('关闭窗口', 'dialog')
   expect(element('h1').textContent).toBe('运行概览')
   expect(calls('start')).toHaveLength(0)
+})
+
+it('初次设置有草稿时，导入前说明会放弃修改，取消后还能继续填写', async () => {
+  state.configured = false
+  respond = data => {
+    if (data.preview) return {details: ['找到一份配置']}
+    state.configured = true
+    state.revision = 'r2'
+    state.config['llm.model'] = 'imported'
+    return {details: ['已导入']}
+  }
+  await mount()
+  await enter('[name="llm.model"]', 'new-model')
+  await click('导入旧配置')
+  await enter('#legacy-path', 'D:\\待导入')
+  await click('预览')
+  await click('应用导入')
+  expect(element('dialog:last-of-type').textContent).toContain('未保存的修改')
+  await click('取消', 'dialog:last-of-type')
+  await click('关闭窗口', 'dialog')
+  expect(calls('migrate')).toHaveLength(1)
+  expect(element<HTMLInputElement>('[name="llm.model"]').value).toBe('new-model')
+  await click('导入旧配置')
+  await click('应用导入')
+  await click('放弃修改并导入')
+  await click('完成', 'dialog')
+  expect(element('h1').textContent).toBe('运行概览')
+  expect(page()).toContain('imported')
+  expect(calls('save')).toHaveLength(0)
+})
+
+it('群开关保存期间不能另开编辑，完成后按最新版本修改长群名', async () => {
+  let finish!: () => void
+  respond = data => {
+    if (data.action === 'room_voice') return {voice: '星瞳', override: null, default_voice: '星瞳', choices: ['清音']}
+    if (data.action !== 'save') return {items: []}
+    state.groups = data.groups as State['groups']
+    state.revision = 'r' + (calls('save').length + 1)
+    if (calls('save').length === 1) return new Promise(resolve => { finish = () => resolve({}) })
+    return {}
+  }
+  await mount()
+  await click('群与成员')
+  element('[aria-label="启用测试二群"]').click()
+  await settle()
+  expect(button('编辑群聊').disabled).toBe(true)
+  expect(button('添加群聊').disabled).toBe(true)
+  await enter('[aria-label="查找群名或群 ID"]', '测试一')
+  await enter('[aria-label="本群音色"]', '清音')
+  finish()
+  await settle()
+  expect(element('main section h2').textContent).toBe('测试一群')
+  expect(element<HTMLInputElement>('[aria-label="查找群名或群 ID"]').value).toBe('测试一')
+  expect(element<HTMLSelectElement>('[aria-label="本群音色"]').value).toBe('清音')
+  await click('编辑群聊')
+  const name = '长群名' + 'x'.repeat(125)
+  await enter('#room-name', name)
+  await click('保存群聊')
+  expect(calls('save')[1]?.revision).toBe('r2')
+  expect(element('main section h2').textContent).toBe(name)
+})
+
+it('群名保存中不接受会被回包丢弃的输入，保存失败保留原草稿', async () => {
+  let finish!: () => void
+  respond = data => data.action === 'save' ? new Promise(resolve => {
+    finish = () => resolve(Response.json({error: '暂时无法保存群聊'}, {status: 400}))
+  }) : {items: []}
+  await mount()
+  await click('群与成员')
+  await click('编辑群聊')
+  await enter('#room-name', '等会再聊')
+  await click('保存群聊')
+  expect(element('#room-name').matches(':disabled')).toBe(true)
+  element('dialog').dispatchEvent(new Event('cancel', {cancelable: true}))
+  await settle()
+  expect(document.querySelector('#room-edit')).not.toBeNull()
+  finish()
+  await settle()
+  expect(element('dialog').textContent).toContain('暂时无法保存群聊')
+  expect(element<HTMLInputElement>('#room-name').value).toBe('等会再聊')
+  expect(element('#room-name').matches(':disabled')).toBe(false)
 })
 
 it('添加群默认停用，停用时不加载资料，启用后只提交群配置', async () => {

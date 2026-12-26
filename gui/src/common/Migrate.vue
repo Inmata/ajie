@@ -5,6 +5,7 @@ import { useConsole } from '../console'
 import type { Output } from '../api'
 import Sheet from './Sheet.vue'
 
+const props = defineProps<{hasDraft?: boolean}>()
 const emit = defineEmits<{done: []}>()
 const {state, pending, ask, run} = useConsole()
 const open = ref(false)
@@ -20,8 +21,9 @@ async function inspect() {
 async function apply() {
   if (!preview.value || state.value.running || !await ask({
     title: '导入旧配置？',
-    body: '将按预览更新当前本机配置。请核对来源目录，导入后再启动服务。\n' + path.value,
-    ok: '确认导入', danger: true,
+    body: (props.hasDraft ? '导入成功后会放弃初次设置中未保存的修改。\n' : '') +
+      '将按预览更新当前本机配置。请核对来源目录，导入后再启动服务。\n' + path.value,
+    ok: props.hasDraft ? '放弃修改并导入' : '确认导入', danger: true,
   })) return
   imported.value = await run('migrate', {path: path.value, preview: false,
     song_folder: useSongs.value ? preview.value.song_folder : undefined})
@@ -38,7 +40,7 @@ function close() {
 </script>
 
 <template>
-  <button type="button" @click="open = true"><FolderInput/>导入旧配置</button>
+  <button type="button" :disabled="pending.has('save')" @click="open = true"><FolderInput/>导入旧配置</button>
   <Sheet v-if="open" :title="imported ? '迁移结果' : '从 helper 导入'" @close="close">
     <template v-if="!imported">
       <p>选择原有配置所在的本机目录。管理台会先读取内容供你核对，保持源目录不变。</p>

@@ -6,7 +6,7 @@ import { duration } from '../format'
 import type { Field, ModelCall } from '../api'
 import ConfigForm from '../common/ConfigForm.vue'
 
-const {state, run, pending, offline} = useConsole()
+const {state, run, pending, offline, notify, route} = useConsole()
 const last = ref<ModelCall>()
 const form = ref<InstanceType<typeof ConfigForm>>()
 const bucket = (field: Field) => {
@@ -19,7 +19,15 @@ const bucket = (field: Field) => {
 watch(() => state.value.revision, () => last.value = undefined)
 
 async function test() {
-  last.value = await run('test_model', {}, '模型已响应')
+  const revision = state.value.revision
+  const result = await run('test_model', {})
+  if (route.value !== 'models') return
+  if (revision !== state.value.revision) {
+    notify('配置已变更，请重新测试连接。')
+    return
+  }
+  last.value = result
+  if (result) notify(result.message || '模型已响应')
 }
 </script>
 

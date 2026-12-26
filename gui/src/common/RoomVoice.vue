@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useConsole, useResult } from '../console'
+import { guardChanges, useConsole, useResult } from '../console'
 import type { RoomVoice } from '../api'
 
 const props = defineProps<{room: string}>()
@@ -8,6 +8,9 @@ const {post, run, pending, offline} = useConsole()
 const {result, error, busy, load} = useResult<RoomVoice>()
 const choice = ref('')
 const saving = computed(() => pending.has('change_room_voice'))
+const dirty = computed(() => !!result.value && choice.value !== (result.value.override || ''))
+guardChanges(() => dirty.value)
+defineExpose({dirty})
 
 async function refresh() {
   await load(() => post('room_voice', {room: props.room}))
@@ -44,7 +47,7 @@ void refresh()
           </option>
           <option v-for="voice in result.choices" :key="voice" :value="voice">{{ voice }}</option>
         </select>
-        <button type="submit" :disabled="saving || !!offline || choice === (result.override || '')">保存群音色</button>
+        <button type="submit" :disabled="saving || !!offline || !dirty">保存群音色</button>
       </div>
       <small v-if="!result.choices.length">未安装可选角色音色。</small>
     </template>
