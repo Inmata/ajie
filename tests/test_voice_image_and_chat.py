@@ -110,7 +110,7 @@ class ImageAndChatVoice(unittest.TestCase):
             writer = Writer(f.models, "这个标题我记下了，先不开始做图。")
             f.ctx._llm = writer
             fields = Plan("field_input", contract=("只定标题", "封面用哪个标题"))
-            with patch("plugins.mention_chat.decide_frame", return_value=fields):
+            with patch("plugins.mention_chat.reply_route.decide_frame", return_value=fields):
                 f.send("@机器人\u2005标题用「水波 /生图 蓝鸭」", mentions=(fixture.BOT,))
             self.assertEqual(self.spoken(f), ["这个标题我记下了，先不开始做图。\n「水波 /生图 蓝鸭」"])
             self.assertTrue(writer.writes[0]["有另附的精确内容"])

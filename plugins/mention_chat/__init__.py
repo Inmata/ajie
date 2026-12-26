@@ -6,7 +6,6 @@ import time
 from collections import OrderedDict
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
 
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.conversation import foreground_trace as trace
@@ -18,7 +17,7 @@ from wxbot_framework.conversation.preview import history_preview
 from wxbot_framework.conversation.status_replies import StatusReplies
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget, ReplyExpired
 from wxbot_framework.conversation.dialogue import Dialogue, resolve_reply_quote
-from wxbot_framework.conversation.mention_tools import (ALL_IMAGES, IMAGE_WINDOW_SECONDS,
+from wxbot_framework.conversation.mention_tools import (IMAGE_WINDOW_SECONDS,
                                                         SEARCH_RETRY_SECONDS, MentionTools, ToolOutcome,
                                                         previous_question, public_search_topic,
                                                         read_tool_options)
@@ -40,15 +39,14 @@ from .._shared import idiom_state
 from wxbot_framework.conversation.cold_state import COMMAND as COLD_COMMAND, LIST_COMMAND as COLD_LIST_COMMAND
 from .reply_actions import FORMAT_SECONDS, ReplyActions
 from plugins._shared.availability import cold_active, enabled, room_enabled
-from .features import allowed_action
-from .conversation_frame import FrameCache, Plan, build_scene, has_anchor, native_reply
+from .conversation_frame import FrameCache, build_scene, native_reply
 from .brief import read as decide_frame
 from .direct_address import Address, address_for, asks_for_silence, first_delivery, restricted_answer
 from plugins._shared.songs import nickname_call
-from plugins._shared.images import EDIT_HINT, PROGRESS_WORDS, asks_portrait_list
 from plugins._shared.voice import (COMMAND as VOICE_COMMAND, READ_COMMAND as VOICE_READ_COMMAND,
                                    REPLY_COMMAND as VOICE_REPLY_COMMAND)
-from .reply_turn import ReplyTurn, _tool_followup, _remember_tool_followup, wants_detail, reply_seconds
+from .reply_route import ReplyRoute
+from .reply_turn import ReplyTurn, _arrival_time, _tool_followup, _remember_tool_followup, wants_detail, reply_seconds
 from .reply_sources import ReplySources
 from .reply_writer import ReplyWriter
 
@@ -56,11 +54,6 @@ GAME_FEATURE = "idiom_chain"
 USED_SAMPLE = 10
 # 框架按已编译桥接声明的图片能力；没有时找不到图要如实说“收不到图片”，而不是让对方去引用。
 IMAGE_CAPABILITY = "group.image.receive"
-
-
-def _arrival_time(received_at):
-    queued = max(0.0, time.monotonic() - received_at)
-    return datetime.now(timezone.utc) - timedelta(seconds=queued)
 
 
 class TurnChanged(Exception):
@@ -761,345 +754,13 @@ class Plugin:
             restricted_answer(self,message,ctx,clean_query,snapshot,turns,"unproven_replay")
             return
         with ctx.service("tools.image", message.chat_id) as drawing:
-            response = self._route_message(message, ctx, turns, address, clean_query, drawing, song_request)
+            route = ReplyRoute(self, message, ctx, turns, address, clean_query, drawing)
+            response = route.dispatch(song_request)
         # 路由结束即归还图片服务。等待文字、点歌和分段发送时不阻塞切换。
         if response is not None:
             yield from response
 
-    def _route_message(self, message, ctx, turns, address, clean_query, drawing, song_request):
-        images = drawing is not None
-        songs = enabled(ctx, message, "media.song")
-        vision = enabled(ctx, message, "tools.vision")
-        source = address.source
-        active_budget = CURRENT.get()
-        checked_status = (address.direct and not address.shared and not message.data.get("quote")
-                          and self._wait is not None and (not images or drawing.recent_task(message) is None))
-        if checked_status and self._wait.followup(message, ctx, clean_query, addressed=True):
-            if turns is not None:
-                turns.claim(message)
-            if active_budget is not None:
-                active_budget.reply_state.reason = "status"
-            return
-        previous_song = turns.continuation(message) if songs and turns is not None else None
-        song_command = None
-        if song_request is not None:
-            with ctx.service("media.song", message.chat_id) as player:
-                if not player:
-                    return
-                song_command = player.command_song(song_request)
-        elif (previous_song and previous_song.voice_action == "点歌"
-                and not previous_song.other_recipient and not message.is_self and not message.data.get("quote")
-                and (source or not addressed_elsewhere(message)) and not turns.active(message)):
-            with ctx.service("media.song", message.chat_id) as player:
-                if player:
-                    song_command = player.follow_song(clean_query, previous_song.text)
-        if song_command:
-            if not songs:
-                return
-            if turns is not None:
-                turns.claim(message)
-            snapshot = self.members.conversation_snapshot(message)
-            return self._deliver_song(message, ctx, clean_query, song_command, snapshot, ctx.personality(message), turns, 0)
-        game = self.room_game(message.chat_id, ctx, message=message)
-        reference = native_reply(message)
-        if game and not reference and self.is_move(clean_query, game):
-            return
-        frame_plan = None
-        image_input = None
-        explicit_elsewhere = bool(message.data.get("at_members") and self.members.account not in message.data["at_members"])
-        if (self.contextual_routing and (self.contextual_rooms is None or message.chat_id in self.contextual_rooms) and self.actions is not None and turns is not None and not message.is_self
-                and (not is_control(message.text) or self._quoted_image_command(message)) and not turns.claimed(message)
-                and (reference or (not explicit_elsewhere and clean_query and len(clean_query)<=2000
-                                    and not turns.active(message) and (source or not addressed_elsewhere(message))
-                                    and (images and drawing.has_waiting_choice(message, allow_plain=len(clean_query) <= 190)
-                                         or (len(clean_query)<=190 and has_anchor(self.members,message,source,self.aliases)))))):
-            snapshot = self.members.conversation_snapshot(message)
-            quote = message.data.get("quote") or {}
-            image_quote = None
-            direct = source == "nickname" or address.direct
-            if (images or vision) and (reference or direct) and str(quote.get("ref_type")) == "3":
-                image_quote = RECENT_IMAGES.resolve_quote(self.members, message.chat_id, quote, snapshot.anchor_time, message.received_at)
-                ctx.logger.info("生图引用核验：消息=%s 结果=%s", snapshot.anchor_id, image_quote.status)
-            # The sender can answer a pending question with a new native quote and no @.
-            # Expose the possible continuation to the judge; only a real mandate may fill the slot.
-            if images:
-                image_input = drawing.waiting_input(message, ctx, directed=bool(source) or reference,
-                                                            image_quote=image_quote)
-            if image_input:
-                binding = ("number_mismatch" if image_input.question.native_number else "number_unconfirmed") if (
-                    image_input.relation == "unbound") else image_input.relation
-                ctx.logger.info("生图追问核验：消息=%s 任务=%s 结果=%s", snapshot.anchor_id,
-                                image_input.job.filename if image_input.job else "format", binding)
-            bound_choice = bool(image_input and image_input.relation != "unbound" and (
-                image_input.question.choice or image_input.kind in ("等创作要求", "等选画面主体")))
-            scene = build_scene(self.members, message, snapshot, clean_query, source, self.aliases,
-                                quoted_image=image_quote, pending_image_choice=bound_choice, address=address)
-            if not reference and len(clean_query)>190 and not (image_input and image_input.question.choice
-                                             and image_input.relation in ("unquoted", "quoted")):
-                scene = None
-            tied = image_input is not None and image_input.relation == "quoted"
-            if scene and image_quote is not None and self._quoted_image_command(message):
-                scene.state["本轮引用生图命令"] = "本人正文以 /生图 开头；判断是否委托，别把示例当授权"
-            if scene and image_input and image_input.relation != "unbound":
-                image_input = drawing.with_tentative(image_input, message, ctx, scene)
-                scene.state["当前等待用户回答的生图任务"] = image_input.facts()
-                if image_input.question.choice and len(clean_query)>190:
-                    scene.state["画图追问的完整本轮原话"] = re.sub(r"wxid_[A-Za-z0-9_-]+", "[成员]", clean_query)
-                if tied:
-                    # This native id came from the very send that asked the question.
-                    # Text/history is context, not an alternate proof for this action.
-                    scene = replace(scene, explicit=True, quote_missing=False)
-            if message.data.get("quote") and (scene is None or scene.quote_missing and not reference):
-                # A quote that cannot be bound to this room/session/generation cannot authorize a tool.
-                if source not in ("structural","typed","nickname"):
-                    return
-                message=replace(message,data={**message.data,"quote":{}})
-                scene=None
-                frame_plan=Plan("safe_text",reason="missing-quote",generation=snapshot.generation)
-            if not scene and not source:return  # Old/unauthenticated background rows never fall back into media routing.
-            current_song = None
-            if scene and songs and len(clean_query) <= 85:
-                with ctx.service("media.song", message.chat_id) as player:
-                    if player:
-                        current_song, complete = player.identify(clean_query)
-                        if current_song:
-                            scene.state["可核实的实体"] = {
-                                "本句与正式歌名/别名匹配": current_song.title,
-                                "完整播放请求": complete,
-                                "注意": "同名日常用语不是点歌授权，要结合正在回复谁。",
-                            }
-            if scene:
-                key=(turn_key(message),snapshot.generation,snapshot.anchor_id,images,songs,vision)
-                def interpret():
-                    return decide_frame(scene, self._context_judge(ctx), images=images, songs=songs)
-                frame_plan=self.frame_cache.read(key,interpret)
-                if not allowed_action(frame_plan.mode, images=images, songs=songs):
-                    frame_plan = Plan("safe_text" if source else "silent", reason="disabled", generation=snapshot.generation)
-                if trace.enabled():
-                    diag.emit("front.plan", action=trace.choice(frame_plan.mode), quoted=bool(reference),
-                              selected=bool(scene.scoped_quote), target_ref=trace.row_ref(frame_plan.ref),
-                              version=snapshot.generation, available=not scene.quote_missing)
-                if reference and scene.quote_missing and frame_plan.mode not in ("silent","paused","clarify"):
-                    # The local row may be absent even for a real quote. Its text is not a tool credential.
-                    frame_plan = Plan("clarify",reason="unverified quote",generation=snapshot.generation,
-                                      question="无法核实引用的原消息，请对方重新发一下原话或原图")
-                if image_quote is not None and frame_plan.mode == "legacy":
-                    # This turn already evaluated whether the direct picture quote is a mandate.
-                    # The compatibility router may not upgrade that decision into creation.
-                    frame_plan = replace(frame_plan, mode="safe_text", reason="image quote is not a legacy action")
-                if image_quote is not None and frame_plan.mode == "safe_text":
-                    # A missing attachment is still a quote. Vision must not look up a different recent image.
-                    frame_plan = replace(frame_plan, quoted_image=image_quote)
-                if reference or image_quote is not None:
-                    ctx.logger.info("引用意图判断：消息=%s 动作=%s 原因=%s",
-                                    snapshot.anchor_id, frame_plan.mode, frame_plan.reason)
-                if (image_input and image_input.relation == "unbound" and message.data.get("quote")
-                        and frame_plan.mode in ("create", "edit")):
-                    # This quote could be a stale or unconfirmed clarification. It doesn't start a new task.
-                    frame_plan = replace(frame_plan, mode="clarify", reason="unbound image quote",
-                                         question="没有证据表明引用的是当前生图追问；确认要继续原任务还是单独发起")
-                if image_input and frame_plan.mode != "image_input":
-                    ctx.logger.info("生图追问未续接：消息=%s 分流=%s 原因=%s",
-                                    snapshot.anchor_id, frame_plan.mode, frame_plan.reason)
-                if frame_plan.image_choice_audit:
-                    answer, probability, margin = frame_plan.image_choice_audit
-                    ctx.logger.info("生图追问判断：消息=%s 选项=%s 分数=%.3f 差值=%.3f",
-                                    snapshot.anchor_id, answer, probability, margin)
-                if not self.members.snapshot_is_current(snapshot):
-                    if trace.enabled():
-                        diag.emit("front.stop", reason="snapshot")
-                    emit("frame_exit", source_id=snapshot.anchor_id, result="snapshot_expired")
-                    return
-                if trace.enabled():
-                    diag.emit("front.adopt", action=trace.choice(frame_plan.mode), edge="consumes",
-                              target_ref=trace.row_ref(frame_plan.ref),
-                              from_quote=bool(scene.scoped_quote and scene.scoped_quote == frame_plan.ref))
-                must_reply = address.direct
-                if frame_plan.mode in ("silent","paused","safe_text") and must_reply and asks_for_silence(
-                        strip_at_labels(self._submitted_words(message))):
-                    # Opting out of words is not cancelling a separately authorized media request.
-                    if trace.enabled():
-                        diag.emit("front.stop", reason="requested_silence")
-                    emit("direct_reply",source_id=snapshot.anchor_id,result="requested_silence")
-                    return
-                # The ordinary text vote selects a modality, not the source of facts.
-                # A status question still needs the requester's real image job.
-                if (images and frame_plan.mode == "safe_text" and must_reply and not reference and not address.shared
-                        and image_input is None and drawing.recent_task(message) is not None
-                        and drawing.status(message, ctx, clean_query, read_only=True)):
-                    turns.claim(message)
-                    return
-                if frame_plan.mode in ("silent","paused") and must_reply:
-                    if trace.enabled():
-                        diag.emit("front.override", reason="direct", action="restricted")
-                    restricted_answer(self,message,ctx,clean_query,snapshot,turns,frame_plan.reason or frame_plan.mode)
-                    return
-                if frame_plan.mode=="silent":
-                    if trace.enabled():
-                        diag.emit("front.stop", reason="silent")
-                    emit("frame_exit", source_id=snapshot.anchor_id, result="silent", reason=frame_plan.reason)
-                    return
-                if frame_plan.mode!="legacy":
-                    # A verified conversational answer may cross speakers; execution still requires its own proof.
-                    if not self.frame_cache.claim((turn_key(message),message.dispatch_epoch,message.dispatch_sequence)):
-                        emit("frame_exit", source_id=snapshot.anchor_id, result="duplicate")
-                        return
-                    source=source or ("quoted_request" if reference else "contextual")
-                    turns.claim(message)
-                    message=replace(message,data={**message.data,"_contextual_frame":frame_plan})
-                    if frame_plan.mode=="paused":
-                        self._decision_pause(message,ctx,snapshot)
-                        return
-                    if frame_plan.mode == "image_input":
-                        action = frame_plan.reason
-                        result, selected = drawing.use_waiting_input(
-                            image_input, message, ctx, frame_plan.image_text, action)
-                        ctx.logger.info("生图追问处理：消息=%s 建议=%s 判定=%s", snapshot.anchor_id, action, result)
-                        if selected:
-                            message, original, mode = selected
-                            if mode == "create":
-                                drawing.request(message, ctx, original, mode=mode,
-                                                         recovery_epoch=image_input.question.epoch,
-                                                         recovery_refs=(image_input.question.native_number,))
-                                return
-                            return self._reply_turn(message, ctx, original + "\n请写成文字。", game, turns=turns, source="format")
-                        if result in ("queued", "cancel", "status", "waiting"):
-                            return
-                        facts = {"未处理原因": {"missing_required_input": "必要的参考图或主体尚未提供，需要本人确认",
-                                               "no_longer_waiting": "原先等待补充的生图任务已经变化或取消",
-                                               "not_queued": "这次没有成功加入绘图队列",
-                                               "cancel_format": "原先等待选择图片或文字的任务已经取消",
-                                               "replace_blocked": "原任务已取消；新图的具体要求或素材还没确认，尚未开始",
-                                               "incompatible": "没有收到这个任务需要的内容"}.get(result, "无法确认原生图任务")}
-                        reply_in_voice(ctx, message, intent="说明没有开始画图的原因，并在需要时问一句最必要的问题",
-                                       facts=facts, delivery_guard=lambda: self._delivery_guard(
-                                           message, ctx.response_guard, snapshot, ctx.personality(message)))
-                        return
-                    if frame_plan.mode in ("text_input","field_input"):
-                        self._answer_input(message,ctx,clean_query,frame_plan,snapshot,turns)
-                        return
-                    if frame_plan.mode in ("song", "song_any", "song_list"):
-                        with ctx.service("media.song", message.chat_id) as player:
-                            if not player:
-                                return
-                            action = player.contextual_song(clean_query, frame_plan, scene, current_song, previous_song)
-                        return self._deliver_song(message, ctx, clean_query, action, snapshot, ctx.personality(message), turns, 0)
-                    if frame_plan.mode in ("edit","create","clarify"):
-                        def reply_question(needed):
-                            reply_in_voice(ctx, message, intent="只问一个澄清问题，不执行或许诺操作",
-                                           facts={"需要澄清": needed},
-                                           timeout=None if image_quote is not None else 6,
-                                           required=tuple(re.findall(r"《[^《》]{1,40}》", needed)),
-                                           delivery_guard=lambda: self._delivery_guard(
-                                               message, ctx.response_guard, snapshot, ctx.personality(message)))
-                        if frame_plan.mode in ("edit", "create"):
-                            if self._quoted_image_command(message):
-                                clean_query = command_text(message.text)[len(IMAGE_COMMAND):].strip()
-                            needed = drawing.request_from_scene(message, ctx, clean_query, frame_plan, scene, source)
-                            if needed:
-                                reply_question(needed)
-                            return
-                        if frame_plan.image_text and image_input:
-                            drawing.remember_tentative(image_input, message, ctx, frame_plan.image_text)
-                        reply_question(frame_plan.question or "对方指的是刚才哪一项")
-                        return
-                else:
-                    if reference:
-                        source=source or "quoted_request"
-                    frame_plan=None
-        answer = None if not images or frame_plan or image_input else drawing.format_answer(message, ctx, clean_query, source)
-        if answer:
-            message, original, mode = answer
-            if mode == "create":
-                if turns is not None:
-                    turns.claim(message)
-                drawing.request(message, ctx, original, mode=mode)
-                return
-            clean_query = original + "\n请写成文字。"
-            source = "format"
-        directed = source is not None
-        eligible = not message.is_self and (directed or not addressed_elsewhere(message))
-        if not frame_plan and eligible and self._wait is not None and self._wait.resend(message, ctx, clean_query):
-            if turns is not None:
-                turns.claim(message)
-            return
-        inventory = images and asks_portrait_list(clean_query)
-        chat_answer = bool(answer or inventory)
-        depth = 0
-        if frame_plan:
-            chat_answer = True
-        if images and not chat_answer and not message.is_self and image_input is None:
-            if ((eligible and drawing.archive_followup(message, ctx, clean_query))
-                    or drawing.followup(message, ctx, clean_query, addressed=directed)):
-                if turns is not None:
-                    turns.claim(message)
-                return
-        if not frame_plan and eligible and not chat_answer and not message.data.get("quote"):
-            if vision and ALL_IMAGES.fullmatch(clean_query):
-                with self._followup_lock:
-                    chat_answer = bool(_tool_followup(self._image_choices, turn_key(message),
-                                                       message.received_at, IMAGE_WINDOW_SECONDS))
-                if chat_answer and not source:
-                    source = "choices"
-            elif directed and 0 < len(clean_query) <= 24 and not EDIT_HINT.search(clean_query):
-                snapshot = self.members.conversation_snapshot(message)
-                anchor, reference = recent_exchange(snapshot.history, _arrival_time(message.received_at))
-                chat_answer = (bool(anchor) and exchange_intent(clean_query, reference) == "clarify"
-                               and self._turn_judge(ctx, "clarify", anchor, previous=reference, new=clean_query))
-        recent_job = drawing.recent_task(message) if images and eligible and not chat_answer else None
-        if eligible and not source and clean_query:
-            previous = turns.continuation(message) if turns is not None and not turns.active(message) else None
-            if turns is not None and turns.claimed(message):
-                source = "continuation"
-            elif previous and self._turn_judge(ctx, "resume" if previous.other_recipient else "follow", previous.question,
-                    previous=previous.other_recipient or "\n".join(filter(None, (previous.text, previous.voice_action))),
-                    new=clean_query):
-                source, depth = "follow", previous.depth + 1
-                if exchange_intent(clean_query, previous.text) == "clarify" and not EDIT_HINT.search(clean_query):
-                    chat_answer = self._turn_judge(ctx, "clarify", previous.question, previous=previous.text,
-                                                   new=clean_query)
-            elif recent_job and (clean_query.strip(" ？?！!。") in PROGRESS_WORDS or
-                    (recent_job.stage == "complete" and EDIT_HINT.search(clean_query)) or
-                    (recent_job.stage not in ("failed", "expired", "cancelled", "delivery_unknown") and
-                     self._turn_judge(ctx, "follow", recent_job.prompt,
-                                      previous="刚已发图" if recent_job.stage == "complete" else "本人最近的绘图任务",
-                                      new=clean_query))):
-                source = "image_follow"
-        if source and turns is not None and not turns.claimed(message):
-            turns.claim(message)
-        if not frame_plan and previous_song and previous_song.voice_action == "点歌" and not inventory and not answer:
-            chat_answer = False
-        if source and eligible and not chat_answer:
-            snapshot = self.members.conversation_snapshot(message) if self.actions is not None else None
-            personality = ctx.personality(message) if snapshot else None
-            action = (self.actions.intent(message, ctx, clean_query, snapshot=snapshot)
-                      if self.actions is not None else None)
-            if action and not allowed_action(action.mode, images=images, songs=songs):
-                action = None
-            if action and action.mode in ("song", "song_any", "song_list"):
-                return self._deliver_song(message, ctx, clean_query, action, snapshot, personality, turns, depth)
-            if action is None:
-                retry = clean_query.strip(" ？?！!。") in ("重试", "再试一次")
-                with self._followup_lock:
-                    last_chat = _tool_followup(self._retry, turn_key(message), message.received_at, 300) if retry else None
-                if ((not last_chat or (recent_job and recent_job.message.received_at >= last_chat.received_at))
-                        and images and drawing.status(message, ctx, clean_query)):
-                    return
-            else:
-                if (action.mode in ("create", "edit") and recent_job and
-                        image_input is None and drawing.followup(message, ctx, clean_query, addressed=True, can_revise=True)):
-                    return
-                edit_job = (recent_job if action.mode == "edit" and recent_job and
-                            (source == "image_follow" or EDIT_HINT.search(clean_query)) and
-                            not message.data.get("quote") else None)
-                drawing.request(message, ctx, clean_query, mode=action.mode,
-                                         previous_prompt=action.previous_prompt, edit_job=edit_job)
-                return
-        if (not checked_status and not frame_plan and eligible and not chat_answer and self._wait is not None and
-                self._wait.followup(message, ctx, clean_query, addressed=directed)):
-            if turns is not None:
-                turns.claim(message)
-            return
+    def _resume_chat(self, message, ctx, turns, clean_query, game, source, depth):
         if source is None:
             return
         if turns is not None and not clean_query and not message.data.get("quote") and turns.active(message):
@@ -1112,8 +773,7 @@ class Plugin:
             if not retry:
                 _remember_tool_followup(self._retry, key, message.received_at, message)
         if retry:
-            # An old question is not a replay credential: it could have sent media, several pieces,
-            # or run a side-effecting tool. Exact-piece recovery and image job lookup run above.
+            # 重试只允许按已验证的回执恢复，不重跑可能已执行过的工具。
             return
         if CURRENT.get() is None and self._wait is not None:
             try:

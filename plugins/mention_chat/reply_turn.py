@@ -1,5 +1,7 @@
 """一次答复共用的身份、快照、预算和跨轮回调。"""
 import re
+import time
+from datetime import datetime, timedelta, timezone
 from contextlib import nullcontext
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -13,6 +15,11 @@ DETAIL_HINTS = ("详细", "详解", "细说", "展开", "具体说说", "完整"
 
 
 TOOL_FOLLOWUP_LIMIT = 64
+
+
+def _arrival_time(received_at):
+    queued = max(0.0, time.monotonic() - received_at)
+    return datetime.now(timezone.utc) - timedelta(seconds=queued)
 
 
 class TurnNeedsReview(Exception):
