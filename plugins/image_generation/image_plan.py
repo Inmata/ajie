@@ -288,7 +288,8 @@ def prepare_image(ctx, message, snapshot, sources, references, guard, profiles, 
         if question:
             return None, question
         job.required_references = len(paths)
-        guide = "两张图按本人上传顺序排列，依照各自分工。" if len(paths) == 2 else "只修改所附的这一张图。"
+        guide = (f"所附的 {len(paths)} 张图按本人上传顺序编号，按要求分工和排列。" if len(paths) > 1
+                 else "只修改所附的这一张图。")
         return ImagePlan(guide + "保留未要求改动的内容。\n" + request.strip(), paths, True), ""
     if job is not None and job.bind_delivered:
         if not references:

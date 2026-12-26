@@ -13,6 +13,8 @@ class Coverage:
 
 
 REPLAY = {
+    "PIC08": Coverage(("test_image_reference_contract.QuotedImageContracts.test_pic08_ordered_triptych_uses_only_the_requesters_files",),
+                      "原题三张图与旁人图片交错，只交本人素材和原排序要求，回执关联原委托", "模型实际拼图与微信收件", True),
     "ACK18": Coverage(("test_eval_development.DevelopmentReplayTests.test_ack18_original_lookup_acknowledges_before_request_and_closes_on_error",),
                       "指定联网先应声，搜索为空时单独交代，未把提示算作答案", "真实网络和收件耗时", True),
     "ACK10": Coverage(("test_eval_development.DevelopmentReplayTests.test_ack10_original_edit_does_not_send_late_notice",),

@@ -44,8 +44,9 @@ def resolve_own_edit(job, request):
         return (), "本轮图片没有收齐，请引用要用的原图。"
     options = {"unclear": "未明确指向本人本轮上传的图，或还要借用其他图、旧作品、档案照等材料。"}
     options.update({f"I{i}": f"明确只改本人本轮第{i}张，能仅凭顺序确定。" for i in range(1, len(records)+1)})
-    if len(records) == 2:
-        options["both"] = "本人明确指定同时使用本轮两张图，且交代了各自用途。只挑其中一张不选此项。"
+    if len(records) > 1:
+        options["all"] = (f"本人明确要求同时用齐本轮上传的 {len(records)} 张图，已说明分工或合并方法。"
+                          "只选其中一部分、数量对不上或还缺图时不选此项。")
     options["visual"] = "明确从本人本轮图片中按可见的画面特征挑一张，需查看图片才能辨认。"
     state = {"本人的改图委托": request, "本人本轮上传图数": len(records)}
     scores = job.ctx.jev.choice(state,
@@ -54,7 +55,7 @@ def resolve_own_edit(job, request):
     pick = _winner(scores)
     if pick == "unclear" or scores[pick] < .8:
         return (), "要改的是哪张图？请引用目标图。"
-    if pick == "both":
+    if pick == "all":
         return tuple(r.path for r in job.references), ""
     if pick == "visual":
         path, question = _choose_group_picture(job, job.ctx.jev, EDIT_BASE, request, records, "inspect",

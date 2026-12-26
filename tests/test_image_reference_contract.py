@@ -760,7 +760,7 @@ class QuotedImageContracts(TestCase):
         self.case.prior = "第一张取窗框形状"
         self.f.message("我发的两份草图，第一张取窗框形状，第二张取屋顶轮廓。", sender=A)
         self.picture("7483257944120071003", sender=B, digest="c" * 32)
-        self.own_materials("both")
+        self.own_materials("all")
         request = self.ask("就按刚才定的组合，窗台再加盆花。", with_quote=False)
         self.assertEqual(len(self.case.draws), 1)
         prompt, paths = self.case.draws[0]
@@ -769,6 +769,32 @@ class QuotedImageContracts(TestCase):
         self.assertIn("窗台再加盆花", prompt)
         self.assertEqual([row["source_id"] for row in self.f.members.sent_images(ROOM)],
                          [self.f.members.message_id(request)])
+
+    def test_pic08_ordered_triptych_uses_only_the_requesters_files(self):
+        from eval.run import catalog
+
+        first = self.picture(sender=A)
+        second = self.picture(OTHER, sender=A, digest="b" * 32)
+        self.picture("7483257944120071003", sender=B, digest="c" * 32)
+        third = self.picture("7483257944120071004", sender=A, digest="d" * 32)
+        self.own_materials("all")
+        question, = next(row["turns"] for row in catalog() if row["id"] == "PIC08")
+        request = self.ask(question, with_quote=False)
+        (prompt, paths), = self.case.draws
+        self.assertEqual(tuple(paths), tuple(map(str, (first, second, third))))
+        self.assertIn(question, prompt)
+        self.assertIn("上传顺序", prompt)
+        self.assertEqual([r["source_id"] for r in self.f.members.sent_images(ROOM)],
+                         [self.f.members.message_id(request)])
+
+    def test_missing_middle_upload_cannot_shift_later_picture_numbers(self):
+        self.picture(sender=A)
+        self.picture(OTHER, sender=A, status="failed", digest="b" * 32)
+        self.picture("7483257944120071003", sender=A, digest="c" * 32)
+        self.own_materials("all")
+        self.ask("把我这三张图从上到下排好，第二张留白多一点。", with_quote=False)
+        self.assertFalse(self.assets())
+        self.assertRegex(self.reply_text(), "没.*齐|引用")
 
     def test_quoted_later_input_retains_its_chronological_number_even_on_planning_timeout(self):
         first = self.picture(sender=A)
