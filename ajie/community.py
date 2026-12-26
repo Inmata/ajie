@@ -5,7 +5,9 @@ import re
 from wxbot_framework.authorization import LOCAL_EDITOR
 from wxbot_framework.conversation.dialogue import CHAT_STYLE_PROMPT
 from wxbot_framework.conversation.members import parse_json_list
-from wxbot_framework.conversation.personality import system_with_personality
+from wxbot_framework.conversation.personality import DEFAULT_VOICE, VOICE_FEATURE, room_voice, system_with_personality
+from wxbot_framework.integrations.media_resources import media_paths
+from wxbot_framework.integrations.voice_local import LocalVoice
 from wxbot_framework.memory.persona import MAX_TEXT_CHARS
 from wxbot_framework.timeutil import format_local
 from . import VERSION
@@ -55,6 +57,22 @@ def change_room_persona(knowledge, room, body):
         else:
             raise ValueError("请选择群人格操作")
     return {"version": version, "message": f"已启用群人格第 {version} 版" if version else "本群已恢复基准人格"}
+
+
+def manage_room_voice(runtime, knowledge, room, action, body):
+    members = knowledge.members
+    voices = LocalVoice.available_voices(media_paths(runtime.store.load(), runtime.store.path.parent)["voice"])
+    if action == "change_room_voice":
+        if "voice" not in body or (body["voice"] is not None and body["voice"] not in voices):
+            raise ValueError("请选择已安装的音色，或恢复继承全局默认")
+        if body["voice"] is None:
+            members.room_state.clear(room, VOICE_FEATURE)
+        else:
+            members.room_state.put(room, VOICE_FEATURE, {"voice": body["voice"]})
+    with knowledge.lock:
+        saved = members.room_state.get(room, VOICE_FEATURE) or {}
+        return {"voice": room_voice(members.room_state, room), "override": saved.get("voice") or None,
+                "default_voice": members.persona.get("voice") or DEFAULT_VOICE, "choices": voices}
 
 
 def memories(knowledge, room, query="", limit=50, *, forgotten=False):
@@ -212,6 +230,8 @@ def operate(runtime, action, body):
             return room_persona(knowledge, room)
         if action == "change_room_persona":
             return change_room_persona(knowledge, room, body)
+        if action in ("room_voice", "change_room_voice"):
+            return manage_room_voice(runtime, knowledge, room, action, body)
         if action == "people":
             return people(knowledge, room, body.get("query", ""))
         if action == "person":

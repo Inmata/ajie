@@ -8,6 +8,7 @@ import Sheet from '../common/Sheet.vue'
 import Search from '../common/Search.vue'
 import Empty from '../common/Empty.vue'
 import Members from '../common/Members.vue'
+import RoomVoice from '../common/RoomVoice.vue'
 import RuntimeControls from '../common/RuntimeControls.vue'
 
 const {state, room, pending, ask, go, run} = useConsole()
@@ -98,7 +99,10 @@ async function remove() {
         <Empty v-else-if="!state.config['wechat.account']" title="请先设置机器人微信 ID" hint="成员资料按微信账号分开保存。">
           <button @click="go('settings', '微信')">设置账号</button>
         </Empty>
-        <Members v-else :key="selected.id" :room="selected.id"/>
+        <template v-else>
+          <RoomVoice :key="'voice-' + selected.id" :room="selected.id"/>
+          <Members :key="selected.id" :room="selected.id"/>
+        </template>
       </template>
       <Empty v-else title="添加第一个群聊" hint="输入群 ID 后，就能在这里管理成员、别名和关系。">
         <button @click="open()"><Plus/>添加群聊</button>

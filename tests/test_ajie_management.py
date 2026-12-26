@@ -136,6 +136,35 @@ class ManagementTest(unittest.TestCase):
             self.api(dict(action="save",revision=state["revision"],changes={}))
         self.assertEqual(0, self.receiver.starts)
 
+    def test_group_voice_override_follows_global_again_after_clear(self):
+        groups = [{**group, "enabled": True} for group in GROUPS]
+        directory = self.temp / "fixture-voices"
+        self.save({"wechat.account": BOT, "media.voice": str(directory)}, groups=groups)
+
+        def voice(room=ROOM, **fields):
+            action = "change_room_voice" if fields else "room_voice"
+            return self.api({"action": action, "room": room, **fields})
+
+        with patch("ajie.community.LocalVoice.available_voices", return_value=("星瞳", "炫神")) as catalog:
+            self.assertEqual(voice(), {"voice": "星瞳", "override": None, "default_voice": "星瞳",
+                                       "choices": ("星瞳", "炫神")})
+            catalog.assert_called_once_with(directory)
+            with self.assertRaisesRegex(ValueError, "已安装"):
+                voice(voice="缺少的音色")
+            with self.assertRaisesRegex(ValueError, "未启用"):
+                voice("300000@chatroom", voice="炫神")
+            self.assertEqual(voice(voice="炫神")["override"], "炫神")
+            self.assertIsNone(voice(OFF)["override"])
+            self.save({"persona.voice": "七海"})
+            self.assertEqual((voice()["voice"], voice(OFF)["voice"]), ("炫神", "七海"))
+            self.assertEqual(voice(voice=None), {"voice": "七海", "override": None, "default_voice": "七海",
+                                                 "choices": ("星瞳", "炫神")})
+            with self.m.runtime.knowledge(ROOM) as knowledge:
+                self.assertIsNone(knowledge.members.room_state.get(ROOM, "voice_tone"))
+                self.assertEqual(knowledge.members.personality(ROOM).voice, "七海")
+            self.save({"persona.voice": "星瞳"})
+            self.assertEqual(voice()["voice"], "星瞳")
+
     def test_loopback_http_auth_and_persona_round_trip(self):
         self.configure()
         dist = self.temp / "web"

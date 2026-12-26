@@ -27,7 +27,11 @@ beforeEach(() => {
     const body = init.body ? JSON.parse(String(init.body)) : undefined
     requests.push({url, headers, body})
     if (offline) throw new TypeError('offline')
-    const reply = body ? await respond(body) : state
+    const result = body ? await respond(body) : state
+    const reply = body?.action === 'room_voice' && result && !(result instanceof Response) &&
+      typeof result === 'object' && !('choices' in result)
+      ? {voice: '星瞳', override: null, default_voice: '星瞳', choices: []}
+      : result
     return reply instanceof Response ? reply : Response.json(reply)
   })
   // jsdom 尚未实现浏览器原生对话框和滚动布局。
@@ -356,6 +360,39 @@ it('成员别名和关系限定在所选群，切换群后按新群重新查询'
   element('.room-item:nth-child(2) button').click()
   await settle()
   expect(calls('people').at(-1)?.room).toBe(otherId)
+})
+
+it('群详情区分继承和覆盖，清除设置只更新当前群', async () => {
+  state.groups[1]!.enabled = true
+  const overrides = new Map<string, string>()
+  respond = data => {
+    if (data.action === 'people') return {items: []}
+    const room = String(data.room)
+    if (data.action === 'change_room_voice') {
+      if (data.voice === null) overrides.delete(room)
+      else overrides.set(room, String(data.voice))
+    }
+    const override = overrides.get(room) || null
+    return {voice: override || '星瞳', override, default_voice: '星瞳', choices: ['星瞳', '炫神']}
+  }
+  await mount()
+  await click('群与成员')
+  expect(page()).toContain('当前 星瞳 · 继承全局默认')
+  await enter('[aria-label="本群音色"]', '炫神')
+  await click('保存群音色')
+  expect(page()).toContain('当前 炫神 · 本群覆盖')
+  element('.room-item:nth-child(2) button').click()
+  await settle()
+  expect(page()).toContain('当前 星瞳 · 继承全局默认')
+  element('.room-item:nth-child(1) button').click()
+  await settle()
+  await enter('[aria-label="本群音色"]', '')
+  await click('保存群音色')
+  expect(page()).toContain('当前 星瞳 · 继承全局默认')
+  expect(calls('change_room_voice')).toEqual([
+    {action: 'change_room_voice', room: roomId, voice: '炫神'},
+    {action: 'change_room_voice', room: roomId, voice: null},
+  ])
 })
 
 it('群学习进度保留每群游标与连续失败，修订和忘记各自绑定同一条记录', async () => {

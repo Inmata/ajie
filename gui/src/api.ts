@@ -136,6 +136,7 @@ export type RoomPersona = {
   versions: {version: number; text: string; created_at: string; source: string}[]
 }
 export type PersonaChange = {op: 'save'; text: string} | {op: 'activate'; version: number} | {op: 'rollback'}
+export type RoomVoice = {voice: string; override: string | null; default_voice: string; choices: string[]}
 export type Person = {id: number; name: string; aliases: string[]; wxid: string; relation: string}
 export type Relation = 'creator' | 'friend' | 'clear_creator' | 'clear_friend'
 export type FileItem = {name: string; type: string; path: string; available: boolean; size: number}
@@ -172,6 +173,8 @@ type Inputs = {
   chat: {text: string; history: ChatLine[]}
   room_persona: {room: string}
   change_room_persona: {room: string; revision: number} & PersonaChange
+  room_voice: {room: string}
+  change_room_voice: {room: string; voice: string | null}
   memories: {room: string; query?: string; limit?: number; forgotten?: boolean}
   memory_detail: MemoryRef & {page: number}
   edit_memory: MemoryRef & {content: string}
@@ -199,6 +202,8 @@ type Outputs = {
   memory_detail: MemoryDetail
   room_persona: RoomPersona
   change_room_persona: {version: number}
+  room_voice: RoomVoice
+  change_room_voice: RoomVoice
   people: {items: Person[]}
   task: TaskDetail
   media: {items: FileItem[]}
