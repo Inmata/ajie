@@ -32,6 +32,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
 
+from .. import diagnostics as diag
 from .deadline_http import build_deadline_opener
 
 DEFAULT_BASE_URL = "http://127.0.0.1:3425"
@@ -505,7 +506,24 @@ class MagpieTools:
         arguments = {"image": path}
         if prompt:
             arguments["prompt"] = prompt
-        return self._bounded(self._vision.call("analyze_image", arguments, timeout=timeout), limit)
+        if not diag.active() or not diag.current_scope():
+            return self._bounded(self._vision.call("analyze_image", arguments, timeout=timeout), limit)
+        ref = diag.new_ref()
+        start = time.monotonic_ns()
+        diag.emit("vision.attempt", subject=ref, start_ns=start, status="started")
+        try:
+            result = self._bounded(self._vision.call("analyze_image", arguments, timeout=timeout), limit)
+        except Exception as error:
+            reason = ("timeout" if isinstance(error, TimeoutError) else
+                      "authorization" if isinstance(error, MagpieToolsAuthError) else
+                      "empty" if isinstance(error, MagpieToolsNoText) else
+                      "connection" if isinstance(error, MagpieToolsUnavailableError) else "error")
+            diag.emit("vision.attempt", subject=ref, start_ns=start, duration_ns=time.monotonic_ns() - start,
+                      status="failed", reason=reason)
+            raise
+        diag.emit("vision.attempt", subject=ref, start_ns=start, duration_ns=time.monotonic_ns() - start,
+                  status="result" if result.text.strip() else "empty")
+        return result
 
     def search(self, query, *, max_chars=None, timeout=None, on_request=None):
         """等待搜索服务返回网页摘要和 URL。可选 timeout 限制整次调用。"""

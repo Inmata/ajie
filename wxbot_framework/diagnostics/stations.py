@@ -29,7 +29,7 @@ image.plan_requested image.plan_selected image.plan_source image.pool image.quot
 image.role image.role_binding image.role_candidate image.saved image.scope image.selection image.visual
 voice.asr voice.encode voice.encoded voice.fallback voice.fixed voice.part voice.plan voice.preference
 voice.reclaim voice.reserve voice.review voice.sample voice.submit voice.synthesis voice.synthesized
-voice.worker
+voice.worker vision.attempt
 front.address front.audience front.decision front.quote front.reference front.vote
 plan.available plan.begin plan.cached plan.call plan.checked plan.close plan.item
 plan.prefix plan.result slow.job

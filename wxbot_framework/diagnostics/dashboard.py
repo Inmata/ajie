@@ -13,18 +13,19 @@ from zoneinfo import ZoneInfo
 from ..storage.diagnostic_sqlite import diagnostic_reader
 from .policy import authorization, effective_grants, policy_tag
 from .reader import DB, query, read_key
-from .schema import identifier, token, valid
+from .schema import LABELS as CODE_FIELDS, identifier, token, valid
 from .slots import read_slot
+from .task_evidence import ACK, PURPOSES, REASONS, TOKENS, TOOLS, add_usage, evidence, model_names, observed, timestamp
 
 STAGES = {
     "ingress": "后台接收", "plugin": "插件处理", "front": "对话判断", "writer": "撰写与复核",
     "image": "图片处理", "model": "模型调用", "public": "联网查询", "history": "群聊取材",
     "reply": "回复任务", "delivery": "消息交付", "summary": "群聊总结", "song": "点歌",
     "learning": "学习", "plan": "规划", "management": "管理命令", "voice": "语音",
-    "background": "后台任务", "feature": "功能调用", "status": "进度接话", "slow": "等待",
+    "background": "后台任务", "feature": "功能调用", "status": "进度接话", "slow": "等待", "vision": "识图",
 }
 LABELS = {
-    "intent": "理解问题", "write": "生成答复", "local_history": "查记录", "history_scope": "确认取材范围",
+    **PURPOSES, **REASONS, **TOOLS,
     "vision": "识图", "public_search": "联网查证", "started": "开始", "failed": "失败", "returned": "已返回",
     "success": "成功", "ok": "完成", "timeout": "超时", "cancelled": "已取消", "rejected": "未接受",
     "backend_submit_only": "后台已提交", "server_ack_only": "服务器已确认", "confirmation_pending": "待确认",
@@ -33,15 +34,31 @@ LABELS = {
     "completed": "完成", "closed": "结束", "text": "文字", "image": "图片", "voice": "语音",
     "admitted": "已受理", "accepted": "已接受", "skipped": "已跳过", "expired": "已过期",
     "invalid_reply": "答复格式异常", "superseded": "已被新任务替代", "interrupted": "已中断",
+    "result": "已取得结果", "pending": "等待结果", "obtained": "已取得图片", "cached": "复用缓存",
+    "queued": "已入队", "submitted": "已提交", "complete": "已完成", "recovered": "已恢复",
+    "planning": "规划", "waiting": "等待返回", "submitting": "提交中", "sending": "发送中",
+    "generation": "生成", "judge": "判断", "backend": "提交到后端", "pacing": "等待发送间隔",
 }
-ACK = {"backend_submit_only", "server_ack_only"}
+STEPS = {
+    "ingress.received": "后台收到消息", "reply.accept": "对话已受理", "reply.closed": "回复结束",
+    "reply.cancel": "取消任务", "reply.progress": "进度提醒", "front.stop": "停止接话", "front.exit": "本轮结束",
+    "writer.begin": "组织答复", "writer.failed": "撰写失败", "model.attempt": "模型请求",
+    "public.invoke": "发起联网搜索", "public.close": "搜索结果", "plan.call": "调用工具",
+    "plan.result": "工具返回", "plan.cached": "沿用工具结果", "vision.attempt": "识别图片",
+    "image.submit": "提交生图", "image.read": "查询成图", "image.result": "图片结果",
+    "image.queued": "生图排队", "image.start": "开始处理图片", "image.error": "图片处理失败",
+    "image.attempt_error": "图片请求异常", "voice.synthesis": "开始合成语音", "voice.synthesized": "语音合成结束",
+    "voice.fallback": "语音回退", "delivery.request": "发送请求", "delivery.attempt": "发送回执",
+    "slow.job": "回复队列", "status.end": "进度提醒处理结束", "history.read": "读取记录",
+}
 DELIVERIES = {"answer": "replies", "progress": "progress", "status": "status", "repeat": "repeat"}
 FAILED = {"not_submitted", "timeout", "expired", "invalid_reply", "queue_expired", "model_error",
           "blocked", "interrupted", "deadline", "call_limit"}
 CANCELLED = {"cancelled", "operator_cancelled", "snapshot_expired", "superseded"}
-SUMMARY_EVENTS = ("ingress.received", "delivery.attempt", "model.attempt", "front.exit", "front.stop",
+SUMMARY_EVENTS = ("ingress.received", "delivery.attempt", "delivery.request", "model.attempt", "front.exit", "front.stop",
                   "reply.accept", "reply.closed", "reply.cancel", "image.start", "image.error",
                   "image.worker_end", "writer.failed", "background.hourly", "background.proactive")
+EVENT_FACTS = CODE_FIELDS | set(TOKENS) | {"usage_reported", "attempt", "ordinal", "count", "returned", "cached"}
 
 
 def allowed_events(directory, path, config, start, end):
@@ -53,6 +70,7 @@ def allowed_events(directory, path, config, start, end):
             raise TimeoutError
         key = read_key(directory)
         expected = policy_tag(directory, key, path)
+        names = model_names(key, config)
         deadline = time.monotonic() + 0.4
         granted = effective_grants(key, authorization(key, path, deadline), database, deadline)
         rooms = {granted[ref][1]: room for room in config["groups"]
@@ -76,12 +94,11 @@ def allowed_events(directory, path, config, start, end):
                     continue
                 info = json.loads(fields)
                 if valid(kind, (root, None, None, scope), info):
+                    if kind == "model.attempt":
+                        info["requested"] = names.get(info.get("model_ref"))
+                        info["actual_model"] = names.get(info.get("actual_model_ref"))
                     result.append((occurred, mono, root, kind, rooms[scope], info))
         return result
-
-
-def timestamp(ns, zone):
-    return datetime.fromtimestamp(ns / 1e9, zone).isoformat(timespec="milliseconds")
 
 
 def _windows(now):
@@ -112,8 +129,9 @@ def _delivery(item, fields, today, metrics, bucket):
         return
     if bucket:
         bucket["replies"] += 1
-    item.update(status="success", stage=LABELS[role], proof=LABELS[result])
+    item.update(status="success", stage=LABELS[role])
     if "first" not in item:
+        item["proof"] = LABELS[result]
         # 旧回执可能没有提交时钟。仍然保留配对，后续分段不可替代首答。
         boundary = fields.get("boundary_ns")
         item["first"] = ((boundary - item["mono"]) / 1e6 if item.get("ingress")
@@ -122,9 +140,11 @@ def _delivery(item, fields, today, metrics, bucket):
 
 def _advance(item, kind, fields):
     reason = fields.get("reason")
+    if kind == "delivery.request" and (fields.get("status") != "failed" or fields.get("role") != "answer"):
+        return
     if kind == "reply.cancel" or reason in CANCELLED:
         status = "cancelled"
-    elif (kind in {"image.error", "writer.failed"} or fields.get("state") in {"failed", "interrupted"}
+    elif (kind in {"image.error", "writer.failed", "delivery.request"} or fields.get("state") in {"failed", "interrupted"}
           or (kind == "model.attempt" and fields.get("status") == "failed" and "first" not in item)
           or (kind in {"reply.closed", "front.exit"} and reason in FAILED)):
         status = "failed"
@@ -146,7 +166,7 @@ def summarize(rows, config, now, cancellable=()):
     first_hour, midnight = _windows(now)
     trend = [{"time": datetime.fromtimestamp(first_hour + i * 3600, zone).isoformat(),
               "messages": 0, "replies": 0} for i in range(24)]
-    metrics = dict(messages=0, replies=0, tokens=0, p50_ms=None, p95_ms=None, trend=trend,
+    metrics = dict(messages=0, replies=0, tokens=None, usage={}, model_attempts=0, p50_ms=None, p95_ms=None, trend=trend,
                    paired=0, unpaired=0, progress=0, status=0, repeat=0, partial=0, unknown=0,
                    untimed=0, coarse=0, usage_missing=0, source="后台接收至首个实际答复提交确认")
     tasks = {}
@@ -169,15 +189,28 @@ def summarize(rows, config, now, cancellable=()):
             if bucket:
                 bucket["messages"] += 1
             continue
-        if kind == "model.attempt" and today and f.get("status") in {"failed", "returned"}:
-            counts = [f.get(key) for key in ("input_tokens", "output_tokens")]
-            metrics["tokens"] += sum(v for v in counts if type(v) is int and v >= 0)
-            if any(type(v) is not int or v < 0 for v in counts):
-                metrics["usage_missing"] += 1
+        if kind == "model.attempt":
+            item.setdefault("models", {})
+            if f.get("requested"):
+                item["models"].setdefault(f["requested"], False)
+            if f.get("actual_model"):
+                item["models"][f["actual_model"]] = True
+            if today and f.get("status") in {"failed", "returned"}:
+                metrics["model_attempts"] += 1
+                add_usage(metrics["usage"], f)
+                if any(observed(f, key) is None for key in ("input_tokens", "output_tokens")):
+                    metrics["usage_missing"] += 1
         if kind == "delivery.attempt":
             _delivery(item, f, today, metrics, bucket)
         else:
             _advance(item, kind, f)
+        if item["status"] in ("failed", "cancelled", "partial"):
+            reason = f.get("reason") or f.get("status")
+            if reason in REASONS and (reason not in {"model_error", "failed"} or not item.get("issue")):
+                item["issue"] = STAGES.get(kind.partition(".")[0], "任务") + " · " + REASONS[reason]
+    known = [v["tokens"] for k, v in metrics["usage"].items() if k in ("input_tokens", "output_tokens")]
+    if known:
+        metrics["tokens"] = sum(known)
     visible = []
     first_times = []
     for ident, item in tasks.items():
@@ -208,7 +241,10 @@ def summarize(rows, config, now, cancellable=()):
             summary += " · 已发进度"
         if item.get("status_sent"):
             summary += " · 已发状态说明"
+        model = "、".join(name if actual else "请求 " + name for name, actual in item.get("models", {}).items())
         visible.append(dict(id=ident, time=timestamp(item["start"], zone), stage=item["stage"], status=status,
+                            model=model or ("未知" if "models" in item else ""),
+                            issue=item.get("issue") if status in ("failed", "partial", "cancelled") else None,
                             first_answer_ms=round(item["first"]) if item.get("first") is not None else None,
                             summary=summary, duration_ms=round((item["last"] - item["start"]) / 1e6),
                             room=config["group_names"].get(item["room"], item["room"]), cancellable=ident in cancellable))
@@ -245,16 +281,25 @@ def task_detail(store, data, task):
                      account=data["wechat_account"], room=room, policy_file=store.path, require_policy=True)
         if not page["rows"]:
             continue
+        rows = page["rows"]
+        names = model_names(read_key(store.path.parent / ".runtime/local-trace"), data)
         events = []
-        for row in page["rows"]:
+        for row in rows:
             f, kind = row["fields"], row["kind"]
             stage = STAGES.get(kind.partition(".")[0], "任务")
-            labels = [LABELS[v] for key in ("stage", "medium", "role", "status", "reason")
+            labels = [LABELS[v] for key in ("mode", "stage", "medium", "role", "tool", "status", "state", "reason")
                       if (v := f.get(key)) in LABELS]
-            event = {"time": timestamp(row["occurred_ns"], zone), "stage": stage,
-                     "message": " · ".join(labels or [stage]) + "  " + kind}
+            title = STEPS.get(kind, stage)
+            event = {"time": timestamp(row["occurred_ns"], zone), "stage": stage, "kind": kind,
+                     "key_step": kind in STEPS or f.get("status") == "failed",
+                     "message": " · ".join(dict.fromkeys([title, *labels])),
+                     "facts": {k: v for k, v in f.items() if k in EVENT_FACTS and v is not None}}
             if f.get("duration_ns") is not None:
                 event["duration_ms"] = round(f["duration_ns"] / 1e6)
+            if observed(f, "lock_wait_ns") is not None:
+                event["lock_wait_ms"] = round(f["lock_wait_ns"] / 1e6)
             events.append(event)
-        return {"task": task, "events": events, "truncated": page.get("truncated", False)}
+        return {"task": task, "events": events, "truncated": page["truncated"],
+                "incomplete": page["status"] == "partial", "pending_write": page["status"] == "pending_write",
+                **evidence(rows, names, zone)}
     raise ValueError("任务不存在、已过期或所属群已停用")

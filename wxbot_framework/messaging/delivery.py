@@ -61,9 +61,9 @@ class _DeliveryEvidence:
 
     def finish(self, failed):
         diag.emit("delivery.request", root=self.root, scope=self.scope, subject=self.subject,
-                  medium=self.medium, status="failed" if failed else "returned", stage=self.stage,
+                  medium=self.medium, role=self.role, status="failed" if failed else "returned", stage=self.stage,
                   byte_size=self.byte_size, mentions=self.mentions, delay_ms=self.delay_ms,
-                  duration_ns=monotonic_ns()-self.started, lock_wait_ns=self.lock_wait_ns)
+                  start_ns=self.started, duration_ns=monotonic_ns()-self.started, lock_wait_ns=self.lock_wait_ns)
         for ordinal, (proof, ticket, native, boundary) in enumerate(self.attempts, 1):
             attempt = diag.ref(f"ledger:{self.scope}:{ticket}") if ticket else self.subject
             diag.emit("delivery.attempt", root=self.root, scope=self.scope, parent=self.subject,

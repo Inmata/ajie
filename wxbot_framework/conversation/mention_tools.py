@@ -579,6 +579,8 @@ class MentionTools:
                 _VISION_CACHE.move_to_end(key)
         if cached is not None:
             self.logger.info("艾特工具：同一张图沿用上次看图结果")
+            if trace.enabled():
+                diag.emit("vision.attempt", status="cached")
             return ToolResult(VISION, True, text=cached)
         result = self._call(VISION, deadline, lambda client, timeout: client.analyze_image(
             image.path, _vision_prompt(question), max_chars=min(VISION_RESULT_CHARS, client.max_result_chars),

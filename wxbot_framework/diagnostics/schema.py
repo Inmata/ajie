@@ -19,7 +19,7 @@ threshold margin attached directed competing ready required queued accepted conf
 has_number automatic fallback available solo matched index total offset returned kept
 batch rank actual expected score allowed cached truncated complete mentioned same_target
 from_quote chars fixed epoch present rate timeout_ms has_token lock_wait_ns boundary_ns version
-input_tokens output_tokens usage_reported
+input_tokens output_tokens cache_read_tokens cache_write_tokens usage_reported start_ns
 """.split())
 REFS = frozenset("""
 target_ref version_ref clip_ref catalog_ref artifact_ref native_ref link_ref

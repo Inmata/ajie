@@ -9,7 +9,45 @@ import logging
 import threading
 import zipfile
 
+from wxbot_framework.diagnostics.dashboard import EVENT_FACTS
+from wxbot_framework.diagnostics.schema import identifier, valid
+from wxbot_framework.diagnostics.task_evidence import TOKENS
 from . import VERSION
+
+
+def _stamp(value):
+    try:
+        return datetime.fromisoformat(value).isoformat() if value else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _numbers(data, keys):
+    return {k: data[k] for k in keys if k in data and (data[k] is None or type(data[k]) in (int, bool))}
+
+
+def _metrics(data):
+    counters = _numbers(data, ("messages", "replies", "tokens", "paired", "unpaired", "progress", "status",
+                               "repeat", "partial", "unknown", "untimed", "coarse", "usage_missing",
+                               "model_attempts", "p50_ms", "p95_ms"))
+    counters["usage"] = {k: _numbers(v, ("reports", "tokens")) for k, v in data.get("usage", {}).items() if k in TOKENS}
+    counters["trend"] = [dict(time=_stamp(row["time"]), **_numbers(row, ("messages", "replies")))
+                         for row in data["trend"]]
+    return counters
+
+
+def _task(item):
+    """诊断包只带固定事件名、封闭词表和读数。显示文案和模型配置不进入导出文件。"""
+    safe = _numbers(item, ("duration_ms", "first_answer_ms", "truncated"))
+    safe.update(id=item["id"] if identifier(item["id"]) else None, time=_stamp(item["time"]), events=[])
+    if item["status"] in {"running", "pending", "success", "partial", "failed", "cancelled", "skipped"}:
+        safe["status"] = item["status"]
+    for event in item["events"]:
+        facts = {k: v for k, v in event.get("facts", {}).items() if k in EVENT_FACTS}
+        if valid(event.get("kind"), (), facts):
+            safe["events"].append(dict(time=_stamp(event["time"]), kind=event["kind"], facts=facts,
+                                       **_numbers(event, ("duration_ms", "lock_wait_ms"))))
+    return safe
 
 
 class Logbook:
@@ -70,11 +108,14 @@ class Logbook:
         folder.mkdir(exist_ok=True)
         file = folder / datetime.now().strftime("Ajie-%Y%m%d-%H%M%S-%f.zip")
         snapshot = {"version": VERSION, "running": state["running"], "connected": state["connected"],
-                    "metrics": state["metrics"], "logs": state["logs"],
-                    "learning": {k: state["learning"][k] for k in ("enabled", "pending", "failures", "last_success")},
+                    "metrics": _metrics(state["metrics"]),
+                    "logs": [{"time": _stamp(r["time"]), "level": r["level"]} for r in state["logs"]
+                             if r["level"] in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}],
+                    "learning": dict(last_success=_stamp(state["learning"]["last_success"]),
+                                     **_numbers(state["learning"], ("enabled", "pending", "failures"))),
                     "plugins": [{k: p[k] for k in ("state", "source", "active", "errors", "dropped", "handled")}
                                 for p in state["plugins"]]}
         with zipfile.ZipFile(file, "x", compression=zipfile.ZIP_DEFLATED) as z:
             z.writestr("overview.json", json.dumps(snapshot, ensure_ascii=False, indent=2))
-            z.writestr("tasks.json", json.dumps(task_events, ensure_ascii=False, indent=2))
+            z.writestr("tasks.json", json.dumps([_task(t) for t in task_events], ensure_ascii=False, indent=2))
         return {"message": "已导出脱敏诊断包", "path": str(file)}

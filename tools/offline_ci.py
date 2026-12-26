@@ -64,7 +64,7 @@ def work_groups(modules):
     # 诊断读锁在整台机器只有一份。相关验收串行执行，其他测试仍可并行。
     locked = tuple(name for name in modules if name.startswith(("test_trace_", "test_ajie_management",
                                                                "test_ajie_live", "test_ajie_capabilities",
-                                                               "test_ajie_persona")))
+                                                               "test_ajie_persona", "test_ajie_task_evidence")))
     groups = [locked] if locked else []
     groups.extend((name,) for name in modules if name not in locked)
     return sorted(groups, key=lambda group: sum(modules[name] for name in group), reverse=True)
