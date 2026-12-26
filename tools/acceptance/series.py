@@ -55,7 +55,8 @@ def fixture(home, *, fail_turn=None, require_previous=True):
                     self.send_error(422)
                     return
                 fields["fixture_session"] = self.headers.get("X-Magpie-Session")
-                fields["choices"] = [{"finish_reason": "stop", "message": {"content": " " + name + "\n", "role": "assistant"}}]
+                answer = name if require_previous else "花苗" + token_hex(6)
+                fields["choices"] = [{"finish_reason": "stop", "message": {"content": " " + answer + "\n", "role": "assistant"}}]
             else:
                 self.send_error(404)
                 return

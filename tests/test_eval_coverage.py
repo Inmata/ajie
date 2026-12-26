@@ -21,7 +21,8 @@ class CoverageReportTests(unittest.TestCase):
                          {"ok": PASSED, "bad": FAILED, "skip": SKIPPED, "unverified": UNKNOWN})
 
     def test_an_original_test_success_does_not_carry_over_to_a_mechanism_or_open_case(self):
-        cases = [row for row in catalog() if row["id"] in {"ACK10", "ACK02", "TONE01"}]
+        cases = [row for row in catalog() if row["id"] in {"ACK10", "ACK02"}]
+        cases.append({"id": "NEW", "issue": "ROOM", "kind": "dialogue"})
         found = summarize(cases, {PLAN["ACK10"].tests[0]: {"状态": PASSED, "秒": 0.3}})
         self.assertEqual(found["状态统计"], {"原题输入 · 通过": 1, "机制回归 · 未观测": 1, "尚无证据 · 未关联": 1})
         exact, = [row for row in found["题目"] if row["题号"] == "ACK10"]

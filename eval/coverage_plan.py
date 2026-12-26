@@ -1,6 +1,8 @@
 """开发题与明确的离线行为断言。关联只覆盖 scope 所写的边界。"""
 from dataclasses import dataclass
 
+from tools.acceptance.scenes import PRELUDES
+
 
 @dataclass(frozen=True)
 class Coverage:
@@ -59,7 +61,14 @@ def gateway(method, scope):
 
 
 PLAN = {
+    **dict.fromkeys(PRELUDES, Coverage(
+        ("test_acceptance_scenes.TestSyntheticScenes.test_all_dialogue_prompts_preserve_turns_and_keep_other_rooms_out",),
+        "原题每轮进入实际请求，前情和上轮回执可见，不带微信编号或其他群的回执",
+        "回答内容、语气和接话对象需独立盲评", True)),
     **REPLAY,
+    "ROOM02": Coverage(("test_proactive_chat.PluginTests.test_room02_writer_can_step_back_after_a_positive_planner_vote",),
+                       "群友要求暂停及后续原话进入两段判断，写手选沉默时不发送也不占额度",
+                       "真实模型能否判断谈话边界和新的邀请", True),
     "ACK01": notice("three_tools_address_current_request_and_never_count_progress_as_answer", "受理与实质首答分开计"),
     "ACK02": image("new_image_request_delivers_one_model_written_receipt", "生图入口只投递一次生成的接话"),
     "ACK03": notice("three_tools_address_current_request_and_never_count_progress_as_answer", "进度携带当前查询对象"),

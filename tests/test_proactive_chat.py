@@ -372,9 +372,24 @@ class PluginTests(unittest.TestCase):
         self.model.complete_json.assert_not_called()
         self.ctx.reply.assert_not_called()
 
-    def test_nothing_to_say_does_not_send(self):
+    def test_room02_writer_can_step_back_after_a_positive_planner_vote(self):
+        from eval.run import catalog
+
+        request, = next(c["turns"] for c in catalog() if c["id"] == "ROOM02")
+        at = datetime.now(timezone.utc)
+        rows = [
+            dict(id=8, sender_id=ROBOT, text="我投短途车一票。", bot_generated=1, received_at=at.isoformat()),
+            dict(id=9, sender_id="wxid_a", text=request, received_at=at.isoformat()),
+            dict(id=10, sender_id="wxid_b", text="还是先看今年货运量吧。", received_at=at.isoformat()),
+        ]
+        self.plugin.members.recent_rows.return_value = rows
         self.model.complete_json.return_value = {"speak": False, "text": ""}
-        self.assertFalse(self.consider())
+        self.assertFalse(self.plugin.consider(ROOM, make_message(rows[-1]["text"], sender="wxid_b"), self.ctx))
+        state = self.plugin.planner.jev.choice.call_args.args[0]
+        self.assertIn(request, state["前文（从旧到新）"][-1])
+        prompt = self.model.complete_json.call_args.args[1]
+        self.assertIn(request, prompt)
+        self.assertIn(rows[-1]["text"], prompt)
         self.ctx.reply.assert_not_called()
         self.assertEqual(self.plugin.budget.count(ROOM), 0)
 

@@ -46,13 +46,38 @@ from tools.acceptance import replay, series
 d = Path(sys.argv[1])
 with series.fixture(d, require_previous=False) as (config, name):
     replay.main(["--source", ".", "--out", str(d / "replay"), "--manifest", str(d / "question.json"),
-                 "--gateway-config", str(config)], offline_gateway=True, series=sys.argv[2]=="1")
-""", str(base), str(int(captured))], cwd=Path(__file__).resolve().parents[1],
-                capture_output=True, text=True, encoding="utf8", timeout=25)
+                 "--limit", sys.argv[3], "--gateway-config", str(config)], offline_gateway=True, series=sys.argv[2]=="1")
+""", str(base), str(int(captured)), str(len(cases))], cwd=Path(__file__).resolve().parents[1],
+                capture_output=True, text=True, encoding="utf8", timeout=90)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             events = [json.loads(line) for line in (base / "replay/events.jsonl").read_text("utf8").splitlines()]
             self.assertEqual([e["status"] for e in events if e["kind"] == "end"], ["ok"] * len(cases), events[-1])
             return events
+
+    def test_all_dialogue_prompts_preserve_turns_and_keep_other_rooms_out(self):
+        cases = scenarios()
+        events = self.replay(cases, captured=True)
+        requests = {e["case_id"]: e["http_request"]["messages"][-1]["content"]
+                    for e in events if e.get("write_attempt")}
+        answers = {e["case_id"]: e["body"] for e in events if e["kind"] == "received" and e["purpose"] == "answer"}
+        self.assertEqual(requests.keys(), {c["case_id"] for c in cases})
+        self.assertEqual(answers.keys(), requests.keys())
+        for case in cases:
+            ident = case["case_id"]
+            story, number = ident.rsplit("-", 1)
+            with self.subTest(turn=ident):
+                prompt = requests[ident]
+                self.assertIn(case["body"], prompt)
+                self.assertNotIn(case["room"], prompt)
+                self.assertNotIn(case["sender"], prompt)
+                if case["snapshot"]:
+                    self.assertIn(case["snapshot"][-1]["text"], prompt)
+                if int(number) > 1:
+                    previous = answers[f"{story}-{int(number)-1}"]
+                    self.assertIn("[机器人发言] " + previous, prompt)
+                for other, body in answers.items():
+                    if other.rsplit("-", 1)[0] != story:
+                        self.assertNotIn(body, prompt)
 
     def test_classroom_history_and_wire_are_checked_in_isolation(self):
         case = next(c for c in scenarios() if c["case_id"] == "COMPLETE01-1")

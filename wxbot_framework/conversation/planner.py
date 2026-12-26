@@ -66,7 +66,6 @@ PARTICIPATION = "你是群友，懂群梗，能适度调侃，朋友分享时会
 # 提到机器人但没有艾特：英文 ai/bot 要求前后不是字母，避免 “said”“robot” 之类误中。
 MENTION_RE = re.compile(r"(?<![a-z])(ai|bot)(?![a-z])|机器人|人工智能", re.I)
 
-# 问法与选项沿用 tools/evaluate_proactive_jev.py 的 choice_reasons 变体（阈值 0.5：holdout 误发言 6.7%、召回 70%）。
 JEV_INSTRUCTIONS = ("群里的机器人是一个群友，此刻没人艾特它。看“刚刚这条”和前文，选出此刻最贴切的一项。"
                     "真人群聊里大约 87% 的时刻都应沉默，拿不准时选沉默类选项。")
 JEV_CRITERIA = MappingProxyType({
@@ -74,7 +73,7 @@ JEV_CRITERIA = MappingProxyType({
     "reply_unanswered": "有人问了个问题，过了一阵没人回，机器人能简短答上",
     "reply_banter": "大家在热闹地玩梗，机器人接一句好笑的话不突兀",
     "silent_transaction": "事务性消息：收到、好的、通知、链接、文件、报名",
-    "silent_conversation": "别人之间正在对话或问答，或在泛聊 AI 和其他机器人，没叫你，插话会打断",
+    "silent_conversation": "群友请你先别插话，尚未再邀请你，或他们正彼此对话、泛聊 AI 和其他机器人，插话会打断",
     "silent_bot_just_spoke": "机器人刚说过话，没人接它，再说就是刷存在感",
     "silent_irrelevant": "话题和机器人无关、它说不出有价值的东西，或是争吵、敏感、刷屏接龙、深夜冷清",
 })
@@ -316,7 +315,7 @@ class SpeakBudget:
             return len(self._recent(room, self.clock()))
 
 
-PROACTIVE_SYSTEM = CONVERSATION_GUIDE + """\n群里没人艾特你，但现在适合你像群友一样主动插一句。依据最近聊天，接住“刚刚这条”或正在聊的话题：
+PROACTIVE_SYSTEM = CONVERSATION_GUIDE + """\n群里没人艾特你。先看此刻还适不适合接话。群友刚请你让他们自己聊、还没重新叫你时，返回 speak=false。\n如果时机合适，接住“刚刚这条”或正在聊的话题：
 涉及今天的价格、优惠、版本或近期事件，群里没给相关信息就别给确定结论。可以说判断方法，或者继续听。
 被人议论就自然回应，有人问了没人回就简短答上，大家玩梗就接一句；不艾特任何人，不宣布自己是在主动发言，
 不虚构群友说过的话，不重复自己最近说过的话。一两句短话，两句之间用句号断开，总共不超过30个汉字，不要空行分段，
