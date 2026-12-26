@@ -68,11 +68,7 @@ class OrderingTests(unittest.TestCase):
         self.members.initialize()
         self.addCleanup(self.members.close)
         self.members.register("玩家", ROOM, PLAYER)
-        config = json.loads((ROOT / "bot_config.example.json").read_text(encoding="utf-8"))
-        for entry in config["plugins"].values():
-            entry["enabled"] = False
-        config["plugins"]["idiom_chain"]["enabled"] = True
-        config["text_send_delay"] = {"enabled": False}
+        config = {"plugins": {"idiom_chain": {"enabled": True}}, "text_send_delay": {"enabled": False}}
         path = self.root / "bot.json"
         path.write_text(json.dumps(config), encoding="utf-8")
         self.backend = Backend()

@@ -738,11 +738,8 @@ class MemoryTests(unittest.TestCase):
 
     def test_runtime_starts_and_stops_background_services_without_wechat(self):
         self.record("用于离线集成验证的聊天")
-        config = json.loads((daily.ROOT / "bot_config.example.json").read_text(encoding="utf-8-sig"))
-        config.update(wechat_account=ROBOT, members_config_file="members.json", console=False, maintenance={},
+        config = dict(wechat_account=ROBOT, members_config_file="members.json", console=False, plugins={},
                       memory={"enabled": True}, hourly_chat={"enabled": True})
-        for options in config["plugins"].values():
-            options["enabled"] = False
         config_path = self.root / "bot_config.json"
         config_path.write_text(json.dumps(config), encoding="utf-8")
         (self.root / "plugins").mkdir()

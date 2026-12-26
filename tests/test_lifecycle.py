@@ -61,11 +61,8 @@ class LifecycleTests(unittest.TestCase):
                                              encoding="utf-8")
         self.blocker = blocker
         (self.root / "members.json").write_text(json.dumps(MEMBERS, ensure_ascii=False), encoding="utf-8")
-        config = json.loads((ROOT / "bot_config.example.json").read_text(encoding="utf-8"))
-        config.update(console=False, members_config_file="members.json", wechat_account="wxid_robot")
-        config["memory"] = {"enabled": False}
-        config["hourly_chat"] = {"enabled": False}
-        config["plugins"] = {"blocker": {"enabled": True}}
+        config = dict(wechat_account="wxid_robot", members_config_file="members.json", console=False,
+                      plugins={"blocker": {"enabled": True}})
         self.path = self.root / "bot_config.json"
         self.path.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
         self.app = BotApplication(self.root, ConfigStore(self.path))

@@ -509,14 +509,7 @@ class DailySummaryTests(unittest.TestCase):
 
     def test_runtime_rollover_runs_without_new_messages(self):
         # 禁用连接和所有插件，只验证主循环的定时清理调用。
-        config = json.loads((ROOT / "bot_config.example.json").read_text(encoding="utf-8"))
-        config["members_config_file"] = "members.json"
-        config["wechat_account"] = ROBOT
-        config["console"] = False
-        config["memory"] = {"enabled": False}
-        config["hourly_chat"] = {"enabled": False}
-        for settings in config["plugins"].values():
-            settings["enabled"] = False
+        config = dict(wechat_account=ROBOT, members_config_file="members.json", console=False, plugins={})
         config_path = self.root / "bot_config.json"
         config_path.write_text(json.dumps(config), encoding="utf-8")
         (self.root / "plugins").mkdir()
