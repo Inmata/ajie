@@ -56,13 +56,13 @@
 
   能回击、能拒绝，也能接住示好和直说不舒服的反馈。按对象、关系及上一轮情绪判断，避免每次都找茬。先用正反例校准，暂不重写整套人格。
 
-  关联用例　TONE01、TONE02、TONE03、TONE04
+  关联用例　TONE01、TONE02、TONE03、TONE04、TONE05、TONE06、TONE07、TONE08
 
 - [ ] **KEEP · P1 · 把群友真喜欢的反应留住**
 
   保留跨人接梗、第一人称立场、熟人关系、记得细节、被纠正后接话、先帮到人再开玩笑。保留现场分歧，分开评分。检查新话题能否迁移，禁止拿原句当模板。
 
-  关联用例　KEEP01、KEEP02、KEEP03、KEEP04、KEEP05、KEEP06、KEEP07、KEEP08、KEEP09、KEEP10、KEEP11
+  关联用例　KEEP01、KEEP02、KEEP03、KEEP04、KEEP05、KEEP06、KEEP07、KEEP08、KEEP09、KEEP10、KEEP11、KEEP12、KEEP13
 
 - [ ] **PIC · P1 · 把多轮改图和图片引用接起来**
 
