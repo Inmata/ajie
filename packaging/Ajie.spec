@@ -16,7 +16,8 @@ for name in tracked:
 for name in ("native/UPSTREAM-LICENSE.txt", "native/compatibility.json", "native/filehelper_service.py",
              "native/text_service.py", "native/run_selftest.py", "native/build_text/text_bridge.dll",
              "native/vendor/minhook-1.3.4/LICENSE.txt", "native/vendor/minhook-1.3.4/AUTHORS.txt",
-             "wxbot_framework/integrations/voice_local.py", "THIRD_PARTY_NOTICES.md"):
+             "wxbot_framework/integrations/voice_local.py", "wxbot_framework/integrations/voice_trace.py",
+             "THIRD_PARTY_NOTICES.md"):
     assets.append((str(root / name), str(Path(name).parent)))
 
 for name in ("bottle", "cffi", "clr_loader", "miniaudio", "numpy", "pefile", "pillow", "pycparser",

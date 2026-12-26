@@ -1,6 +1,7 @@
 """安装包和便携目录使用同一份离线校验。只在隔离桌面里执行。"""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import win32api
@@ -10,11 +11,28 @@ import win32process
 import win32service
 
 
+def check_voice_worker(bundle):
+    script = Path(bundle).resolve() / "_internal/wxbot_framework/integrations/voice_local.py"
+    with tempfile.TemporaryDirectory() as profile:
+        resources = Path(profile) / "deps-zh"
+        resources.mkdir()
+        # 在真实 worker 跨过随包导入、开始加载外部音频库时退出。
+        (resources / "soundfile.py").write_text("raise SystemExit(76)\n", encoding="utf8")
+        result = subprocess.run([sys.executable, "-E", "-s", "-S", "-B", "-u", "-X", "utf8", str(script), "星瞳"],
+                                cwd=profile, stdin=subprocess.DEVNULL, capture_output=True,
+                                creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
+        if result.returncode != 76:
+            detail = result.stderr.decode("utf8", errors="replace").strip().splitlines()
+            raise RuntimeError(f"随包音色进程启动失败，返回 {result.returncode}"
+                               + (f"（{detail[-1]}）" if detail else ""))
+
+
 def check(folder):
     desktop = win32service.GetThreadDesktop(win32api.GetCurrentThreadId())
     name = win32service.GetUserObjectInformation(desktop, 2)
     if not name.startswith("AjieTest-"):
         raise RuntimeError("需要独立测试桌面")
+    check_voice_worker(folder)
     exe = Path(folder).resolve() / "Ajie.exe"
     with tempfile.TemporaryDirectory() as profile:
         startup = subprocess.STARTUPINFO()
@@ -24,7 +42,7 @@ def check(folder):
         if result.returncode:
             file = Path(profile) / "installation-check.log"
             raise RuntimeError(file.read_text("utf8") if file.exists() else f"自检失败，返回 {result.returncode}")
-    print("安装目录自检通过，桌面管理台资源、17 个插件、凭据、原生组件、语音编码正常。")
+    print("安装目录自检通过，桌面管理台资源、17 个插件、凭据、原生组件、语音编码和独立音色进程资源正常。")
     with tempfile.TemporaryDirectory() as scratch:
         profile = Path(scratch) / "桌面自检"
         process = subprocess.Popen([str(exe), "--data-dir", str(profile)], startupinfo=startup, cwd=scratch)
