@@ -36,24 +36,24 @@ class Case:
     facts: dict
 
 
-# 只传入虚构的问题和程序能确认的状态。近期短句由前面各轮实际返回的文案构成。
+# 来自本机群聊片段的改写。只传入虚构题面与程序状态，近期短句用上一轮实际候选。
 WEB = {"公开查询进度": "本次公开搜索已经发起，正在等待结果"}
 HISTORY = {"本群取材受理": "已收到问题，正在翻本群历史记录"}
 IMAGE = {"生图受理": "已收到本次绘图要求"}
 CASES = (
-    Case("gallery", "web", "雾桥天文馆周四还开夜场吗？你帮我看眼新公告。", WEB),
-    Case("ferry", "web", "外面说桃壳岛的蓝线渡船改到六点收班了，能查下有没有这回事吗？", WEB),
-    Case("picnic", "history", "野餐到底定的榆树坡还是石榴亭，往群里翻翻最后怎么说的。", HISTORY),
-    Case("prop", "history", "谁上回说能借出一只纸龙头？我找不到那条消息了。", HISTORY),
-    Case("kite", "edit", "把风筝尾巴改成橘红，别动屋檐上那只麻雀。", IMAGE),
-    Case("title", "edit", "海报下面那行小字去掉，标题跟日期就留原样。", IMAGE),
-    Case("garden", "create", "想看一只穿雨靴的河狸在屋顶种薄荷，画成铅笔画行吗？", IMAGE),
-    Case("waiting", "queue", "给我画张下雪天的车票，票上别写站名。", {"生图受理": "已接单，前面还有生图任务"}),
-    Case("rendering", "render", "做张小刺猬捧着一颗大梨的贴纸。", {"生图受理": "生图服务已接单，正在生成"}),
-    Case("no-verdict", "failure", "那蓝线渡船到底几点收班？", {
+    Case("award", "web", "老头环那年拿那么多奖跟电影横扫奥斯卡算一个级别吗", WEB),
+    Case("price", "web", "船烧的重油和车加的柴油谁贵 换成一吨比啊", WEB),
+    Case("missed", "history", "我出去吃个饭的工夫 你们又聊啥了", HISTORY),
+    Case("banter", "history", "我上次跟你对喷是为啥来着", HISTORY),
+    Case("uncrop", "edit", "把上面这张扩到能看见鞋呗", IMAGE),
+    Case("reference", "edit", "脸用我刚发的 表情还跟原来一样", IMAGE),
+    Case("diagram", "create", "画张图把attention怎么算的讲一下", IMAGE),
+    Case("waiting", "queue", "给我整张一群人穿机甲的大合照", {"生图受理": "已接单，前面还有生图任务"}),
+    Case("rendering", "render", "这人衣服换成我上面发的那套", {"生图受理": "生图服务已接单，正在生成"}),
+    Case("no-verdict", "failure", "所以一吨到底谁贵啊", {
         "结果": "这轮等待模型回复超时，未取得可发送的正文；最后阶段为写回复",
         "联网": "本机能检索公开资料。这轮已发起检索，现已结束，没有可交付的核实结论。"}),
-    Case("no-image", "failure", "刚才那张车票画出来了吗？", {"结果": "等待生图超时，已停止等待；远端结果未知"}),
+    Case("no-image", "failure", "不是 我那机甲合照还没好？", {"结果": "等待生图超时，已停止等待；远端结果未知"}),
 )
 
 
