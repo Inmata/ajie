@@ -60,7 +60,8 @@ def voice_parts(reply):
 
 
 class VoiceReply:
-    def __init__(self, *, media_paths=None, cache_directory=None):
+    def __init__(self, *, media_paths=None, cache_directory=None, allows_room=None):
+        self._allows_room = allows_room
         self._next = {}
         self._fixed_next = {}
         self._voices = ()
@@ -301,9 +302,17 @@ class VoiceReply:
                 on_sent(part)
         return None
 
+    def _can_submit(self, message, ctx):
+        # 分段朗读全程持有原服务。停接新任务后，交付仍受原实例的群权限和停止信号约束。
+        if self._stopped:
+            return False
+        if self._allows_room is not None:
+            return self._allows_room(message.chat_id)
+        return feature_enabled(ctx, message, "media.voice")
+
     def send(self, message, ctx, reply, *, voice, guard, dispatch=None, automatic=False):
         """合成失败返回 None；已提交则返回微信发送结果。"""
-        if self._stopped:
+        if not self._can_submit(message, ctx):
             return None
         self._ensure_started(ctx.logger)
         now = monotonic()
@@ -331,7 +340,7 @@ class VoiceReply:
             if request:
                 diag.emit("voice.synthesized", subject=request, ready=wav is not None, target_ref=diag.ref(voice),
                           bytes=len(wav) if type(wav) is bytes else None)
-            if wav is None or self._stopped:
+            if wav is None or not self._can_submit(message, ctx):
                 trace.event("交回文字发送", source_id=source_id)
                 return None
             ready = monotonic()

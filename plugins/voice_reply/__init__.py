@@ -9,7 +9,8 @@ class Plugin(WithHistory):
 
     def on_load(self, ctx):
         super().on_load(ctx)
-        self.voice = VoiceReply(media_paths=ctx.media_paths, cache_directory=ctx.data_dir / "cache")
+        self.voice = VoiceReply(media_paths=ctx.media_paths, cache_directory=ctx.data_dir / "cache",
+                                allows_room=ctx.allows_room)
         ctx.provide("media.voice", self.voice)
 
     def on_unload(self, ctx):

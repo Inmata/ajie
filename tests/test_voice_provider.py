@@ -51,7 +51,7 @@ class VoiceProviderTests(TestCase):
         root = Path("offline-voice")
         provider = SimpleNamespace(members=SimpleNamespace(history_enabled=False),
                                    media_paths={"voice": root}, data_dir=Path("instance/plugin_data/voice_reply"),
-                                   provide=Mock())
+                                   provide=Mock(), allows_room=Mock(return_value=True))
         consumer = SimpleNamespace(logger=logging.getLogger("test.voice.provider"),
                                    feature_enabled=Mock(return_value=True), reply_voice=Mock(return_value=True))
         message = Message("测试", "701@chatroom", is_group=True)
@@ -90,6 +90,10 @@ class VoiceProviderTests(TestCase):
             worker.available_voices.assert_called_once_with(root)
             worker.assert_called_once_with("测试音色", directory=root, cache_directory=provider.data_dir / "cache")
             self.assertEqual([c.kwargs["transcript"] for c in consumer.reply_voice.call_args_list], ["一", "二"])
+            consumer.feature_enabled.return_value = True
+            provider.allows_room.side_effect = [True, False]
+            self.assertIsNone(service.send(message, consumer, "已撤回授权", voice="测试音色", guard=nullcontext))
+            provider.allows_room.assert_called_with(message.chat_id)
 
             plugin.on_unload(provider)
             worker.return_value.close.assert_called_once()
