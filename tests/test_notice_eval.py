@@ -1,0 +1,204 @@
+"""合成会话通过真实消息入口，检验程序的接话、答复与回显边界。"""
+from contextlib import ExitStack
+from dataclasses import replace
+import json
+import unittest
+
+from tools.notice_eval import BOT, CASES, EDIT, HISTORY, PUBLIC, ROOM, USER, WORKED, Replay
+
+
+def select(out, kind, **match):
+    return [event for event in out["events"] if event["kind"] == kind
+            and all(event.get(key) == value for key, value in match.items())]
+
+
+class NoticeEvalTests(unittest.TestCase):
+    def setUp(self):
+        resources = ExitStack()
+        self.addCleanup(resources.close)
+        self.session = Replay(resources)
+
+    def run_case(self, name):
+        return [self.session.run(turn) for turn in CASES[name]]
+
+    def test_three_tools_address_current_request_and_never_count_progress_as_answer(self):
+        deliveries = []
+        for turn, subject in zip(CASES["different-tools"], ("星沙馆", "集合点", "窗帘"), strict=True):
+            with self.subTest(source=turn.source):
+                out = self.session.run(turn)
+                self.assertEqual(out["delivery"]["progress_count"], 1)
+                self.assertEqual(out["delivery"]["answer_parts"], 1)
+                self.assertFalse(out["delivery"]["progress_after_answer"])
+                events = out["events"]
+                progress, = select(out, "progress")
+                answer, = select(out, "answer")
+                self.assertLess(events.index(progress), events.index(answer))
+                self.assertIn(subject, progress["text"])
+                deliveries.append(progress["text"])
+                draft = [u for tag, _, u in self.session.model.prompts if tag == "progress"][-1]
+                self.assertIn(subject, draft)
+                self.assertTrue(all(USER not in body for _, body in self.session.sent))
+                echoes = select(out, "receipt", verified=True)
+                self.assertEqual(len(echoes), len(self.session.sent))
+                if turn.source == "edit":
+                    self.assertEqual(answer["medium"], "image")
+                    self.assertEqual(len(select(out, "tool", stage="image", status="referenced")), 1)
+                else:
+                    self.assertEqual(answer["text"], turn.answer)
+                    self.assertTrue(select(out, status="found", kind="tool" if turn == HISTORY else "state"))
+        self.assertEqual(len(set(deliveries)), 3)
+
+    def test_duplicate_notice_is_reworded_before_review_and_image_sent_once(self):
+        _, out = self.run_case("changed-task")
+        self.assertEqual(len(select(out, "model", stage="progress")), 2)
+        self.assertEqual(len(select(out, "judge", stage="noul")), 1)
+        self.assertEqual([e["text"] for e in select(out, "progress")], [EDIT.notice])
+        self.assertEqual(len(select(out, "tool", stage="image")), 1)
+        self.assertEqual(len(select(out, "answer", medium="image")), 1)
+
+    def test_history_and_web_avoid_the_previous_phrase_too(self):
+        self.session.run(PUBLIC)
+        for before, after in ((PUBLIC, HISTORY), (HISTORY, PUBLIC)):
+            out = self.session.run(replace(after, first_candidate=before.notice))
+            self.assertEqual(len(select(out, "model", stage="progress")), 2)
+            self.assertEqual([e["text"] for e in select(out, "progress")], [after.notice])
+            self.assertEqual([e["text"] for e in select(out, "answer")], [after.answer])
+
+    def test_done_tool_does_not_trigger_a_new_notice_or_review_an_expired_draft(self):
+        for name, drafts in (("fast-tool", 0), ("late-notice", 1)):
+            with self.subTest(scenario=name):
+                out, = self.run_case(name)
+                self.assertFalse(select(out, "failure"))
+                self.assertEqual(len(select(out, "model", stage="progress")), drafts)
+                self.assertFalse(select(out, "progress"))
+                answer, = select(out, "answer")
+                self.assertEqual(answer["text"], PUBLIC.answer)
+                cutoff = out["events"].index(answer)
+                self.assertFalse([e for e in out["events"][cutoff + 1:] if e["kind"] in ("judge", "tool")])
+
+    def test_writer_timeout_and_followup_report_one_known_outcome_without_searching_again(self):
+        failed, followup = self.run_case("writer-timeout")
+        self.assertEqual(len(select(failed, "failure", stage="writer", status="timeout")), 2)
+        self.assertEqual(len(select(failed, "end", status="timeout")), 1)
+        self.assertEqual(len(select(failed, "trace", purpose="answer", status="submitted")), 1)
+        self.assertEqual(failed["delivery"]["progress_count"], 1)
+        self.assertEqual(failed["delivery"]["answer_parts"], 1)
+        self.assertFalse(select(followup, "tool"))
+        self.assertEqual([e["stage"] for e in select(followup, "model")], ["status"])
+        self.assertEqual(followup["delivery"]["status_count"], 1)
+        facts = [json.loads(u)["实际状态"] for tag, _, u in self.session.model.prompts if tag == "status"]
+        self.assertEqual(facts[0], facts[1])
+        self.assertIn("超时", facts[0]["结果"])
+        self.assertIn("已发起", facts[0]["联网"])
+        self.assertIn("已结束", facts[0]["联网"])
+
+    def test_edit_timeout_closes_after_receipt_without_fabricating_an_image(self):
+        out, = self.run_case("image-timeout")
+        self.assertEqual(out["delivery"]["progress_count"], 1)
+        self.assertEqual([e["medium"] for e in select(out, "answer")], ["text"])
+        self.assertEqual(len(select(out, "failure", stage="image")), 1)
+        self.assertEqual(len(select(out, "trace", purpose="answer", status="submitted")), 1)
+        status = json.loads(self.session.model.prompts[-1][2])["实际状态"]
+        self.assertIn("超时", status["结果"])
+
+    def test_voice_unavailable_sends_original_as_text_once(self):
+        out, = self.run_case("voice-fallback")
+        self.assertEqual(len(select(out, "tool", stage="voice", status="failed")), 1)
+        self.assertEqual([e["text"] for e in select(out, "answer", medium="text")],
+                         [CASES["voice-fallback"][0].answer])
+        self.assertEqual(len(select(out, "receipt", verified=True)), 1)
+        self.assertFalse(select(out, "model"))
+
+    def test_acknowledged_failure_closes_even_if_explaining_model_is_unavailable(self):
+        for turn in CASES["no-status-model"]:
+            with self.subTest(source=turn.source):
+                out = self.session.run(turn)
+                self.assertEqual(len(select(out, "failure", stage="status")), 1)
+                self.assertEqual(len(select(out, "progress")), 1)
+                status = json.loads(self.session.model.prompts[-1][2])["实际状态"]
+                self.assertEqual([e["text"] for e in select(out, "answer")], [status["结果"]])
+                self.assertIn("超时", status["结果"])
+                self.assertEqual(len(select(out, "receipt", verified=True)), 2)
+
+    def test_unannounced_failure_does_not_send_a_machine_status(self):
+        turn = replace(CASES["no-status-model"][0], notice="")
+        out = self.session.run(turn)
+        self.assertFalse(select(out, "progress"))
+        self.assertFalse(select(out, "answer"))
+        self.assertEqual(len(select(out, "trace", purpose="answer", status="no_draft")), 1)
+
+    def test_image_submission_uncertainty_is_preserved_with_no_resend(self):
+        out, = self.run_case("image-unconfirmed")
+        self.assertEqual(len(select(out, "submission", medium="image", status="unconfirmed")), 1)
+        self.assertEqual(len(select(out, "progress")), 1)
+        result, = select(out, "answer")
+        self.assertEqual(result["medium"], "text")
+        self.assertIn("已生成", result["text"])
+        self.assertIn("未确认", result["text"])
+        self.assertNotIn("失败", result["text"])
+
+    def test_submission_without_echo_does_not_become_confirmed_context(self):
+        out, = self.run_case("no-echo")
+        self.assertEqual(len(select(out, "answer", status="submitted")), 1)
+        self.assertFalse(select(out, "receipt"))
+        number, _ = self.session.sent[0]
+        self.assertFalse(self.session.members.context_text(ROOM, number))
+
+    def test_confirmed_long_reply_retains_last_step_and_praise_needs_no_authorship_warning(self):
+        solved, praise = self.run_case("confirmed-praise")
+        parts = [e["text"] for e in select(solved, "answer")]
+        self.assertGreater(len(parts), 1)
+        self.assertEqual("\n".join(parts), WORKED)
+        self.assertEqual(len(select(solved, "receipt", verified=True)), len(parts))
+        _, system, body = self.session.model.prompts[-1]
+        self.assertIn('"role": "assistant"', body)
+        self.assertIn(parts[-1], body)
+        self.assertNotIn("具体作者未知", system)
+        self.assertNotIn("手发", system)
+        self.assertIn("被夸", system)
+        self.assertEqual([e["stage"] for e in select(praise, "model")], ["writer"])
+        self.assertFalse(select(praise, "judge", stage="noul"))
+
+    def test_unattributed_self_message_keeps_its_unknown_origin(self):
+        self.session.input("明天带书来。", BOT, dispatch_to_plugins=False)
+        self.session.run(CASES["confirmed-praise"][1])
+        _, system, body = self.session.model.prompts[-1]
+        self.assertIn("具体作者未知", body)
+        self.assertNotIn("具体作者未知", system)
+        self.assertIn("明天带书来。", body)
+        self.assertNotIn('"role": "assistant"', body)
+
+    def test_short_conversation_and_given_premise_use_one_writer_without_external_tools(self):
+        for turn in CASES["short-chat"] + CASES["given"]:
+            with self.subTest(question=turn.question):
+                out = self.session.run(turn)
+                self.assertEqual([e["stage"] for e in select(out, "model")], ["writer"])
+                self.assertFalse(select(out, "progress"))
+                self.assertFalse(select(out, "tool"))
+                self.assertEqual([e["text"] for e in select(out, "answer")], [turn.answer])
+                self.assertIn("动手建议", self.session.model.prompts[-1][1])
+                if turn.source == "chat-only":
+                    self.assertFalse(select(out, "judge", stage="noul"))
+        self.assertIn("按给定前提分析", self.session.model.prompts[-1][2])
+
+    def test_uncertain_continuation_keeps_correction_and_search_review(self):
+        self.session.run(PUBLIC)
+        reply = replace(CASES["short-chat"][1], source="chat", question="你之前说的那个时间对吗？")
+        out = self.session.run(reply)
+        self.assertGreaterEqual(len(select(out, "judge", stage="noul")), 2)
+
+    def test_mixed_votes_do_not_override_web_or_history_requirements(self):
+        ordinary = self.session.model.choices
+
+        def disagree(state, questions, **options):
+            votes = ordinary(state, questions, **options)
+            if "available_source" in votes:
+                votes["available_source"] = {"ambient": 1.0}
+            return votes
+
+        self.session.model.choices = disagree
+        for turn in (PUBLIC, HISTORY):
+            out = self.session.run(turn)
+            self.assertEqual(len(select(out, "progress")), 1)
+            self.assertTrue(select(out, "tool"))
+            self.assertEqual([e["text"] for e in select(out, "answer")], [turn.answer])

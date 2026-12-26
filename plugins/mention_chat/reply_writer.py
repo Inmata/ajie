@@ -111,7 +111,8 @@ class ReplyWriter:
         plugin, message, ctx = turn.plugin, turn.message, turn.ctx
         clean_query, budget = turn.question, turn.budget
         if (sources.inventory or sources.personal or sources.investigation and sources.investigation.coverage
-                or (self.recent_only or self.source_ready) and not (sources.fresh or sources.missing_quote or sources.quoted_image)):
+                or (self.recent_only or self.source_ready or sources.small_talk)
+                and not (sources.fresh or sources.missing_quote or sources.quoted_image)):
             self.outcome = ToolOutcome()
         elif sources.fresh and sources.investigation is not None:
             self.outcome = ToolOutcome(results=[ToolResult("search", True, text=item["内容"])

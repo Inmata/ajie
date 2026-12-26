@@ -767,6 +767,8 @@ class FixedPersonalityTests(unittest.TestCase):
         self.assertEqual([row["role"] for row in history], ["user", "assistant"])
         self.assertIn("A 是什么", history[0]["content"])
         self.assertEqual(history[1]["content"], "[机器人发言] B 是这样来的。")
+        self.assertNotIn("[本账号发言·来源未确认]", provider.call_args.args[0])
+        self.assertNotIn("【来源说明】", provider.call_args.args[1])
 
     def test_seen_own_account_question_is_neither_a_group_member_nor_confirmed_automatic(self):
         from wxbot_framework.messaging.message import Message
@@ -782,7 +784,9 @@ class FixedPersonalityTests(unittest.TestCase):
         self.assertEqual([r["content"] for r in history[-2:]],["[本账号发言·来源未确认] B 是这样来的。",
             "[本账号发言·来源未确认] 我手机补充：还有个例外。"])
         self.assertTrue(all(r["role"]=="user" for r in history[-2:]))
-        self.assertIn("不把它算给任何群友",provider.call_args.args[0])
+        note = provider.call_args.args[1].partition("【来源说明】")[2]
+        self.assertIn("不归给你或任何群友", note)
+        self.assertIn("不据此认定交付或授权", note)
         from types import SimpleNamespace
         from wxbot_framework.conversation.authorship import ACCOUNT,quote_role
         from wxbot_framework.conversation.reply_review import reply_evidence,correction_evidence

@@ -78,6 +78,7 @@ class MaterialIntent:
     history: str = ""
     previous_quote: dict | None = None
     source_ready: bool = False
+    small_talk: bool = False
 
 
 _ROOM_REVIEW = re.compile(
@@ -116,7 +117,8 @@ def material_needs(judge, question, snapshot, quote, previous):
                  "可以是明确承接上句话的前提。只讨论假如成立会怎样，本轮没有要求核实它是否真的发生。",
         "lookup": "还委托查库、回查群聊、找人、做统计、联网、核实说法、查看媒体、取得缺失信息或改上轮查询条件。"
                   "即使给了自己的答案或部分资料，只要还要求查证也选这项。",
-        "other": "普通闲聊、常识、开放问题，材料不明确，或当前材料不足。",
+        "ambient": "只需顺着眼前的话接一句，比如道谢、感叹、夸奖或闲聊。没有新的问题或任务，也没有要求核对、纠正之前的说法或动作。",
+        "other": "常识、开放问题，材料不明确，或当前材料不足。",
     }
     previous_quote = getattr(previous, "quote", None) if not quote else None
     if previous_quote and previous.quote_generation != snapshot.generation:
@@ -199,7 +201,10 @@ def material_needs(judge, question, snapshot, quote, previous):
         diag.emit("front.intent", subject=decision, reason="explicit_review" if explicit_review else "votes",
                   route=trace.route(route), choice=trace.choice(best), score=scores[best],
                   phase=trace.choice(history) if history else "none", selected=public)
-    return MaterialIntent(public, route, correction, history)
+    small_talk = (not quote and not confirmed_continuation and route == "按需" and not history and not public
+                  and min(available.get("ambient", 0), scores.get("other", 0), h_scores.get("none", 0),
+                          choices["public"].get("no", 0), choices["correction"].get("no", 0)) >= .85)
+    return MaterialIntent(public, route, correction, history, small_talk=small_talk)
 
 
 

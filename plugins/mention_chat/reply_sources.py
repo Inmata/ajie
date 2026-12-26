@@ -48,6 +48,7 @@ class ReplySources:
         self.routing = self.personal = self.investigation = self.evidence = None
         self.route = "按需"
         self.fresh = self.learned = False
+        self.small_talk = False
         self.public_summary = self.research_notes = ()
 
     def prepare(self):
@@ -143,6 +144,7 @@ class ReplySources:
         if not self.inventory:
             with turn.work("理解问题", turn.prepare_until):
                 self.routing = material_needs(self.judge, clean_query, turn.snapshot, self.quote_hint, turn.previous)
+            self.small_talk = self.routing.small_talk and not (self.raw_quote or self.refined or follow_public or web_slots)
             if self.routing.source_ready:
                 web_slots = ()
             elif self.refined and self.web.allowed:
@@ -234,7 +236,7 @@ class ReplySources:
             self.voice_capability = "当前连接无法发送微信语音条。"
         with turn.work("理解问题", turn.prepare_until):
             self.intents = {"photo_inventory"} if self.inventory else set()
-            if not (self.inventory or self.personal):
+            if not (self.inventory or self.personal or self.small_talk):
                 self.intents = turn_intents(self.judge, clean_query, quote=self.quote_hint, previous=turn.previous)
                 # 引用本账号需要按回执核实作者，给定条件充足也不能把手发算成自己的话。
                 if self.routing and self.routing.source_ready and self.origin == MEMBER:

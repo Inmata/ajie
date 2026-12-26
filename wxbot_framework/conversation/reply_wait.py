@@ -521,7 +521,8 @@ class ReplyWait:
                     yield
             with trace.message_scope(message):
                 self.status.submit(message, ctx, facts, personality=personality, guard=current_request,
-                                   question="" if blocked else message.text, final=True, source_id=budget.source_id)
+                                   question="" if blocked else message.text, final=True, source_id=budget.source_id,
+                                   failure_notice=reason if state.notice == "submitted" else "")
         self._closed(budget, interrupted=True, blocked=blocked)
 
     def followup(self, message, ctx, question, *, addressed):
