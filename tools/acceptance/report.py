@@ -136,6 +136,21 @@ def cache_groups(calls):
             for key, group in sorted(groups.items(), key=lambda item: str(item[0]))]
 
 
+def gateway_attempts(calls):
+    # 网关可能在一次应用请求里尝试多次。账单只提供次数，不能把整次调用耗时算给重试。
+    known = []
+    for call in calls:
+        value = call["gateway_tries"]
+        if value == "":
+            known.append(1)
+        elif str(value).isdecimal() and int(value) > 0:
+            known.append(int(value))
+    extra = sum(count - 1 for count in known)
+    return dict(gateway_extra_attempts=extra if known else None,
+                gateway_unknown_calls=len(calls) - len(known),
+                gateway_retry_detail="缺少逐次原因和耗时" if extra else "")
+
+
 def account_calls(calls):
     foreground = []
     background = []
@@ -367,7 +382,7 @@ def analyze_case(events, plan):
                 unknown_receipts=len(unknown), unverified_receipts=len(unverified),
                 late_receipts=late, first_answer_coverage=coverage(valid, start, first),
                 final_answer_coverage=coverage(valid, start, final),
-                calls=calls, model_cache=cache_groups(calls), accounting=account_calls(calls),
+                calls=calls, model_cache=cache_groups(calls), accounting=account_calls(calls), **gateway_attempts(calls),
                 preparation_coverage=coverage(valid, start, min(
                     (call["start_ns"] for call in calls if call["purpose"] in ("写回复", "点名后的文字答复")
                      and type(call["start_ns"]) is int and start is not None and call["start_ns"] >= start),
@@ -394,7 +409,7 @@ def variant_summary(rows):
                             first_backend_answer_ms=quantiles(row["first_backend_answer_ms"] for row in group),
                             first_answer_ms=quantiles(row["first_answer_ms"] for row in passed),
                             final_answer_ms=quantiles(row["final_answer_ms"] for row in passed),
-                            model_cache=cache_groups(calls), accounting=account_calls(calls),
+                            model_cache=cache_groups(calls), accounting=account_calls(calls), **gateway_attempts(calls),
                             correct_answer_accounting=account_calls([
                                 call for row in passed if row["answer_correct"] is True for call in row["calls"]
                             ]),
@@ -443,7 +458,8 @@ def write_report(report, output):
               "first_submission_ns", "last_submission_ns", "first_progress_ms",
               "first_answer_ms", "final_answer_ms", "first_observed_answer_ms", "last_answer_ms",
               "first_backend_answer_ms", "last_submission_ms",
-              "unknown_receipts", "gaps", "reasons")
+              "unknown_receipts", "gateway_extra_attempts", "gateway_unknown_calls", "gateway_retry_detail",
+              "gaps", "reasons")
     with (output / "paired.tsv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, delimiter="\t")
         writer.writerow(["case_id", *[f"{side}_{field}" for side in ("baseline", "candidate")

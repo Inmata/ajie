@@ -14,6 +14,7 @@ TIMING_KEYS = (
     "first_progress_ms", "first_answer_ms", "first_backend_answer_ms", "final_answer_ms",
     "confirmed_answers", "unknown_receipts", "unverified_receipts", "late_receipts", "gaps",
     "first_answer_coverage", "final_answer_coverage", "preparation_coverage",
+    "gateway_extra_attempts", "gateway_unknown_calls", "gateway_retry_detail",
 )
 
 

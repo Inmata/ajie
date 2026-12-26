@@ -111,6 +111,25 @@ class AcceptanceReportTest(unittest.TestCase):
         self.assertIsNone(row["first_answer_ms"])
         self.assertIsNone(row["final_answer_ms"])
 
+    def test_gateway_retries_do_not_inflate_application_attempts_or_invent_a_cause(self):
+        timeline = [event("wait", "ingress", 0),
+                    event("wait", "model", 69000, start_ns=1000000, status="ok", gateway_tries="3"),
+                    event("wait", "submitted", 69010, purpose="answer", medium="text"),
+                    event("wait", "received", 69015, purpose="answer", medium="text"),
+                    event("wait", "end", 69016, status="ok")]
+        previous = [dict(e) for e in timeline]
+        previous[1].pop("gateway_tries")
+        report = build_report({"wait": previous}, {"wait": timeline})
+        pair = report["pairs"][0]
+        self.assertIsNone(pair["baseline"]["gateway_extra_attempts"])
+        self.assertEqual(pair["baseline"]["gateway_unknown_calls"], 1)
+        current = pair["candidate"]
+        self.assertEqual(current["accounting"]["retries"]["calls"], 0)
+        self.assertEqual(current["gateway_extra_attempts"], 2)
+        self.assertEqual(current["gateway_unknown_calls"], 0)
+        self.assertIn("缺少逐次原因", current["gateway_retry_detail"])
+        self.assertEqual(report["summary"]["candidate"][0]["gateway_extra_attempts"], 2)
+
     def test_accounting_preserves_failed_retried_and_background_calls_and_unknown_input(self):
         known_usage = {"prompt_tokens": 20, "prompt_tokens_details": {"cached_tokens": 0}}
         events = [

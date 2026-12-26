@@ -42,6 +42,10 @@ python -B -X utf8 -m tools.acceptance.run `
 python -B -X utf8 -m unittest discover -s tests -p 'test_acceptance_*.py'
 ```
 
+### 等待和重试
+
+配对表里的 `gateway_extra_attempts` 记有证据的网关额外尝试次数，`gateway_unknown_calls` 记缺失次数的请求。应用自己的重试仍在 `accounting.retries`。一次应用请求可能对应多次网关尝试。只有请求整体时长时，`gateway_retry_detail` 会提示缺少逐次原因和耗时。首轮仍保留这些慢请求，使用同一输入对两边整段补测，单列固定路由比较。
+
 ## 同一人连续三问
 
 三条虚构艾特进入同一个隔离机器人实例。每轮走普通艾特和写回复流程，隔离收件端收到实质答复后才发下一问。状态提示、模型候选和逐段交付各有事件记录。原始请求和回复留在 `replay/events.jsonl`，按 `case_id`、`write_attempt` 和 `delivery_id` 对照 `result.json`。出现缺段、失败或无法关联时，对应轮次不通过。

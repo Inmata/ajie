@@ -300,7 +300,8 @@ class CompareTests(unittest.TestCase):
 
     def test_report_import_links_the_right_turn_without_exposing_private_fields(self):
         data = {"state": "passed", "source": "offline", "cohort": "sample", "ingress_ns": 1,
-                "end_ns": 2, "first_answer_ms": 100, "calls": [{"content": "不应进入盲评的正文"}]}
+                "end_ns": 2, "first_answer_ms": 100, "calls": [{"content": "不应进入盲评的正文"}],
+                "gateway_unknown_calls": 1}
         report = self.root / "report.json"
         report.write_text(json.dumps({"pairs": [{
             "case_id": "trial", "baseline": data, "candidate": data,
@@ -315,5 +316,8 @@ class CompareTests(unittest.TestCase):
         timing = measurements(cases, report, link)
         self.assertEqual(set(timing), {("ACK13", 2)})
         self.assertEqual(timing["ACK13", 2]["candidate"]["first_answer_ms"], 100)
-        self.assertNotIn("calls", str(timing))
+        for side in ("baseline", "candidate"):
+            details = timing["ACK13", 2][side]
+            self.assertEqual(details["gateway_unknown_calls"], 1)
+            self.assertNotIn("calls", details)
         self.assertNotIn("不应进入盲评的正文", str(timing))
