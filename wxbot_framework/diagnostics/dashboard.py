@@ -17,6 +17,7 @@ from .schema import LABELS as CODE_FIELDS, identifier, token, valid
 from .slots import read_slot
 from .task_evidence import ACK, PURPOSES, REASONS, TOKENS, TOOLS, add_usage, evidence, model_names, observed, timestamp
 
+DASHBOARD_BUDGET = 0.4
 STAGES = {
     "ingress": "后台接收", "plugin": "插件处理", "front": "对话判断", "writer": "撰写与复核",
     "image": "图片处理", "model": "模型调用", "public": "联网查询", "history": "群聊取材",
@@ -72,7 +73,7 @@ def allowed_events(directory, path, config, start, end):
         key = read_key(directory)
         expected = policy_tag(directory, key, path)
         names = model_names(key, config)
-        deadline = time.monotonic() + 0.4
+        deadline = time.monotonic() + DASHBOARD_BUDGET
         granted = effective_grants(key, authorization(key, path, deadline), database, deadline)
         rooms = {granted[ref][1]: room for room in config["groups"]
                  if (ref := token(key, "room", config["wechat_account"], room)) in granted}
@@ -290,30 +291,31 @@ def task_detail(store, data, task):
     if not identifier(task["id"]):
         raise ValueError("任务编号无效")
     zone = ZoneInfo(data["display_timezone"])
-    for room in data["groups"]:
-        page = query(store.path.parent / ".runtime/local-trace", view="trace", root=task["id"], limit=500,
-                     account=data["wechat_account"], room=room, policy_file=store.path, require_policy=True)
-        if not page["rows"]:
-            continue
-        rows = page["rows"]
-        names = model_names(read_key(store.path.parent / ".runtime/local-trace"), data)
-        events = []
-        for row in rows:
-            f, kind = row["fields"], row["kind"]
-            stage = STAGES.get(kind.partition(".")[0], "任务")
-            labels = [LABELS[v] for key in ("mode", "stage", "medium", "role", "tool", "status", "state", "reason")
-                      if (v := f.get(key)) in LABELS]
-            title = STEPS.get(kind, stage)
-            event = {"time": timestamp(row["occurred_ns"], zone), "stage": stage, "kind": kind,
-                     "key_step": kind in STEPS or f.get("status") == "failed",
-                     "message": " · ".join(dict.fromkeys([title, *labels])),
-                     "facts": {k: v for k, v in f.items() if k in EVENT_FACTS and v is not None}}
-            if f.get("duration_ns") is not None:
-                event["duration_ms"] = round(f["duration_ns"] / 1e6)
-            if observed(f, "lock_wait_ns") is not None:
-                event["lock_wait_ms"] = round(f["lock_wait_ns"] / 1e6)
-            events.append(event)
-        return {"task": task, "events": events, "truncated": page["truncated"],
-                "incomplete": page["status"] == "partial", "pending_write": page["status"] == "pending_write",
-                **evidence(rows, names, zone)}
-    raise ValueError("任务不存在、已过期或所属群已停用")
+    page = query(store.path.parent / ".runtime/local-trace", view="trace", root=task["id"], limit=500,
+                 account=data["wechat_account"], room=task["room"], policy_file=store.path, require_policy=True,
+                 budget=DASHBOARD_BUDGET)
+    if not page["rows"]:
+        if page["status"] in {"busy", "partial", "pending_write", "unavailable"}:
+            raise ValueError("任务记录暂时无法读取，请稍后刷新")
+        raise ValueError("任务不存在、已过期或所属群已停用")
+    rows = page["rows"]
+    names = model_names(read_key(store.path.parent / ".runtime/local-trace"), data)
+    events = []
+    for row in rows:
+        f, kind = row["fields"], row["kind"]
+        stage = STAGES.get(kind.partition(".")[0], "任务")
+        labels = [LABELS[v] for key in ("mode", "stage", "medium", "role", "tool", "status", "state", "reason")
+                  if (v := f.get(key)) in LABELS]
+        title = STEPS.get(kind, stage)
+        event = {"time": timestamp(row["occurred_ns"], zone), "stage": stage, "kind": kind,
+                 "key_step": kind in STEPS or f.get("status") == "failed",
+                 "message": " · ".join(dict.fromkeys([title, *labels])),
+                 "facts": {k: v for k, v in f.items() if k in EVENT_FACTS and v is not None}}
+        if f.get("duration_ns") is not None:
+            event["duration_ms"] = round(f["duration_ns"] / 1e6)
+        if observed(f, "lock_wait_ns") is not None:
+            event["lock_wait_ms"] = round(f["lock_wait_ns"] / 1e6)
+        events.append(event)
+    return {"task": task, "events": events, "truncated": page["truncated"],
+            "incomplete": page["status"] == "partial", "pending_write": page["status"] == "pending_write",
+            **evidence(rows, names, zone)}

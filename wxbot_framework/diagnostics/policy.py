@@ -105,7 +105,9 @@ def authorization(key, policy_file, deadline):
         return {}
     allowed = frozenset(allow)
     database = _beneath(members_path.parent, options.get("database_file", ".runtime/member_data.sqlite3"))
-    if time.monotonic() >= deadline or not database.is_file():
+    if time.monotonic() >= deadline:
+        raise TimeoutError
+    if not database.is_file():
         raise PermissionError
     lookup = "SELECT generation,context_floor FROM chat_buffers WHERE account=? AND room=?"
     result = {}
@@ -126,7 +128,7 @@ def authorization(key, policy_file, deadline):
             raise PermissionError
         for room in rooms:
             if time.monotonic() >= deadline:
-                raise PermissionError
+                raise TimeoutError
             if not room.endswith("@chatroom") or len(room) > 256 or allowed and room not in allowed:
                 continue
             matches = db.execute(lookup, (account, room)).fetchmany(2)
@@ -157,7 +159,9 @@ def effective_grants(key, grants, database, deadline, pending=frozenset()):
         for room, (generation, scope) in grants.items():
             while True:
                 remaining -= 1
-                if remaining < 0 or time.monotonic() >= deadline:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                if remaining < 0:
                     raise PermissionError
                 if scope not in pending and not db.execute(
                         "SELECT 1 FROM retired WHERE scope=?", (scope,)).fetchone():

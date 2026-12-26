@@ -163,7 +163,9 @@ class Management:
 
     def _find_task(self, ident):
         data = self.store.load()
-        _, tasks = overview(self.store, data, extensions.cancellable_tasks(self.runtime))
+        metrics, tasks = overview(self.store, data, extensions.cancellable_tasks(self.runtime))
+        if metrics["notice"]:
+            raise ValueError(metrics["notice"])
         for item in tasks:
             if item["id"] == ident:
                 return task_detail(self.store, data, item)

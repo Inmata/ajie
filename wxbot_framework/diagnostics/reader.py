@@ -198,7 +198,8 @@ def _read(db, live, result, deadline, view, filters, limit, after, start_ns, end
 
 def query(directory, *, view="find", root=None, scope=None, subject=None, parent=None,
           limit=50, after=0, cursor=None, start_ns=None, end_ns=None, policy_file=None,
-          account=None, room=None, native_number=None, phrase=None, require_policy=False, management=False):
+          account=None, room=None, native_number=None, phrase=None, require_policy=False, management=False,
+          budget=DEADLINE_SECONDS):
     """Return one page and evidence watermarks. Missing data never proves no action."""
     started = time.monotonic()
     now = time.time_ns()
@@ -238,7 +239,7 @@ def query(directory, *, view="find", root=None, scope=None, subject=None, parent
                 return _blank("forbidden", now)
             if not path.is_file():
                 return _blank("pending_write" if live and live.active else "missing", now)
-            deadline = started + (0.020 if management else DEADLINE_SECONDS)
+            deadline = started + (0.020 if management else budget)
             native_refs = None
             owner = None
             if view != "health":
@@ -364,6 +365,8 @@ def query(directory, *, view="find", root=None, scope=None, subject=None, parent
         code = getattr(exc, "sqlite_errorcode", None)
         status = {5: "busy", 6: "busy", 9: "partial", 14: "forbidden"}.get(code, "unavailable")
         return _blank(status, now)
+    except TimeoutError:
+        return _blank("busy", now)
     except (PermissionError, OSError):
         return _blank("forbidden", now)
     except (KeyError, TypeError, ValueError, RecursionError):

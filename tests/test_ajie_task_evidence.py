@@ -19,7 +19,9 @@ from test_framework import wait_for
 from wxbot_framework.messaging.text_receipts import PendingText
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.conversation import mention_tools
-from wxbot_framework.diagnostics.dashboard import summarize
+from wxbot_framework.diagnostics import reader
+from wxbot_framework.diagnostics.dashboard import summarize, task_detail
+from wxbot_framework.diagnostics.slots import read_slot
 from wxbot_framework.diagnostics.reader import query, read_key
 from wxbot_framework.diagnostics.store import Store
 from wxbot_framework.diagnostics.task_evidence import evidence, model_names
@@ -197,6 +199,35 @@ class TaskPrivacy(TestCase):
         self.assertTrue(metrics["incomplete"])
         self.assertEqual(metrics["messages"], 2)
         self.assertEqual(metrics["notice"], "")
+
+    def test_task_click_handles_slow_grant_check_and_reports_read_slot_contention(self):
+        host = fixture.ManagementTest()
+        self.addCleanup(host.doCleanups)
+        host.setUp()
+        host.configure(history=True)
+        host.start_traced()
+        host.receiver.receive(fixture.PRIVATE, sequence=72)
+        self.assertTrue(host.receiver.sent.wait(5))
+        wait_for(lambda: host.m.state()["metrics"]["paired"] == 1, 5)
+        task = host.m.state()["tasks"][0]
+        data = host.m.store.load()
+        authorization = reader.authorization
+
+        def slow_check(*args):
+            time.sleep(.09)
+            return authorization(*args)
+
+        with patch.object(reader, "authorization", slow_check):
+            detail = host.api({"action": "task", "id": task["id"]})
+            self.assertTrue(detail["events"])
+        with read_slot() as acquired:
+            self.assertTrue(acquired)
+            with self.assertRaisesRegex(ValueError, "暂时无法读取"):
+                host.api({"action": "task", "id": task["id"]})
+            with self.assertRaisesRegex(ValueError, "暂时无法读取"):
+                task_detail(host.m.store, data, task)
+        with self.assertRaisesRegex(ValueError, "已停用"):
+            task_detail(host.m.store, data, dict(task, room="other@chatroom"))
 
     def test_late_submission_corrects_pending_attempt_and_keeps_server_receipt_separate(self):
         host = fixture.ManagementTest()
