@@ -5,10 +5,10 @@
 """
 from __future__ import annotations
 
-import json
-
 from ..integrations.llm import LLMClient
 from ..memory.knowledge import read_seed
+from ..plugin_engine.manifest import validate_options
+from ..plugin_engine.packages import check_sources
 from .upgrades import read_upgrade
 
 
@@ -65,30 +65,9 @@ def check_runtime(app, store, config):
 
 def check_plugins(app, store, config, specs):
     """编译启用插件源码，并按清单声明的服务需求解析配置。"""
-    from ..plugin_engine.manifest import validate_options
     if "llm" in required_services(specs, config):
         LLMClient.from_file(_llm_config(store, config))
     for spec, enabled in enabled_specs(specs, config):
         if enabled:
             validate_options(spec, config.get("plugins", {}).get(spec.name, {}))
-            for source in spec.path.parent.rglob("*.py"):
-                compile(source.read_bytes(), str(source), "exec")
-
-
-def run(app, store, config, *, check):
-    """执行 --check / --list-plugins，打印结果并返回进程退出码。"""
-    if check:
-        check_runtime(app, store, config)
-    specs = app.plugins.discover()
-    if app.plugins.load_errors:
-        raise ValueError(str(app.plugins.load_errors))
-    if check:
-        check_plugins(app, store, config, specs)
-    for spec, enabled in enabled_specs(specs, config):
-        print(json.dumps({"name": spec.name, "enabled": enabled, "api": spec.api,
-                          "description": spec.description,
-                          "missing_capabilities": sorted(spec.requires - app.plugins.capabilities)},
-                         ensure_ascii=False))
-    if check:
-        print("配置与插件语法检查通过")
-    return 0
+            check_sources(spec.path.parent)

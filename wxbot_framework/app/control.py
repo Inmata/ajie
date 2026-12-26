@@ -54,6 +54,9 @@ class RuntimeControl:
     def plugin_status(self):
         return self._app.plugins.status()
 
+    def active_commands(self, room):
+        return self._app.plugins.active_commands(room)
+
     def set_plugin_enabled(self, name, enabled):
         return getattr(self._app.plugins, "enable" if enabled else "disable")(name)
 

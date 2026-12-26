@@ -1,6 +1,7 @@
 """用临时实例、模拟微信和本机替身验证官方插件的实际开关。"""
 import base64
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 import sys
 import time
@@ -91,7 +92,7 @@ class OfficialPlugins(TestCase):
         admin = self.send("/help", sender=OWNER)
         excluded = self.send("/help", sender=OWNER, room=OFF)
         for command in ("/接龙", "/总结", "/表情", "/档案", "/记忆", "/语音", "/生图", "/点歌"):
-            self.assertIn(command, public)
+            self.assertEqual(public.count(command + "："), 1, public)
             self.assertNotIn(command, excluded)
         for command in ("/冷处理", "/想听清单"):
             self.assertNotIn(command, public)
@@ -121,6 +122,48 @@ class OfficialPlugins(TestCase):
         self.assertIsNone(self.app.hourly_scheduler)
         self.send("/表情 吃瓜")
         self.receiver.send_image.assert_called_once()
+
+    def test_command_corrections_follow_the_live_menu_and_local_extensions(self):
+        self.start()
+        self.plugin("knowledge", "enable")
+        self.assertIn("/help", self.send("/点个歌"))
+        self.plugin("song_request", "save", include_rooms=[ROOM])
+        self.plugin("song_request", "enable")
+        self.assertIn("/点歌", self.send("/点个歌"))
+        self.assertIn("/help", self.send("/点个歌", room=OFF))
+        self.plugin("song_request", "disable")
+        self.assertIn("/help", self.send("/点个歌"))
+
+        src = self.host.temp / "local_demo"
+        src.mkdir()
+        (src / "__init__.py").write_text(
+            'class Plugin:\n    def on_message(self, message, ctx):\n'
+            '        if message.text == "/下班提醒":\n            ctx.reply(message, "本地插件已接收")\n', encoding="utf8")
+        manifest = dict(name="local_demo", api="v1", version="1.0", commands={"/下班提醒": "查看下班提醒"},
+                        admin_commands={"/清除排班": "管理排班"})
+        (src / "plugin.json").write_text(json.dumps(manifest), encoding="utf8")
+        self.host.api(dict(action="install", path=str(src), trusted=True))
+        self.plugin("local_demo", "enable")
+        self.assertIn("/下班提醒", self.send("/help"))
+        count = len(self.host.target.inputs)
+        self.assertEqual(self.send("/下班提醒"), "本地插件已接收")
+        self.assertEqual(len(self.host.target.inputs), count)
+        self.assertIn("/下班提醒", self.send("/下班提醒啦"))
+        self.assertIn("/help", self.send("/清除排班啦"))
+        self.assertIn("/清除排班", self.send("/清除排班啦", sender=OWNER))
+        installed = self.host.m.directory / "local_plugins" / "local_demo"
+        manifest.update(commands={"/未装入的命令": "新版本"})
+        (installed / "plugin.json").write_text(json.dumps(manifest), encoding="utf8")
+        (installed / "__init__.py").write_text("class Broken(:\n", encoding="utf8")
+        with self.assertRaises(ValueError):
+            self.plugin("local_demo", "reload")
+        menu = self.send("/help")
+        self.assertNotIn("/未装入的命令", menu)
+        self.assertIn("/下班提醒", menu)
+        self.assertIn("/下班提醒", self.send("/下班提醒啦"))
+        self.assertEqual(self.send("/下班提醒"), "本地插件已接收")
+        self.plugin("local_demo", "disable")
+        self.assertIn("/help", self.send("/下班提醒啦"))
 
     def test_consumer_scope_and_dependency_refusals_follow_live_state(self):
         self.plugin("mention_chat", "save", include_rooms=[ROOM])

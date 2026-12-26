@@ -11,6 +11,7 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 from ..config import validate_name
+from ..commands import command_catalog
 from ..conversation import cold_state
 from ..integrations.media_resources import media_paths
 from ..sdk import PluginContext
@@ -79,6 +80,14 @@ class PluginManager:
         """只有本群同时提供冷处理和艾特回复时才把消息交给冷处理插件。"""
         with self._lock:
             return self.has_feature("chat.cold", room=room) and self.has_feature("chat.mention", room=room)
+
+    def active_commands(self, room):
+        """仅取当前已加载的清单。重载失败时，可用命令仍属于旧实例。"""
+        with self._lock:
+            rows = (dict(active=True, provides=r.spec.provides, commands=r.spec.commands,
+                         admin_commands=r.spec.admin_commands) for r in self.records.values()
+                    if r.active and r.context.allows_room(room))
+            return command_catalog(rows, room)
 
     def discover(self):
         with self._changes:
@@ -156,6 +165,7 @@ class PluginManager:
                                 member_store=self.member_store, knowledge_store=self.knowledge_store,
                                 room_state_store=self.room_state_store,
                                 display_timezone=self.config.get("display_timezone", "Asia/Shanghai"),
+                                active_commands=self.active_commands,
                                 message_watermarks=self._message_watermarks, data_directory=self.data_directory,
                                 feature_options=self.feature_options, managed_features="ajie_version" in self.config,
                                 media_paths=(media_paths(self.config, self.store.path.parent)

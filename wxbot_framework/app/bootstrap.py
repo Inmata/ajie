@@ -64,7 +64,6 @@ def startup_services(app):
     notices = app.maintenance_options["announcements"]
     if notices:
         for notice in notices:
-            app.knowledge._room(notice["room"])
             if app.config.get("chat_allowlist") and notice["room"] not in app.config["chat_allowlist"]:
                 raise ValueError("启动公告群不在当前收发范围内")
         app.startup_notice = AnnouncementQueue(app.knowledge, app.service, notices, contributors=app.contributors)

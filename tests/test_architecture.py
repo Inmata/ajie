@@ -158,6 +158,18 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(spec.services, frozenset())
         self.assertEqual(checks.required_services({"legacy_synth": spec}, {"plugins": {}}), set())
 
+    def test_startup_only_compiles_enabled_packages_and_finds_invalid_submodules(self):
+        manager = self.manager_with("sample", {"api": "v1", "requires": []})
+        spec = manager.discover()["sample"]
+        nested = spec.path.parent / "nested"
+        nested.mkdir()
+        (nested / "broken.py").write_text("def invalid(\n", encoding="utf8")
+        config = {"plugins": {"sample": {"enabled": False}}}
+        checks.check_plugins(None, manager.store, config, {"sample": spec})
+        config["plugins"]["sample"]["enabled"] = True
+        with self.assertRaises(SyntaxError):
+            checks.check_plugins(None, manager.store, config, {"sample": spec})
+
 
 class LazyDatabaseTests(unittest.TestCase):
     def setUp(self):

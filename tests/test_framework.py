@@ -247,6 +247,19 @@ class FrameworkTests(unittest.TestCase):
             context.reply(old, "不应发送")
         self.assertEqual(replacement.sent, [])
 
+    def test_console_dispatches_each_quoted_media_path_once(self):
+        app = BotApplication(self.root, self.store, backend_factory=lambda: self.backend)
+        self.addCleanup(app.stop)
+        app.service.send_voice = Mock(return_value=False)
+        app.service.send_image = Mock(return_value=True)
+        app.execute('send-voice room "C:/media files/语音.wav"')
+        app.execute('send-image room "C:/media files/图片.png"')
+        for command in ("send-voice", "send-image"):
+            with self.assertRaisesRegex(ValueError, command):
+                app.execute(command + " room")
+        app.service.send_voice.assert_called_once_with("room", "C:/media files/语音.wav")
+        app.service.send_image.assert_called_once_with("room", "C:/media files/图片.png")
+
     def test_runtime_waits_reconnects_and_stops_cleanly(self):
         created = []
 

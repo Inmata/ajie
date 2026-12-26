@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-from plugins.idiom_chain import FEATURE, Plugin, HELP
+from plugins.idiom_chain import FEATURE, Plugin
 from wxbot_framework.integrations.llm import LLMError
 from wxbot_framework.sdk import Message
 from wxbot_framework.conversation.personality import PersonalityState
@@ -368,8 +368,7 @@ class IdiomPluginTests(unittest.TestCase):
 
     def test_help_and_primary_phone_commands(self):
         self.send("/help", is_self=True)
-        self.assertEqual(self.ctx.sent, [])  # 帮助统一由知识插件处理，不重复回复。
-        self.assertIn("/记忆", HELP)
+        self.assertEqual(self.ctx.sent, [])  # 统一由维护路由处理 /help。
         self.send("成语接龙", is_self=True)
         self.assertIn("一心一意", self.ctx.sent[-1][1])
         self.assertIn(ROOM, self.plugin.games)

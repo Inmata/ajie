@@ -1,7 +1,4 @@
-"""本地控制台命令：解析并调用应用的公开能力。
-
-命令集合与语义保持不变；这里只做解析与调用，不持有运行状态。
-"""
+"""本地控制台命令。"""
 from __future__ import annotations
 
 import json
@@ -41,7 +38,10 @@ class ConsoleCommands:
             if app._disconnect() and not app.stop_event.is_set():
                 app._connect()
         elif action == "help" and len(words) == 1:
-            logger.info('命令：manage [--room 群ID] 帮助 / status / chats / send-voice 会话ID "语音路径" / members [群ID] / history 称呼 [条数] / persona [history|rollback|base|derive] [群ID] / plugins / enable 名称 / disable 名称 / reload [名称] / quit')
+            logger.info('命令：manage [--room 群ID] 帮助 / status / reconnect / chats / '
+                        'send-voice 会话ID "语音路径" / send-image 会话ID "图片路径" / members [群ID] / '
+                        'history 称呼 [条数] / persona [show|history|rollback|base|derive] [群ID] / '
+                        'plugins / enable 名称 / disable 名称 / reload [名称] / quit')
         elif action == "status" and len(words) == 1:
             logger.info("状态：%s", json.dumps({"connected": app._connection_ready,
                                                "pid": app.backend.pid if app.backend else None,
@@ -51,16 +51,14 @@ class ConsoleCommands:
         elif action == "chats" and len(words) == 1:
             rows = app.backend.chats() if app.backend and hasattr(app.backend, "chats") else []
             logger.info("本次连接已接收的会话：%s", json.dumps(rows, ensure_ascii=False))
-        elif action == "send-voice":
+        elif action in ("send-voice", "send-image"):
+            voice = action == "send-voice"
             if len(words) != 3:
-                raise ValueError('用法：send-voice 会话ID "语音路径"')
-            sent = app.service.send_voice(words[1], words[2])
-            logger.info("语音条发送：%s", "微信已接受提交" if sent else "未确认发送，不重试")
-        elif action == "send-image":
-            if len(words) != 3:
-                raise ValueError('用法：send-image 会话ID "图片路径"')
-            sent = app.service.send_image(words[1], words[2])
-            logger.info("图片发送：%s", "微信已接受提交" if sent else "未确认发送，不重试")
+                media = "语音" if voice else "图片"
+                raise ValueError(f'用法：{action} 会话ID "{media}路径"')
+            send = app.service.send_voice if voice else app.service.send_image
+            sent = send(words[1], words[2])
+            logger.info("%s发送：%s", "语音条" if voice else "图片", "微信已接受提交" if sent else "未确认发送，不重试")
         elif action == "members" and len(words) in (1, 2):
             if app.members is None:
                 raise ValueError("尚未配置成员目录")
@@ -93,8 +91,7 @@ class ConsoleCommands:
         app = self.app
         if app.members is None:
             raise ValueError("尚未配置成员目录")
-        sub = arguments[0] if arguments and arguments[0] in PERSONA_ACTIONS else "show"
-        rest = arguments[1:] if sub != "show" or (arguments and arguments[0] == "show") else arguments
+        sub, rest = (arguments[0], arguments[1:]) if arguments and arguments[0] in PERSONA_ACTIONS else ("show", arguments)
         if len(rest) > 1:
             raise ValueError("用法：persona [history|rollback|base|derive] [群ID]")
         room = self._persona_room(rest[0] if rest else None)

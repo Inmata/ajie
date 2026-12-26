@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from .. import diagnostics as diag
 from ..authorization import LOCAL_EDITOR
-from ..commands import command_text, help_text
+from ..commands import ADMIN_ROOTS, PUBLIC_ROOTS, command_text, help_text
 from ..conversation.members import MemberError, parse_aliases
 from ..messaging.mentions import strip_at_labels
 from ..messaging.message import IdentifiedSubmission, Message
@@ -19,11 +19,6 @@ from ..conversation.summary import split_text
 from ..timeutil import format_local
 
 logger = logging.getLogger("Maintenance")
-PUBLIC_ROOTS = frozenset({"/人格", "/help"})
-ADMIN_ROOTS = frozenset({
-    "/管理", "/绑定", "/解绑", "/别名", "/改名", "/成员", "/人物", "/记住",
-    "/纠正", "/忘记", "/关联人物", "/清空",
-})
 HELP = """管理员快捷命令（群聊与私聊通用，含空格时用英文双引号）：
 /成员 [未绑定|已绑定|同步]
 /绑定 <@群友|M序号|微信昵称|wxid> <人物名> [--强制]
@@ -433,7 +428,8 @@ class MaintenanceService:
                 lines = [f"#{item['id']} {item['slot']} 的来源："]
                 for row in rows:
                     if row["message_id"] is not None:
-                        lines.append(f"· 聊天记录 #{row['message_id']}｜"
+                        label = "聊天记录" if row["matched"] else "原话不可核对，旧消息号"
+                        lines.append(f"· {label} #{row['message_id']}｜"
                                      f"{format_local(row['source_time'], self.display_timezone)}")
                     else:
                         lines.append(f"· {row['origin']}｜"
@@ -649,8 +645,8 @@ class MaintenanceRouter:
                 text = members.personality(message.chat_id).name
             else:
                 control = self.service.control
-                rows = control.plugin_status() if control else None
-                text = help_text(members.is_admin(message.sender_id), rows, message.chat_id)
+                catalog = control.active_commands(message.chat_id) if control else None
+                text = help_text(members.is_admin(message.sender_id), catalog=catalog)
             for part in split_text(text):
                 self.facade.send_text(message.chat_id, part, expected_session=message.session_id)
             return

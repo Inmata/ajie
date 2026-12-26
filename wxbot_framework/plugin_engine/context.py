@@ -19,7 +19,7 @@ from .packages import checked_path
 class PluginContext:
     def __init__(self, name, options, service, capabilities, *, llm_config_path=None, member_store=None,
                  knowledge_store=None, room_state_store=None, display_timezone=None, message_watermarks=None,
-                 data_directory=None, feature_options=None, managed_features=False, media_paths=None):
+                 data_directory=None, feature_options=None, managed_features=False, media_paths=None, active_commands=None):
         self.name = name
         self.config = MappingProxyType(copy.deepcopy(options))
         self.logger = logging.getLogger(f"Plugin.{name}")
@@ -41,6 +41,7 @@ class PluginContext:
         self.display_timezone = display_timezone
         self._message_watermarks = message_watermarks
         self._data_directory = data_directory
+        self._active_commands = active_commands
         self._feature_options = feature_options
         self._managed_features = managed_features
         self.media_paths = MappingProxyType(dict(media_paths or dict.fromkeys(("songs", "voice", "asr", "images"))))
@@ -63,6 +64,13 @@ class PluginContext:
 
     def allows_room(self, room):
         return room not in self._exclude_rooms and (not self._include_rooms or room in self._include_rooms)
+
+    def active_commands(self, room):
+        """本群已加载的公开命令与维护命令。独立回放没有插件目录时返回 None。"""
+        if self._active_commands:
+            public, admin, _ = self._active_commands(room)
+            return frozenset(public), frozenset(admin)
+        return None
 
     def feature_options(self, feature, *, room=None):
         if self._feature_options is not None:

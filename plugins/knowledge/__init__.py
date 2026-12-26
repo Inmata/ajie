@@ -1,9 +1,8 @@
 """知识查询与维护；权限始终由实际消息作者判断。"""
 from contextlib import contextmanager
-import re
 
 from wxbot_framework import diagnostics as diag
-from wxbot_framework.commands import command_text, unknown_command_reply
+from wxbot_framework.commands import command_text, suggest_command
 from wxbot_framework.conversation.members import MemberError, SnapshotExpired, parse_aliases
 from wxbot_framework.conversation.profiles import profile_messages, suggest_people, write_profile
 from wxbot_framework.conversation.reply_voice import reply_in_voice, write_reply
@@ -31,8 +30,9 @@ class Plugin:
                 message.data.get("bot_generated")):
             return
         parts = command_text(message.text).split(maxsplit=1)
-        if message.data.get("profile_confirmation") or (parts and parts[0] == "/档案"):
-            argument = parts[1].strip() if len(parts) == 2 else ""
+        command = parts[0] if parts else ""
+        argument = parts[1].strip() if len(parts) == 2 else ""
+        if message.data.get("profile_confirmation") or command == "/档案":
             resume = lambda: self._profile_turn(message, ctx, argument)
             key = (message.session_id, message.chat_id, message.sender_id)
             if not self._slow.queue_if_active(key, resume):
@@ -40,9 +40,6 @@ class Plugin:
                 if not self._slow.handoff(key, turn):
                     turn.close()
             return
-        if not parts:
-            return
-        command, argument = parts[0], parts[1].strip() if len(parts) == 2 else ""
         if command == "/记忆":
             if not argument:
                 reply_in_voice(ctx, message, intent="告诉群友怎样按关键词查长期记忆。",
@@ -67,9 +64,9 @@ class Plugin:
                 ctx.reply(message, part)
             return
         if command.startswith("/") and not message.is_self:
-            hint = unknown_command_reply(command, is_admin=self.members.is_admin(message.sender_id))
-            if hint:
-                suggestion = re.search(r"/[\w-]+", hint).group()
+            suggestion = suggest_command(command, is_admin=self.members.is_admin(message.sender_id),
+                                         active=ctx.active_commands(message.chat_id))
+            if suggestion:
                 facts = {"未识别的命令": command, "可尝试的准确命令": suggestion,
                          "需保留原描述和原引用": suggestion != "/help"}
                 reply_in_voice(ctx, message, intent="给出具体的命令纠正建议；没有可靠候选时就指向帮助。",

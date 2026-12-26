@@ -16,9 +16,8 @@ from wxbot_framework.conversation.personality import game_reply
 from wxbot_framework.messaging.text import FOUR_CHINESE, GROUP_CONTROL_COMMANDS, validate_mentions
 from .._shared import idiom_state
 from .judge import IdiomJudge
-from wxbot_framework.commands import command_text, HELP_TEXT, GAME_COMMANDS
+from wxbot_framework.commands import command_text, GAME_COMMANDS
 
-HELP = HELP_TEXT
 DEFAULT_IDLE_SECONDS = 1800
 FEATURE = "idiom_chain"
 USED_LIMIT = 200

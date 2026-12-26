@@ -13,8 +13,7 @@ from ..plugin_engine.manager import PluginManager
 from ..sdk import ServiceFacade
 from ..conversation.members import MemberStore
 from ..memory.knowledge import KnowledgeStore
-from ..feature_config import feature_options
-from ..feature_config import maintenance_options
+from ..feature_config import feature_options, maintenance_options
 from .announcements import send_startup_messages
 from .bootstrap import release, startup_services
 from .control import RuntimeControl
@@ -41,11 +40,6 @@ class BotApplication:
         self.room_state = self.members.room_state if self.members is not None else None
         self.memory_options, self.hourly_options = feature_options(self.config)
         self.memory_worker = self.hourly_scheduler = None
-        self.maintenance_options = maintenance_options(self.config)
-        self.maintenance = (MaintenanceService(self.knowledge, control=RuntimeControl(self),
-                                                options=self.maintenance_options)
-                            if self.knowledge else None)
-        self.maintenance_router = MaintenanceRouter(self.maintenance, self.service) if self.maintenance else None
         self.startup_notice = None
         self.startup_greeting = None
         self._startup_messages_attempted = False
@@ -59,8 +53,10 @@ class BotApplication:
         # 插件发现后复用与发送相同的署名快照校验公告长度。
         self.contributors = self.plugins.contributions()
         self.maintenance_options = maintenance_options(self.config, contributors=self.contributors)
-        if self.maintenance is not None:
-            self.maintenance.options = self.maintenance_options
+        self.maintenance = (MaintenanceService(self.knowledge, control=RuntimeControl(self),
+                                               options=self.maintenance_options)
+                            if self.knowledge else None)
+        self.maintenance_router = MaintenanceRouter(self.maintenance, self.service) if self.maintenance else None
         self.backend_factory = backend_factory or self._make_backend
         self.backend = None
         self.stop_event = threading.Event()
@@ -184,10 +180,6 @@ class BotApplication:
         """控制台命令入口；解析与执行见 ``app/console.py``。"""
         return self.console.execute(command)
 
-    def _read_console(self):
-        """后台读取标准输入；实现见 ``app/console.py``。"""
-        return self.console.read_stdin()
-
     def _features_changed(self, features):
         if "media.asr" in features and self._connection_ready:
             self.commands.put("reconnect")
@@ -308,7 +300,7 @@ class BotApplication:
             if self.maintenance_router:
                 self.maintenance_router.start()
             if self.config.get("console", True):
-                threading.Thread(target=self._read_console, name="BotConsole", daemon=True).start()
+                threading.Thread(target=self.console.read_stdin, name="BotConsole", daemon=True).start()
             self.ready_event.set()
             logger.info("机器人已启动")
             if run_trace:
