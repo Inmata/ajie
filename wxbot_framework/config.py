@@ -83,8 +83,6 @@ class ConfigStore:
                 raise ValueError(f"plugins.{name}.enabled 必须是布尔值")
         if data.get("log_level", "INFO").upper() not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
             raise ValueError("log_level 不受支持")
-        if type(data.get("console", True)) is not bool:
-            raise ValueError("console 必须是布尔值")
         return data
 
     def set_enabled(self, name, enabled):

@@ -68,7 +68,7 @@ def assign(data, key, value):
 
 def defaults():
     data = {
-        "ajie_version": 1, "backend": "native_text", "console": False,
+        "ajie_version": 1, "backend": "native_text",
         "members_config_file": CONFIG, "llm_config_file": CONFIG, "database_file": "data/chat.sqlite3",
         "groups": {}, "group_names": {}, "inactive_groups": {}, "chat_allowlist": [],
         "plugins": deepcopy(BASE_PLUGINS),

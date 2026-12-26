@@ -160,7 +160,7 @@ class Runtime:
     def reconnect(self):
         if not self.running:
             raise ValueError("请先启动机器人")
-        self.app.commands.put("reconnect")
+        self.app.reconnect_event.set()
 
     def ensure_stopped(self):
         if self.running or self._cleanup_failed:

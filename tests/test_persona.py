@@ -4,12 +4,10 @@ import logging
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 
-from wxbot_framework.app.console import ConsoleCommands
 from wxbot_framework.conversation.members import MemberError, MemberStore
 from wxbot_framework.conversation.personality import (COMMON_PROMPT, SELF_PROMPT, SUPPLEMENT_PREFIX, PersonalityExpired,
                                                       PersonalityLLM, PersonalityState, system_with_personality)
@@ -251,53 +249,6 @@ class DeriveTests(PersonaTestCase):
         deriver, _, _ = self.deriver(draft={"memes": ["你妈的"]})
         self.assertEqual(deriver.derive(ROOM).status, "empty")
         self.assertEqual(self.members.persona_versions(ROOM), [])
-
-
-class ConsoleTests(PersonaTestCase):
-    def console(self, deriver=None):
-        app = SimpleNamespace(members=self.members, memory_worker=SimpleNamespace(persona=deriver))
-        return ConsoleCommands(app)
-
-    def test_show_history_rollback_base(self):
-        console = self.console()
-        self.members.save_persona(ROOM, {"text": "补充一"})
-        self.members.save_persona(ROOM, {"text": "补充二"})
-        with self.assertLogs("Bot", logging.INFO) as logs:
-            console.execute("persona")
-            console.execute(f"persona history {ROOM}")
-            console.execute("persona rollback")
-        self.assertIn('"version": 2', logs.output[0])
-        self.assertIn('"chars": 3', logs.output[1])
-        self.assertIn("当前版本=1", logs.output[2])
-        console.execute("persona base")
-        self.assertEqual(self.members.personality(ROOM).generation, 0)
-        self.assertEqual(len(self.members.persona_versions(ROOM)), 2)
-
-    def test_errors_and_derive(self):
-        console = self.console()
-        with self.assertRaisesRegex(ValueError, "不在配置中"):
-            console.execute(f"persona {OTHER}")
-        with self.assertRaisesRegex(ValueError, "未启用"):
-            console.execute("persona derive")
-        with self.assertRaisesRegex(ValueError, "用法"):
-            console.execute(f"persona history {ROOM} extra")
-        self.add_messages(30)
-        deriver, _, _ = self.deriver()
-        with self.assertLogs("Bot", logging.INFO) as logs:
-            self.console(deriver).execute("persona derive")
-        self.assertIn('"status": "saved"', logs.output[-1])
-        self.assertEqual(self.members.persona_versions(ROOM)[0]["source"], "console")
-
-    def test_multiple_groups_require_room(self):
-        self.options["groups"][OTHER] = []
-        self.config_path.write_text(json.dumps(self.options, ensure_ascii=False), encoding="utf-8")
-        self.members.close()
-        self.members = MemberStore(self.config_path, ROBOT, now=lambda: self.now)
-        self.members.initialize()
-        with self.assertRaisesRegex(ValueError, "多个群"):
-            self.console().execute("persona")
-        with self.assertLogs("Bot", logging.INFO):
-            self.console().execute(f"persona {OTHER}")
 
 
 class ScheduleTests(PersonaTestCase):

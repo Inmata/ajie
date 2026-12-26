@@ -78,7 +78,7 @@ class FrameworkTests(unittest.TestCase):
         shutil.copytree(ROOT / "examples/plugins", self.root / "plugins")
         self.path = self.root / "bot_config.json"
         self.config = {
-            "backend": "native_text", "console": False, "reconnect_seconds": 0.1,
+            "backend": "native_text", "reconnect_seconds": 0.1,
             "text_send_delay": {"enabled": False}, "members_config_file": None,
             "memory": {"enabled": False}, "hourly_chat": {"enabled": False},
             "plugins": {"echo": {"enabled": True, "prefix": "echo "}, "id_responder": {"enabled": True}},
@@ -247,18 +247,16 @@ class FrameworkTests(unittest.TestCase):
             context.reply(old, "不应发送")
         self.assertEqual(replacement.sent, [])
 
-    def test_console_dispatches_each_quoted_media_path_once(self):
-        app = BotApplication(self.root, self.store, backend_factory=lambda: self.backend)
-        self.addCleanup(app.stop)
-        app.service.send_voice = Mock(return_value=False)
-        app.service.send_image = Mock(return_value=True)
-        app.execute('send-voice room "C:/media files/语音.wav"')
-        app.execute('send-image room "C:/media files/图片.png"')
-        for command in ("send-voice", "send-image"):
-            with self.assertRaisesRegex(ValueError, command):
-                app.execute(command + " room")
-        app.service.send_voice.assert_called_once_with("room", "C:/media files/语音.wav")
-        app.service.send_image.assert_called_once_with("room", "C:/media files/图片.png")
+    def test_media_paths_are_delivered_once_to_the_bound_session(self):
+        self.backend.send_image = self.backend.send_voice = self.backend.send_text
+        session = self.backend.session_id
+        for send, path in ((self.service.send_voice, "C:/media files/语音.wav"),
+                           (self.service.send_image, "C:/media files/图片.png")):
+            with self.assertRaisesRegex(RuntimeError, "连接已结束"):
+                send("filehelper", path, expected_session="previous")
+            send("filehelper", path, expected_session=session)
+        self.assertEqual(self.backend.sent, [("filehelper", "C:/media files/语音.wav"),
+                                             ("filehelper", "C:/media files/图片.png")])
 
     def test_runtime_waits_reconnects_and_stops_cleanly(self):
         created = []
@@ -277,7 +275,10 @@ class FrameworkTests(unittest.TestCase):
             wait_for(lambda: len(created) >= 3 and app._connection_ready)
             created[2].emit(Message.from_native(11046, {"msg": "test", "from_wxid": "filehelper"}, created[2].session_id))
             wait_for(lambda: created[2].sent == [("filehelper", "filehelper")])
-            app.commands.put("quit")
+            app.reconnect_event.set()
+            wait_for(lambda: len(created) == 4 and app._connection_ready)
+            self.assertFalse(app.reconnect_event.is_set())
+            app.stop_event.set()
             thread.join(3)
             self.assertFalse(thread.is_alive())
             self.assertTrue(all(backend.stops == 1 for backend in created))

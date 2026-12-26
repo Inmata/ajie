@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import queue
 import signal
 import threading
 import time
@@ -17,7 +16,6 @@ from ..feature_config import feature_options, maintenance_options
 from .announcements import send_startup_messages
 from .bootstrap import release, startup_services
 from .control import RuntimeControl
-from .console import ConsoleCommands
 from .ingress import MessageIngress
 from .maintenance import MaintenanceRouter, MaintenanceService
 
@@ -61,14 +59,12 @@ class BotApplication:
         self.backend = None
         self.stop_event = threading.Event()
         self.ready_event = threading.Event()
-        self.commands = queue.Queue()
+        self.reconnect_event = threading.Event()
         self.last_cleanup = None
         self._connection_ready = False
         self.transcription = (0, "")
         self._last_connection_log = 0
         self._last_connection_error = ""
-        # 控制台命令只做解析；命令实现见 app/console.py。
-        self.console = ConsoleCommands(self)
 
     def _make_backend(self):
         if self.config.get("backend") != "native_text":
@@ -189,15 +185,11 @@ class BotApplication:
             return
         send_startup_messages(self.startup_notice, self.startup_greeting)
 
-    def execute(self, command):
-        """控制台命令入口；解析与执行见 ``app/console.py``。"""
-        return self.console.execute(command)
-
     def _features_changed(self, features):
         if "media.asr" in features:
             self.transcription = (0, "")
             if self._connection_ready:
-                self.commands.put("reconnect")
+                self.reconnect_event.set()
         if not features.intersection({"memory.learning", "timers.hourly"}):
             return
         data = self.store.load()
@@ -269,8 +261,6 @@ class BotApplication:
             self.plugins.reload()
             if self.maintenance_router:
                 self.maintenance_router.start()
-            if self.config.get("console", True):
-                threading.Thread(target=self.console.read_stdin, name="BotConsole", daemon=True).start()
             self.ready_event.set()
             logger.info("机器人已启动")
             if run_trace:
@@ -282,23 +272,15 @@ class BotApplication:
                     next_rollover = now + 0.5
                 if seconds and now - started >= seconds:
                     break
-                while True:
-                    try:
-                        command = self.commands.get_nowait()
-                    except queue.Empty:
-                        break
-                    try:
-                        self.execute(command)
-                    except Exception:
-                        logger.exception("控制台命令执行失败")
-                if self.stop_event.is_set():
-                    break
-                if self._connection_ready and self.backend.last_error:
+                reconnect = self.reconnect_event.is_set()
+                if reconnect:
+                    self.reconnect_event.clear()
+                if self._connection_ready and self.backend.last_error and not reconnect:
                     self._log_connection_error(self.backend.last_error)
                     self._disconnect()
                     next_connect = now + self.config.get("reconnect_seconds", 5)
-                elif not self._connection_ready and now >= next_connect:
-                    if self.backend is None or self._disconnect():
+                elif reconnect or (not self._connection_ready and now >= next_connect):
+                    if (self.backend is None or self._disconnect()) and not self.stop_event.is_set():
                         self._connect()
                     next_connect = time.monotonic() + self.config.get("reconnect_seconds", 5)
                 self.stop_event.wait(0.1)

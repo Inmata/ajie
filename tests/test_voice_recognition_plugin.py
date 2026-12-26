@@ -98,7 +98,7 @@ class VoiceRecognitionTests(TestCase):
         self.assertFalse(silent.raw.voice_rooms)
         self.assertFalse(self.loaded)
         self.assertTrue(self.plugins.configure(PLUGIN, {"exclude_rooms": [ROOM]})["ok"])
-        self.assertEqual(self.app.commands.get_nowait(), "reconnect")
+        self.assertTrue(self.app.reconnect_event.is_set())
         backend = self.connect()
         self.assertEqual(backend.raw.voice_rooms, {OTHER})
         self.assertEqual(backend.raw.trace_rooms, {ROOM, OTHER})
