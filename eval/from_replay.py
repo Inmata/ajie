@@ -77,8 +77,9 @@ def convert(folder, out):
     streams = {side: {} for side in SIDES}
     versions = {}
     group = any(p["case_id"].startswith("GRP") for p in report["pairs"])
-    library = {case["id"]: case for case in (group_chat.cases() if group else catalog())}
-    expected = {r["case_id"]: r for r in group_chat.requests()} if group else {}
+    split = "holdout" if any(p["case_id"].startswith("GRPH") for p in report["pairs"]) else "development"
+    library = {case["id"]: case for case in (group_chat.cases(split) if group else catalog())}
+    expected = {r["case_id"]: r for r in group_chat.requests(split)} if group else {}
     turns, history = {}, {}
     for run in report["runs"]:
         match = re.fullmatch(r"(synthetic-\d+)-(baseline|candidate)", run["leg"])
