@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Eye, EyeOff, Trash2, Undo2 } from '@lucide/vue'
-import { computed, ref, useId } from 'vue'
+import { computed, ref, useId, useSlots } from 'vue'
 import type { Field } from '../api'
 import { applyLabels, display, type Display } from '../draft'
 
@@ -19,13 +19,14 @@ const multiline = computed({
   set: (text: string) => value.value = text,
 })
 const visible = ref(false)
+const slots = useSlots()
 const id = useId()
 const hint = id + '-help'
 const invalid = id + '-error'
 const help = computed(() => {
   const {type, min, max, step, help} = props.field
   const parts = [help]
-  if (type === 'list') parts.push('每行填写一项。')
+  if (type === 'list' && !slots.default) parts.push('每行填写一项。')
   if (type === 'number') {
     if (min != null && max != null) parts.push(`${min}–${max}`)
     else if (min != null) parts.push(`至少 ${min}`)
@@ -40,10 +41,14 @@ const describedBy = () => [help.value || resetLabel.value ? hint : '', props.err
 <template>
   <div class="field" :class="field.type">
     <div class="row between">
-      <label :for="id">{{ field.label }}</label>
+      <strong v-if="slots.default" :id="id">{{ field.label }}</strong>
+      <label v-else :for="id">{{ field.label }}</label>
       <small v-if="!hidePolicy" class="apply">{{ applyLabels[field.apply] }}</small>
     </div>
-    <input v-if="field.type === 'bool'" :id="id" v-model="value" :name="field.key"
+    <div v-if="slots.default" role="group" :aria-labelledby="id" :aria-describedby="describedBy()">
+      <slot/>
+    </div>
+    <input v-else-if="field.type === 'bool'" :id="id" v-model="value" :name="field.key"
       :aria-describedby="describedBy()" type="checkbox" class="toggle" role="switch">
     <select v-else-if="field.type === 'select'" :id="id" v-model="value" :name="field.key" :aria-describedby="describedBy()">
       <option v-if="!field.options?.includes(String(value))" :value="value">{{ value || '请选择' }}</option>

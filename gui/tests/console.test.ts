@@ -396,7 +396,7 @@ it('插件详情合并群选择与动态字段，只提交本次变更项', asyn
 async function openRouting(enabled = false, rooms: string[] = []) {
   state.plugins = [{...state.plugins[0]!, name: 'mention_chat', source: 'builtin', fields: [
     {key: 'contextual_routing', type: 'bool', label: '按上下文判断回应对象', apply: 'reload'},
-    {key: 'contextual_rooms', type: 'list', label: '判断回应对象的群', apply: 'reload'},
+    {key: 'contextual_rooms', type: 'list', label: '判断回应对象的群', apply: 'reload', default: []},
     {key: 'contextual_model', type: 'text', label: '上下文判断模型', apply: 'reload', default: '判断模型'},
   ], settings: {contextual_routing: enabled, contextual_rooms: rooms}}]
   await mount()
@@ -454,6 +454,20 @@ it('整数限制和小数秒使用同一套设置表单', async () => {
   await enter('[name="llm.timeout_seconds"]', '1.125')
   await click('保存修改')
   expect(calls('save')[0]?.changes).toEqual({'llm.max_tokens': 128, 'llm.timeout_seconds': 1.125})
+})
+
+it('上下文群可以单独恢复为空，只更新草稿且仍要求选择启用群', async () => {
+  await openRouting(true, [roomId])
+  const reset = '[aria-label="判断回应对象的群恢复默认值"]'
+  element(reset).click()
+  await settle()
+  expect(element<HTMLInputElement>(`[name="contextual_rooms"][value="${roomId}"]`).checked).toBe(false)
+  expect(button('保存修改').disabled).toBe(true)
+  expect(calls('plugin')).toHaveLength(0)
+  element('[name="contextual_routing"]').click()
+  await settle()
+  await click('保存修改')
+  expect(calls('plugin')[0]?.settings).toEqual({contextual_routing: false, contextual_rooms: []})
 })
 
 it('原来授权的群停用后仍可取消选择，不会自动授权新群', async () => {

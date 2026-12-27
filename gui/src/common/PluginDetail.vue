@@ -167,7 +167,7 @@ async function remove() {
           <dt>回调耗时</dt><dd>{{ plugin.last_callback_ms != null && plugin.last_callback_ms < 1 ? '不到 1 毫秒' : duration(plugin.last_callback_ms) }}</dd>
         </template>
       </dl>
-      <small v-if="plugin.messages_pending != null">从本次加载起统计。未完成消息含排队和执行中的回调。模型请求含语言模型和判断器。消息回调结束后，后台任务仍可能在运行。查看完整等待时间请打开「回复追踪」。</small>
+      <small v-if="plugin.messages_pending != null">从本次加载起统计。未完成消息含排队和执行中的回调。模型请求含语言模型和判断器，按客户端所属插件计数。借用其他插件的客户端时，计入对方。消息回调结束后，后台任务仍可能在运行。查看完整等待时间请打开「回复追踪」。</small>
       <div v-if="plugin.source === 'local'" class="row wrap between">
         <button :disabled="busy || dirty" @click="upgrade = true"><ArrowUpCircle/>升级插件</button>
         <button class="link negative" :disabled="busy || dirty" @click="remove"><Trash2/>移除插件</button>
@@ -215,10 +215,8 @@ async function remove() {
       <fieldset v-for="{title, items, common, hint} in sections" :key="title" class="stack" :disabled="busy">
         <div class="row between"><h3>{{ title }}</h3><small v-if="hint">{{ hint }}</small></div>
         <template v-for="field in items" :key="field.key">
-          <div v-if="plugin.name === 'mention_chat' && field.key === 'contextual_rooms'" class="field"
-            role="group" :aria-label="field.label">
-            <strong>{{ field.label }}</strong>
-            <small>{{ field.help }}</small>
+          <FieldInput v-if="plugin.name === 'mention_chat' && field.key === 'contextual_rooms'"
+            v-model="values[field.key]" :field="field" :hide-policy="common">
             <label v-for="room in contextualChoices" :key="room.id" class="check item">
               <input v-model="contextualRooms" type="checkbox" :name="field.key" :value="room.id"
                 :disabled="!!room.hint && !contextualRooms.includes(room.id)">
@@ -226,7 +224,7 @@ async function remove() {
               <small v-if="room.hint">{{ room.hint }}</small>
             </label>
             <small v-if="!contextualChoices.length">还没有添加群聊。</small>
-          </div>
+          </FieldInput>
           <FieldInput v-else v-model="values[field.key]" :field="field"
             :hide-policy="common" :saved="saved[field.key]" :error="validation.errors[field.key]"/>
         </template>
