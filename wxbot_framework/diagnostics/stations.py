@@ -19,7 +19,7 @@ front.merged front.override front.plan front.public_vote front.recovery front.re
 front.snapshot front.stop history.allot history.begin history.bound history.chosen history.page
 history.query history.read history.row history.scope history.selection history.stats history.survey
 public.anchor public.authorized public.batch public.bind public.chosen public.close public.correction
-public.evidence public.invoke public.project public.review public.selection reply.accept reply.cancel
+public.evidence public.invoke public.project public.review public.selection public.followup public.skip reply.accept reply.cancel
 reply.closed reply.fallback reply.interrupt reply.progress reply.recovered reply.recovery reply.research
 reply.saved reply.tail writer.attempt writer.begin writer.checked writer.citation writer.claim
 writer.completeness writer.draft writer.failed writer.message writer.memory_input writer.memory_item writer.numeric writer.part
@@ -83,7 +83,7 @@ operator_cancelled queue_expired queue_stopped snapshot_expired superseded withd
 admin allow audible_samples busy candidate decode disabled explicit fallback frame image_quality
 incoming incomplete inspect interval invalid_metadata length_mismatch limit_samples multiline
 not_installed outgoing pause pcm plan previous prompt raw_samples recognized record reset samples
-seed segment sensevoice_int8 sent silk sound system_failed text_tail tool unsupported_format visual
+zh en ja auto seed segment sensevoice_int8 sent silk sound system_failed text_tail tool unsupported_format visual
 warmup worker worker_failed original standard thumbnail free absent wrong_room old await_input member_busy
 started returned failed ready queued available created cancelled error pending unknown
 other ended missing closed dropped invalid skipped stopped active enqueued exhausted
@@ -107,6 +107,7 @@ independent same topic person material given lookup prior_quote present asset im
 image_words image_provide image_delegate image_revise_sources image_status image_cancel
 image_new image_replace delegate provide confirm other_option row extra booked envelope
 following name nickname no_calls quote shape structural typed windows
+delivery_status search_status wait_status topic_missing planned running
 member unknown unavailable bot author self sender human
 answer await_photo base blocked cancel catalog check clarify_choice command connection
 current duplicate empty encoded extracted format identified interrupted invalid_length speaker_label fabrication_claim

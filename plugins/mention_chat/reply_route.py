@@ -5,7 +5,7 @@ from dataclasses import replace
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.commands import IMAGE_COMMAND, command_text, is_control
 from wxbot_framework.conversation import foreground_trace as trace
-from wxbot_framework.conversation.mention_tools import ALL_IMAGES, IMAGE_WINDOW_SECONDS
+from wxbot_framework.conversation.mention_tools import ALL_IMAGES, IMAGE_WINDOW_SECONDS, is_search_retry
 from wxbot_framework.conversation.reply_voice import reply_in_voice
 from wxbot_framework.conversation.status_replies import STATUS_SECONDS
 from wxbot_framework.conversation.turns import exchange_intent, recent_exchange, turn_key
@@ -39,6 +39,8 @@ class ReplyRoute:
         source = address.source
         images, songs = self.images, self.songs
         active_budget = CURRENT.get()
+        if address.direct and not address.shared and is_search_retry(clean_query):
+            return self.plugin._resume_chat(message, ctx, turns, clean_query, None, source, 0)
         checked_status = (address.direct and not address.shared and not message.data.get("quote")
                           and self.plugin._wait is not None and (not images or drawing.recent_task(message) is None))
         if checked_status and self.plugin._wait.followup(message, ctx, clean_query, addressed=True):

@@ -20,7 +20,7 @@ from wxbot_framework.conversation.status_replies import StatusReplies
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget, ReplyExpired
 from wxbot_framework.conversation.dialogue import Dialogue, resolve_reply_quote
 from wxbot_framework.conversation.mention_tools import (IMAGE_WINDOW_SECONDS,
-                                                        SEARCH_RETRY_SECONDS, MentionTools, ToolOutcome,
+                                                        SEARCH_RETRY_SECONDS, MentionTools, ToolOutcome, is_search_retry,
                                                         previous_question, public_search_topic,
                                                         read_tool_options)
 from wxbot_framework.conversation.turns import (COLLECT_SECONDS, TurnFocus, exchange_intent, judge_turn,
@@ -479,6 +479,13 @@ class Plugin:
                 if trace.enabled():
                     diag.emit("front.stop", reason="requested_cancel")
                 return
+            if direct and not address.shared and not cold_at_receipt and self._wait is not None:
+                retry_at = None
+                if is_search_retry(clean):
+                    with self._followup_lock:
+                        retry_at = self._last_searches.get(turn_key(message), (0,))[0]
+                if self._wait.search_followup(message, ctx, clean, retry_at=retry_at):
+                    return
             from wxbot_framework.conversation.recovery_intent import plan_delivery
             eligible = not address.other_only and (bool(source) or not addressed_elsewhere(message))
             fresh = ""

@@ -17,7 +17,7 @@ from wxbot_framework.conversation.answer_material import (MaterialIntent, gather
                                                           material_needs)
 from wxbot_framework.conversation.correction_capture import capture_corrections
 from wxbot_framework.conversation.correction_lookup import CorrectionMatches, route as route_corrections
-from wxbot_framework.conversation.mention_tools import SEARCH_RETRY_SECONDS
+from wxbot_framework.conversation.mention_tools import SEARCH_RETRY_SECONDS, is_search_retry
 from wxbot_framework.conversation.reply_review import VOICE_CAPABILITY, correction_evidence, repeated_action
 from wxbot_framework.conversation.turns import turn_intents, turn_key
 from wxbot_framework.integrations.llm import LLMContentBlocked, LLMError
@@ -128,7 +128,7 @@ class ReplySources:
         if same_web:
             self.prior_question = saved_subject
         self.refined = bool(same_web and is_refinement(clean_query))
-        lookup_only = is_open_lookup(clean_query)
+        lookup_only = is_open_lookup(clean_query) or is_search_retry(clean_query)
         follow_public = bool(lookup_only and not is_topic_change(self.prior_question)
                              and (can_anchor_public(self.prior_question) or same_web))
         self.web = PublicTurn(clean_query, prior=self.prior_question if self.refined or follow_public else "",
@@ -394,7 +394,22 @@ class ReplySources:
         gather_local = (self.recall and self.route in ("人物详析", "定向查找", "群内取材")
                         and not self.intents.intersection({"correction", "photo_inventory"}))
         if not self.learned and turn.can_prepare() and (self.fresh or (gather_local and not self.matches.answers)):
-            yield from self._gather_sources(planning_model, target_quote)
+            progress = getattr(getattr(budget, "reply_state", None), "public", None)
+            if self.fresh and progress:
+                progress.state = "planned"
+            if self.fresh and (turn.plugin.tools is None or len(self.web.subject) < 2):
+                missing = len(self.web.subject) < 2
+                reason = "topic_missing" if missing else "unavailable"
+                if progress:
+                    progress.state = reason
+                if trace.enabled():
+                    diag.emit("public.skip", parent=self.web.trace_ref, reason=reason)
+                self.research_notes = (("没有启动公开搜索，还不清楚要查哪个公开对象。能给个名称或标题吗？"
+                                        if missing else "联网工具不可用，本次没有启动公开搜索"),)
+                if self.both_sources and self.investigation and self.investigation.local:
+                    self.fresh = False
+            else:
+                yield from self._gather_sources(planning_model, target_quote)
         if learning and not self.learned and turn.can_prepare():
             sources = self.investigation.sources if self.investigation else ()
             has_search_link = any(row.get("类别") == "公开搜索结果" and "http" in row["内容"] for row in sources)
@@ -427,7 +442,7 @@ class ReplySources:
                 else:
                     budget.llm_limit = max(5, budget.llm_limit)
         lookup = None
-        if self.fresh and plugin.tools is not None and self.web.subject:
+        if self.fresh:
             runner = plugin._tools(ctx, message)
             runner.public = self.web
             lookup = runner.search

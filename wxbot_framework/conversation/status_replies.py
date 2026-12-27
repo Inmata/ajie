@@ -291,7 +291,7 @@ class StatusReplies:
                     yield
 
             if not text and final and failure_notice:
-                text = failure_notice
+                text = failure_notice() if callable(failure_notice) else failure_notice
             if text:
                 send = send_status or (ctx.reply_at if at else ctx.reply)
                 purpose = DELIVERY_PURPOSE.set(role)

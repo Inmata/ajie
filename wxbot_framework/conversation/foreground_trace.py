@@ -25,7 +25,7 @@ _PHASES = frozenset({
     "continue_history", "picture_relation", "image_detail", "image_resume",
 })
 _CHOICES = frozenset({
-    "silent", "text", "song", "song_any", "song_list", "create", "edit",
+    "silent", "text", "delivery_status", "song", "song_any", "song_list", "create", "edit",
     "ask_song", "ask_asset", "ask_region", "ask_spec", "legacy", "clarify",
     "paused", "image_input", "text_input", "field_input", "safe_text",
     "ambient", "bot", "yes", "no", "none", "use", "independent", "same",

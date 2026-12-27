@@ -52,6 +52,17 @@ _PRIVATE_FORM = re.compile(r"(?:wxid_[a-z0-9_]+|\w+@chatroom|[\w.+-]+@[\w.-]+\.[
                            r"|\b\d{11,}\b)", re.I)
 _ALNUM = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*|[\u3400-\u9fff]+")
 _CLAUSES = re.compile(r"[，,；;。！!\r\n]+|(?<=[？?])")
+_EXPLAIN = re.compile(r"(?:讲讲|讲下|说说|聊聊|介绍|解释|分析|解读|展开|科普|怎么回事|咋回事)")
+_TOPIC_LABEL = re.compile(r"[A-Za-z][A-Za-z0-9.+#-]*(?: +[A-Za-z][A-Za-z0-9.+#-]*){0,5}")
+_TOPIC_NOUN = re.compile(r"[\u3400-\u9fff]{1,16}(?:算法|技术|模型|原理|理论|方法|协议|方案|功能|框架|系统|架构|定律)")
+_AMOUNT = r"[一二三四五六七八九十百千万两半\d]{1,4}(?:\.\d{1,2})?"
+_COMPARISON = re.compile(
+    rf"[\u3400-\u9fff]{{0,6}}(?:提升|增加|节约|降低|减少|省|少|快|慢|多|缩小|扩大|压缩)"
+    rf"(?:了|到|近|约)?{_AMOUNT}(?:成|倍|[％%])[\u3400-\u9fff]{{0,4}}")
+_DISTRIBUTION = re.compile(
+    rf"(?:只|仅)?(?:让|用|把|将|由)?{_AMOUNT}([\u3400-\u9fff])"
+    rf"(?:给|供|让|为)(?:所有|全部|其余|其他|各|每|多|{_AMOUNT})\1[\u3400-\u9fff]{{1,4}}")
+_PERSONAL = re.compile(r"我|咱|你|他|她|群|朋友|代号|暗号|备注|私密|保密|编号|接头|地址|账号|电话|邮箱|姓名")
 _ENTITY_SUFFIX = re.compile(r"(?:产品|公司|展览|场馆|功能|方案|服务|型号|版本|项目)$")
 _QUESTION_SHAPE = re.compile(
     r"[?？]|什么|哪个|哪家|多少|几时|几点|怎么|如何|是否|(?:吗|了没(?:有)?)[。！!]*$|"
@@ -150,6 +161,39 @@ def is_topic_change(question):
     return bool(_DROP_TOPIC.search(question))
 
 
+def _explanation_topic(parts, positions):
+    """从「主题，限定，讲讲这个」取独立的主题。尾句单独出现时需要先问清对象。"""
+    if not parts:
+        return None
+    tail = parts[-1]
+    action = _EXPLAIN.search(tail)
+    if not action:
+        return None
+    lead = tail[:action.start()].strip()
+    rest = tail[action.end():].strip()
+    if rest and not re.match(r"^(?:[这那]|一下|细节|原理|看看|[吧呢吗呀啊?？])", rest):
+        return None
+    if lead and not re.match(r"^(?:[这那]|请|麻烦|帮我|给我|能否|具体|详细|到底|是)", lead):
+        if len(parts) == 1 and re.match(r"^[a-zA-Z]", lead):
+            name = _TOPIC_LABEL.match(lead)
+            return name[0] if name and 2 <= len(name[0]) <= 48 and not _PERSONAL.search(lead) else ""
+        return None
+    if len(parts) == 1 or positions[0] != 0:
+        return ""
+    label = parts[0]
+    if (not 2 <= len(label) <= 48 or _PERSONAL.search(label)
+            or not (_TOPIC_LABEL.fullmatch(label) or _TOPIC_NOUN.fullmatch(label))):
+        return ""
+    # 只接连续的比较或分配关系。含数字的约会时间、地点等普通叙述没有外发授权。
+    scope = [label]
+    for i, part in enumerate(parts[1:-1], 1):
+        if (positions[i] != i or _PERSONAL.search(part)
+                or not (_COMPARISON.fullmatch(part) or _DISTRIBUTION.fullmatch(part))):
+            break
+        scope.append(part)
+    return " ".join(scope)[:120]
+
+
 def public_words(question, *, correction=False):
     """Only the requester's public clauses. No quote, recent group text or OCR is an egress source."""
     source = _public_clause(question)
@@ -203,6 +247,10 @@ def public_words(question, *, correction=False):
                 parts[target] = replacement
                 requests = [target]
                 break
+    if not requests and not correction:
+        topic = _explanation_topic(parts, positions)
+        if topic is not None:
+            return topic
     if not requests:
         questions = [index for index, part in enumerate(parts) if not _SOURCE_DIRECTIVE.fullmatch(part)
                      and _QUESTION_SHAPE.search(part)]

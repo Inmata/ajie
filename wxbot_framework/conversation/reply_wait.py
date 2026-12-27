@@ -63,6 +63,8 @@ def _failure_notice(budget, reason):
             or state.reason == "interrupted" and budget.stage != "排队"):
         return "刚才这条我没答上。"
     if state.reason == "no_result":
+        if state.public and state.public.state == "topic_missing":
+            return state.public.description()
         return "这次没核实清楚。"
     return reason
 
@@ -71,6 +73,42 @@ _RESEND = re.compile(r"(?:我?(?:刚才|刚刚)?(?:那条|上一条|你的回复
                      r"(?:麻烦你?|请你?)?(?:(?:再|重新|重)(?:给我)?发(?:送)?"
                      r"(?:一下|一次|一遍|一遍给我|给我|上一条|刚才那条)?|补发(?:一下|一次|上一条)?)"
                      r"(?:刚才的回复|刚才那条|上一条|吧|好吗|可以吗)?|重试|再试一次")
+
+
+_SEARCH_STATUS = re.compile(
+    r"(?:你|刚才|刚刚|之前|那次|现在|到底|网上|联网)*(?:搜(?:索)?|查(?:询)?|检索)"
+    r"(?:到|到哪一步|出|出来|好|完|成功|得咋样|得怎么样|怎么样|进度|有结果|到结果|出结果|到什么|到啥|了)"
+    r"(?:了|没|没有|吗|么|嘛|呢|呀|啊)*")
+_WAIT_STATUS = re.compile(r"(?:怎么|咋|怎么要|要|还要|还得|等了)?(?:这么久|这么慢|多久|还没好|还没完)[了啊呀吗呢]*")
+
+
+@dataclass
+class SearchProgress:
+    """仅保留一次直接提问的标识和查询进度，追问不需要原文、搜索词或搜索结果。"""
+    arrived: float
+    source: int
+    generation: int
+    epoch: int
+    native: str
+    state: str = ""
+    ended: bool = False
+    submitted: bool = False
+
+    def description(self):
+        if self.state == "running":
+            return "已经发起搜索，还在等结果。" if not self.ended else "搜索已结束，没拿到能核实的结果。"
+        if self.state == "result":
+            if self.submitted:
+                return "搜索已完成，找到了资料，正文也已提交。"
+            return "搜索已结束，拿到了资料，但没有确认正文已提交。" if self.ended else "已经拿到搜索资料，还在处理答复。"
+        return {
+            "topic_missing": "没有启动搜索，我还没弄清你要查哪个公开对象。能给个名字或标题吗？",
+            "unavailable": "联网工具不可用，这次没能发起搜索。",
+            "failed": "这次搜索失败了，没拿到可用的资料。",
+            "timeout": "这次搜索超时了，结果还没核实。",
+            "empty": "查过了，搜索没有返回内容。",
+            "planned": "这次已经结束，没能发起搜索。" if self.ended else "还没发起搜索，正在准备查询。",
+        }[self.state]
 
 
 @dataclass
@@ -83,6 +121,7 @@ class ReplyState:
     reason: str = "unknown"
     successor: int = 0
     cancellable: bool = True
+    public: SearchProgress | None = None
 
     def facts(self, reason):
         facts = {"结果": reason}
@@ -133,6 +172,7 @@ class ReplyWait:
         self.research_slots = threading.BoundedSemaphore(RESEARCH_WORKERS)
         self.jobs = {}
         self.outcomes = OrderedDict()
+        self.searches = OrderedDict()
         self.saved_texts = OrderedDict()
         self.thread = threading.Thread(target=self._run, name="MentionChat.wait", daemon=True)
         self.thread.start()
@@ -166,6 +206,14 @@ class ReplyWait:
                       version=snapshot.generation, revision=budget.revision, timeout_ms=seconds * 1000)
         with self.lock:
             self.jobs[id(budget)] = (budget, message, ctx, snapshot, personality)
+            key = turn_key(message)
+            progress = SearchProgress(message.received_at, snapshot.anchor_id, snapshot.generation, initial,
+                                      native_key(message.data.get("native_message_id")))
+            budget.reply_state.public = progress
+            self.searches[key] = progress
+            self.searches.move_to_end(key)
+            if len(self.searches) > 64:
+                self.searches.popitem(last=False)
         return budget
 
     def remember_draft(self, budget, revision, message, snapshot, text, display, *, needs_review=None,
@@ -370,6 +418,9 @@ class ReplyWait:
 
     def _closed(self, budget, *, interrupted=False, blocked=False):
         state = budget.reply_state
+        if state.public:
+            state.public.submitted = budget.sent
+            state.public.ended = True
         emit("turn_closed", source_id=budget.source_id, submitted=budget.sent, stage=budget.stage,
              interrupted=interrupted, blocked=blocked, reason=state.reason, progress=state.notice,
              successor=state.successor or None, attempted=budget.attempted, revision=budget.revision)
@@ -605,6 +656,55 @@ class ReplyWait:
                                    failure_notice=_failure_notice(budget, reason))
         self._closed(budget, interrupted=True, blocked=blocked)
 
+    def search_followup(self, message, ctx, question, *, retry_at=None):
+        words = re.sub(r"\s+", "", question).strip("！？。?!~～")
+        progress = _SEARCH_STATUS.fullmatch(words)
+        if retry_at is None and not progress and not _WAIT_STATUS.fullmatch(words):
+            return False
+        from .mention_tools import SEARCH_RETRY_SECONDS
+        key = turn_key(message)
+        with self.lock:
+            task = self.searches.get(key)
+        snapshot = ctx.members.conversation_snapshot(message)
+        turns = ctx.members.turns
+
+        def current():
+            return (task and task.state and task.generation == snapshot.generation
+                    and 0 < message.received_at - task.arrived <= SEARCH_RETRY_SECONDS
+                    and (not message.data.get("quote") or task.native and native_key(local_quote_id(message)) == task.native)
+                    and turns.recovery_current(message.chat_id, task.epoch, {task.native}, strict=False))
+
+        if not current():
+            if not progress and retry_at is None:
+                return False
+            task = None
+        if retry_at is not None and task and task.ended and task.arrived == retry_at:
+            if trace.enabled():
+                diag.emit("public.followup", target_ref=trace.row_ref(task.source), state=task.state, reason="retry")
+            return False
+        personality = ctx.personality(message)
+
+        @contextmanager
+        def guard():
+            with self._guard((None, message, ctx, snapshot, personality))():
+                if task is not None and (self.searches.get(key) is not task or not current()):
+                    raise SnapshotExpired("查询已撤回或切换")
+                yield
+
+        def facts():
+            return {"公开查询状态": task.description() if task else "我没找到你这条追问对应的搜索，你指的是哪一件？"}
+
+        if trace.enabled():
+            diag.emit("public.followup", target_ref=trace.row_ref(task.source) if task else None,
+                      state=task.state if task else "missing", complete=bool(task and task.ended),
+                      submitted=bool(task and task.submitted),
+                      reason="retry" if retry_at is not None else "search_status" if progress else "wait_status")
+        if message.dispatch_sequence:
+            turns.claim(message)
+        self.status.submit(message, ctx, facts, personality=personality, guard=guard, question=question,
+                           final=True, source_id=snapshot.anchor_id, failure_notice=lambda: facts()["公开查询状态"])
+        return True
+
     def followup(self, message, ctx, question, *, addressed):
         key = turn_key(message)
         with self.lock:
@@ -732,6 +832,7 @@ class ReplyWait:
                 self._closed(job[0], interrupted=True)
             self.jobs.clear()
             self.outcomes.clear()
+            self.searches.clear()
             self.saved_texts.clear()
         self.thread.join()
         self.recovery.shutdown(wait=True, cancel_futures=True)

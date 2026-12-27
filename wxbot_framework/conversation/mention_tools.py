@@ -54,6 +54,13 @@ _SEARCH_RETRY = re.compile(r"(?:^|[\s，,。；;！!])(?:那就|那|请|帮我)?
                             r"(重试(?:搜索|联网|一下)?|联网重试|再搜(?:一次|一遍|一下)?|"
                             r"重新搜(?:索|一下|一次)?|再查一次|重新查(?:一下|一次))"
                             r"(?:吧|啊|呢|吗)?[。！？!?~～]*$")
+
+
+def is_search_retry(question):
+    match = _SEARCH_RETRY.fullmatch(question.strip())
+    return bool(match and match[1] not in ("重试", "重试一下"))
+
+
 _VAGUE_WEB_REQUEST = re.compile(r"(?:那(?:你|就)?|你|请|帮我)?\s*(?:联网(?:查询|搜索|查|搜)?|上网(?:查|搜))"
                                 r"(?:一下)?\s*(?:(?:重新|再)?(?:讲讲|说说|讲一下|说一下)(?:背景|时间线)?)?[。！？!?]*")
 _PUBLIC_FACT_CHALLENGE = re.compile(r"不是(?:同一个|一个)(?:游戏|作品|产品|版本|软件)|真(?:的)?有(?:这|啊|吗|吧)|"
@@ -352,7 +359,11 @@ class MentionTools:
                 public.observe(query, result)
             return result
 
+        progress = getattr(getattr(budget, "reply_state", None), "public", None)
+
         def invoke(client, timeout):
+            if progress and not progress.ended and progress.state != "result":
+                progress.state = "running"
             max_chars = min(SEARCH_RESULT_CHARS, client.max_result_chars)
             handles_notice = isinstance(client, MagpieTools)
             with public.running() if public is not None and not handles_notice else nullcontext():
@@ -368,9 +379,11 @@ class MentionTools:
 
         with budget.searching() if budget is not None else nullcontext():
             result = self._call(SEARCH, None, invoke, search_wall=wall)
+        state = ("result" if result.ok else "empty" if result.note == "工具没有返回内容" else
+                 "timeout" if "超时" in result.note else "failed")
+        if progress and not progress.ended and progress.state != "result":
+            progress.state = state
         if projection:
-            state = ("result" if result.ok else "empty" if result.note == "工具没有返回内容" else
-                     "timeout" if "超时" in result.note else "failed")
             diag.emit("public.close", subject=projection, state=state, chars=len(result.text),
                       scene=(("搜索结果", result.text),))
         if public is not None:
