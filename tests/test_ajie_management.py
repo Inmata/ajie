@@ -251,6 +251,39 @@ class ManagementTest(unittest.TestCase):
             self.assertFalse(self.receiver.messages)
             self.assertFalse(self.m.store.database.exists())
 
+    def test_current_only_retry_reuses_just_the_same_message_and_one_deadline(self):
+        from wxbot_framework.integrations.reply_budget import CURRENT
+
+        self.configure(history=False)
+        self.start()
+        delay = []
+        requests = []
+        from wxbot_framework.integrations import llm
+        original = llm.urlopen
+
+        def timed_out_once(request, timeout):
+            delay.append(timeout)
+            requests.append(request.data)
+            if len(delay) == 1:
+                budget = CURRENT.get()
+                clock = budget._clock
+                budget._clock = lambda: clock() + timeout
+                raise TimeoutError
+            return original(request, timeout)
+
+        with patch.object(llm, "urlopen", timed_out_once):
+            self.receiver.receive("@A姐\u2005" + PRIVATE, sequence=8)
+            self.assertTrue(self.receiver.sent.wait(5))
+        self.assertEqual(len(delay), 2)
+        self.assertEqual(delay[0], 75)
+        self.assertTrue(11 < delay[1] <= 15)
+        first, next_try = (json.loads(data)["messages"] for data in requests)
+        self.assertEqual(first[0], next_try[0])
+        self.assertIn(PRIVATE, next_try[1]["content"])
+        self.assertNotIn("【历史聊天记录】", next_try[1]["content"])
+        self.assertEqual(len(self.receiver.messages), 1)
+        self.assertIn("六个", self.receiver.messages[0][1])
+
     def test_current_only_text_from_real_plugin_loop_and_restart(self):
         self.configure()
         self.start()

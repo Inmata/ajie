@@ -27,7 +27,8 @@ from wxbot_framework.conversation.turns import (COLLECT_SECONDS, TurnFocus, exch
                                                 likely_incomplete, recent_exchange, turn_key)
 from wxbot_framework.conversation.tool_router import JevToolRouter
 from wxbot_framework.recent_images import RECENT_IMAGES
-from wxbot_framework.integrations.llm import LLMContentBlocked, LLMError, LLMTimeoutError
+from wxbot_framework.integrations.llm import (LLMConnectionError, LLMContentBlocked, LLMError, LLMFormatError,
+                                              LLMTimeoutError)
 from wxbot_framework.conversation.members import BEIJING, ConversationSnapshot, SnapshotExpired
 from wxbot_framework.messaging.mentions import (addressed_elsewhere, at_source, bot_names, strip_at_labels,
                                                 strip_typed_address, typed_at)
@@ -648,12 +649,20 @@ class Plugin:
         snapshot = ConversationSnapshot(message.chat_id, "", 0, name, (), question)
         token = CURRENT.set(budget)
         try:
-            with guard():
-                pass
-            with budget.work("写回复", budget.answer_until):
-                model = ctx.llm_for(message, personality=persona, for_reply=True, speaker=message.sender_id)
-                answer = Dialogue(model).reply(snapshot, quote=quote, detail=wants_detail(question),
-                    turn_context="本群未开启历史记录。本轮仅能读当前消息和随附的引用文字，没有查过历史或使用工具。" + missing)
+            revision = budget.revision
+            for attempt in range(2):
+                with guard():
+                    pass
+                try:
+                    with budget.work("写回复", budget.answer_until):
+                        model = ctx.llm_for(message, personality=persona, for_reply=True, speaker=message.sender_id)
+                        answer = Dialogue(model).reply(snapshot, quote=quote, detail=wants_detail(question),
+                            turn_context="本群未开启历史记录。本轮仅能读当前消息和随附的引用文字，没有查过历史或使用工具。" + missing)
+                    break
+                except (LLMConnectionError, LLMFormatError):
+                    if (attempt or self._latest_direct.get(turn_key(message)) is not message
+                            or not budget.begin_rewrite(revision)):
+                        raise
             speak(answer, tier=QA, byte_budget=1023 - len(("@" + name + "\u2005\n").encode()),
                   send_at=lambda part: ctx.reply_at(message, part, display_name=name, delivery_guard=guard))
         except SnapshotExpired:

@@ -224,6 +224,14 @@ class ReplyBudget:
             _WORK.reset(token)
             emit("stage", source_id=self.source_id, stage=stage, start_ns=started)
 
+    def begin_rewrite(self, revision):
+        with self.lock:
+            if (self.attempted or self.closed or not self.recovery_valid or not self.authorization_current()
+                    or self.revision != revision or self.clock() >= self.answer_until):
+                return False
+            self.recomputed = True
+            return True
+
     def remaining(self, cap, *, kind=None, until=None, reserve_llm=0):
         with self.lock:
             if kind == "search" and self._search_started is not None:

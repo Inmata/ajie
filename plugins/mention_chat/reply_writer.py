@@ -315,14 +315,8 @@ class ReplyWriter:
                 reply, voice_preference = self.generate()
             except (LLMConnectionError, LLMFormatError):
                 # Frozen evidence / same question; do not redo routing, tool calls, or sends.
-                if budget is None:
+                if budget is None or not budget.begin_rewrite(turn.revision):
                     raise
-                with budget.lock:
-                    if (budget.attempted or budget.closed or not budget.recovery_valid
-                            or not budget.authorization_current() or budget.revision != turn.revision
-                            or budget.clock() >= budget.answer_until):
-                        raise
-                budget.recomputed = True
                 if turn.before_send is not None:
                     turn.before_send()
                 with ctx.response_guard(turn.snapshot, turn.personality):
