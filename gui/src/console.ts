@@ -4,6 +4,7 @@ import {
 } from 'vue'
 import {
   createApi, sessionToken, type Action, type ChatLine, type Input, type LiveView, type ModelCall, type State, type Theme,
+  type TraceRef,
 } from './api'
 
 export const titles = {
@@ -16,6 +17,7 @@ export const titles = {
   memory: '群聊记忆',
   media: '媒体资源',
   tasks: '任务与诊断',
+  trace: '回复追踪',
   review: '匿名评审',
   settings: '系统设置',
 }
@@ -39,6 +41,7 @@ function createConsole() {
   const question = ref<Question>()
   const route = ref<Route>('home')
   const section = ref('')
+  const traceTarget = shallowRef<TraceRef>()
   const hidden = ref(document.hidden)
   const view = computed<LiveView>(() => {
     if (hidden.value) return 'status'
@@ -150,10 +153,16 @@ function createConsole() {
   async function go(page: Route, tab = '', force = false) {
     if (page === route.value && tab === section.value) return true
     if (!force && dirty() && !await discard()) return false
+    if (page !== 'trace') traceTarget.value = undefined
     route.value = page
     section.value = tab
     notice.value = undefined
     return true
+  }
+
+  function openTrace({room, id}: TraceRef) {
+    traceTarget.value = {room, id}
+    return go('trace')
   }
 
   function beforeUnload(event: BeforeUnloadEvent) {
@@ -183,7 +192,7 @@ function createConsole() {
   return {
     state, offline, refreshing, pending, refresh, notice, notify,
     question, ask, answer, run, route, section, go, guards, discard,
-    room, trial, theme, modalCount, post: api.post,
+    room, trial, theme, modalCount, hidden, traceTarget, openTrace, post: api.post,
   }
 }
 

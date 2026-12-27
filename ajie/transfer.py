@@ -15,10 +15,11 @@ import uuid
 from wxbot_framework.app.bootstrap import open_knowledge
 from wxbot_framework.config import ConfigStore
 from wxbot_framework.integrations.llm import DEFAULT_BASE_URL, DEFAULT_MODEL
+from wxbot_framework.diagnostics.reply_archive import clear_scopes
 from wxbot_framework.settings_file import protect
 from wxbot_framework.storage.diagnostic_sqlite import diagnostic_reader
 from . import VERSION
-from .settings import CONFIG, HISTORY_PLUGINS, Settings, defaults, update_groups
+from .settings import CONFIG, HISTORY_PLUGINS, Settings, defaults, read_field, update_groups
 
 PORTABLE = (CONFIG, "avatar.png", "data", "local_plugins", "plugin_data", "resources")
 DB_FILE = Path("data/chat.sqlite3")
@@ -143,6 +144,10 @@ def activate(store, stage, *, reason, replace=PORTABLE):
     root = store.path.parent
     staged = Settings(stage)
     data = staged.load()
+    # 任务日志留在目标机。旧备份中的预算可能比当前库的实际大小还小。
+    minimum = store.minimum_trace_mib()
+    if read_field(data, "logs.trace_budget_mib") < minimum:
+        data["logs"]["trace_budget_mib"] = minimum
     staged.save(data)
     saved = backup(store, reason)
     # 切换时旧实例的每个目录先保留在同一卷内，任一步出错就原地还原。
@@ -157,7 +162,8 @@ def activate(store, stage, *, reason, replace=PORTABLE):
             if (stage / name).exists():
                 (stage / name).replace(root / name)
                 installed.append(name)
-    except OSError:
+        clear_scopes(root / ".runtime" / "local-trace", keep=set())
+    except (OSError, sqlite3.Error):
         for name in reversed(installed):
             (root / name).replace(stage / name)
         for name in reversed(moved):
@@ -348,7 +354,7 @@ def migrate(store, source, preview, *, song_folder=None):
             data["plugins"][name] = {**options, "enabled": False}
     store.validate(data)
     verify_transfer_account(store, data)
-    details.append("导入前会自动备份。保留本机头像、自装插件与插件数据，自装插件需核对新群范围后重新启用。")
+    details.append("导入前会自动备份。保留本机头像、自装插件与插件数据，自装插件需核对新群范围后重新启用。回复追踪的现场、收藏、待办与微信收件记录会被清除，无法通过备份找回。")
     with store._write_lock, tempfile.TemporaryDirectory(dir=target, prefix=".migrate-") as temp:
         stage = Path(temp) / "incoming"
         original = {}

@@ -130,7 +130,7 @@ def run_tools(model, system, task, tools, *, guard, logger, rounds=2, max_tokens
                                 actual += 1
                                 cache_refs[key] = action
                                 diag.emit("plan.call", parent=plan, subject=action, index=len(batch),
-                                          tool=trace.tool(name), batch=len(batch)//BATCH_SIZE)
+                                          tool=trace.tool(name), batch=len(batch)//BATCH_SIZE, scene=(("工具参数", key[1]),))
                             token = trace.ACTION.set(action) if plan else None
                             try:
                                 value = tools.call(name, **arguments)
@@ -143,7 +143,8 @@ def run_tools(model, system, task, tools, *, guard, logger, rounds=2, max_tokens
                                 if token is not None:
                                     trace.ACTION.reset(token)
                             if plan:
-                                diag.emit("plan.result", parent=action, state="returned")
+                                diag.emit("plan.result", parent=action, state="returned",
+                                          scene=(("工具结果", diag.scene_text(value)),))
                     except ContextToolError:
                         value = {"状态": "工具或参数无效，请参照工具目录调整"}
                     cache[key] = value

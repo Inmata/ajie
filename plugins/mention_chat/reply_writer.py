@@ -267,9 +267,14 @@ class ReplyWriter:
                 others = prompt_options.get("person_sources") or ()
                 diag.emit("writer.begin", subject=delivery.draft_ref, count=len(inputs), total=len(others),
                           quoted=bool(sources.quote), selected=bool(sources.cited_local), available=bool(sources.fresh),
-                          version=turn.snapshot.generation)
+                          version=turn.snapshot.generation,
+                          scene=(("提问", sources.answer_question), ("当前人格", turn.personality.name),
+                                 ("音色", turn.personality.voice), ("群人格补充", turn.personality.supplement),
+                                 ("详细答复", "开启" if self.detail else "关闭"), ("允许语音", "开启" if self.can_voice else "关闭"),
+                                 ("表达习惯", self.context.style)) if diag.capturing() else None)
                 trace.sources("writer.message", delivery.draft_ref, inputs)
                 trace.sources("writer.source", delivery.draft_ref, others)
+            action = trace.ACTION.set(delivery.draft_ref) if delivery.draft_ref else None
             try:
                 text = Dialogue(model).reply(
                     turn.snapshot, knowledge=self.context.knowledge, style=self.context.style,
@@ -286,6 +291,9 @@ class ReplyWriter:
                               "blocked" if isinstance(error, LLMContentBlocked) else
                               "deadline" if isinstance(error, ReplyExpired) else "error")
                 raise
+            finally:
+                if action is not None:
+                    trace.ACTION.reset(action)
             if sources.cited_local:
                 text, self.claims = extract_references(text)
             text = text.strip()
@@ -294,7 +302,7 @@ class ReplyWriter:
             raise LLMFormatError("大模型对话结果格式不正确")
         delivery.written_reply = text
         if delivery.draft_ref:
-            diag.emit("writer.draft", subject=delivery.draft_ref, chars=len(text),
+            diag.emit("writer.draft", subject=delivery.draft_ref, chars=len(text), scene=(("候选答复", text),),
                       count=len(self.claims) if sources.cited_local and self.claims is not None else None)
         return text, preference
 
@@ -483,7 +491,10 @@ class ReplyWriter:
         delivery = self.delivery
         message, ctx, clean_query = turn.message, turn.ctx, turn.question
         # 用了工具的回复按问答单条发出；带网址的消息容易触发微信风控，模型照抄了网址也在这里去掉。
-        if self.outcome.used or self.correction_material:
+        before = reply
+        clean_links = self.outcome.used or self.correction_material
+        by_question = False
+        if clean_links:
             reply = strip_links(reply) or reply
         if self.form == "人物详析":
             tier = DETAIL
@@ -492,7 +503,12 @@ class ReplyWriter:
         elif self.outcome.used or self.outcome.ask or self.material or sources.investigation:
             tier = DETAIL if self.detail else QA
         else:
+            by_question = True
             tier = classify_tier(clean_query, detail=self.detail)
+        if diag.capturing():
+            delivery.plan_ref = diag.emit("writer.delivery_plan", parent=delivery.draft_ref,
+                      scene=(("清理链接", "开启" if clean_links else "关闭"), ("按提问分档", "开启" if by_question else "关闭"),
+                             ("清理前内容", before)))
         yield from delivery.respond(reply, tier, preference=voice_preference if self.can_voice else False)
         if self.dialogue_scope is not None and delivery.text_original and self.write.segment is not None and reply == delivery.written_reply:
             turn.save_dialogue((self.dialogue_scope, self.write.segment))

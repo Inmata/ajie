@@ -42,6 +42,11 @@ async function select(target: string) {
 }
 
 async function save(group: Room, version: string) {
+  if (!group.enabled && state.value.config['logs.trace'] && state.value.config['members.history_enabled']
+    && state.value.groups.some(g => g.id === group.id && g.enabled) && !await ask({
+      title: '停用群聊？', body: '会保留成员绑定，并清除该群的回复追踪现场、收藏、待办和微信收件记录。',
+      ok: '停用并清除', danger: true,
+    })) return
   const affectsSelection = edit.value || group.id === room.value
   if (affectsSelection && !await canSelect(group.enabled ? group.id : '')) return
   const groups = state.value.groups.map(trimRoom)
@@ -58,7 +63,7 @@ async function remove() {
   const group = selected.value!
   const version = state.value.revision
   if (!await ask({
-    title: '移除群聊？', body: '将从配置中移除「' + roomName(group) + '」及其成员绑定。仅想暂停回复，可关闭此群开关。',
+    title: '移除群聊？', body: '将从配置中移除「' + roomName(group) + '」及其成员绑定，并清除该群的回复追踪现场、收藏、待办和微信收件记录。',
     ok: '移除群聊', danger: true,
   })) return
   const groups = state.value.groups.filter(g => g.id !== group.id).map(trimRoom)

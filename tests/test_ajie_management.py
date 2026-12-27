@@ -43,6 +43,10 @@ class Model(BaseHTTPRequestHandler):
         self.server.inputs.append(content)
         result = {"choices": [{"message": {"role": "assistant", "content": "一共六个。"}, "finish_reason": "stop"}],
                   "usage": {"prompt_tokens": 77, "completion_tokens": 5}, "model": content.get("model")}
+        if "questions" in content and hasattr(self.server, "picks"):
+            result = {"model": content["model"], "answers": {
+                key: {"probabilities": {k: float(k == self.server.picks.get(key, next(iter(q["criteria"])))) for k in q["criteria"]}}
+                for key, q in content["questions"].items()}}
         body = json.dumps(result).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

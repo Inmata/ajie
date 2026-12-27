@@ -146,10 +146,11 @@ class LLMClient:
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
         with model_request(timeout, kind="llm") as wait, model_call(
-            urlsplit(self.base_url).hostname, self.model, format="json" if json_mode else "text",
+            urlsplit(self.base_url).hostname, self.model, request=payload, format="json" if json_mode else "text",
             timeout_ms=None if wait is None else round(wait * 1000)
         ) as evidence:
-            return self._request(payload, wait, evidence, session=session)
+            evidence.output = self._request(payload, wait, evidence, session=session)
+            return evidence.output
 
     def _request(self, payload, timeout, evidence, *, session=None):
         request = Request(self.base_url + "/chat/completions",

@@ -86,8 +86,45 @@ def model_error_reason(error):
     return _ERRORS.get(error, "model_error") if isinstance(error, str) else "model_error"
 
 
+class _Measurement(dict):
+    # 只有字典中的用量字段会进入性能日志。
+    output = None
+
+
+def _inputs(request):
+    if not request or not diag.capturing():
+        return None
+    if "questions" in request:
+        return (("判断输入", diag.scene_text(request["state"])), ("判据", diag.scene_text(request["questions"])))
+    labels = {"system": "系统提示词", "assistant": "历史答复", "user": "历史发言"}
+    messages = request["messages"]
+    return [("本轮输入" if i == len(messages) - 1 else labels.get(m["role"], "上下文"), m["content"])
+            for i, m in enumerate(messages)]
+
+
+def _outputs(request, result):
+    if not request or not diag.capturing():
+        return None
+    output = result.output
+    if "questions" in request:
+        scores = {}
+        for key, q in request["questions"].items():
+            answer = (output or {}).get(key)
+            if type(answer) is not dict:
+                continue
+            votes = answer.get("probabilities")
+            if type(votes) is dict:
+                scores[key] = {choice: votes[choice] for choice in q["criteria"]
+                               if type(votes.get(choice)) in (float, int)}
+            elif type(answer.get("noul")) in (float, int):
+                scores[key] = answer["noul"]
+        output = diag.scene_text(scores) if scores else None
+    return (("请求模型", request.get("model")), ("返回模型", result.get("response_model")),
+            ("推理档", request.get("reasoning_effort")), ("判断分数" if "questions" in request else "模型返回", output))
+
+
 @contextmanager
-def model_call(provider, model, **fields):
+def model_call(provider, model, *, request=None, **fields):
     from .reply_budget import CURRENT
 
     budget = CURRENT.get()
@@ -95,20 +132,23 @@ def model_call(provider, model, **fields):
     call_id = uuid4().hex
     details = dict(provider=provider, model=model, call_id=call_id, start_ns=start_ns,
                    purpose=budget.stage if budget is not None else None, **fields)
-    result = {}
+    result = _Measurement()
     error = None
     emit("model_start", **details)
     root = diag.current_root() if diag.active() else None
     scope = diag.current_scope() if root else None
     if scope:
+        from ..conversation.foreground_trace import ACTION
+        parent = ACTION.get()
         attempt = diag.ref(f"model-call:{call_id}")
         configured = _reference("requested-model", model)
         stage = ({"理解问题":"intent", "写回复":"write", "点名后的文字答复":"write", "查群聊资料":"local_history",
                   "确认取材范围":"history_scope", "看图":"vision", "查公开资料":"public_search"}
                  .get(details["purpose"], "other"))
         mode = "judge" if fields.get("format") == "jev" else "generation"
-        diag.emit("model.attempt", root=root, scope=scope, subject=attempt, stage=stage, mode=mode,
-                  status="started", model_ref=configured, start_ns=start_ns, timeout_ms=fields.get("timeout_ms"))
+        diag.emit("model.attempt", root=root, scope=scope, parent=parent, subject=attempt, stage=stage, mode=mode,
+                  status="started", model_ref=configured, start_ns=start_ns, timeout_ms=fields.get("timeout_ms"),
+                  scene=_inputs(request))
     try:
         yield result
     except BaseException as exc:
@@ -121,8 +161,9 @@ def model_call(provider, model, **fields):
             observed_model = _reference("observed-model", actual)
             response = result.get("response_id") or result.get("id")
             response_ref = _reference("provider-response", response)
-            diag.emit("model.attempt", root=root, scope=scope, subject=attempt, stage=stage, mode=mode,
+            diag.emit("model.attempt", root=root, scope=scope, parent=parent, subject=attempt, stage=stage, mode=mode,
                       status="failed" if error else "returned", model_ref=configured,
                       actual_model_ref=observed_model, response_ref=response_ref,
                       reason=model_error_reason(error),
-                      start_ns=start_ns, duration_ns=monotonic_ns()-start_ns, **_usage(result))
+                      start_ns=start_ns, duration_ns=monotonic_ns()-start_ns, scene=_outputs(request, result),
+                      **_usage(result))

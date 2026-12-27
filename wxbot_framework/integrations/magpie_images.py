@@ -55,7 +55,8 @@ class MagpieImages:
             for index, path in enumerate(images):
                 diag.emit("image.consumed", ordinal=index, count=len(images), target_ref=locator(path),
                           edge="consumes")
-            diag.emit("image.generate", count=len(images), chars=len(arguments["prompt"]))
+            diag.emit("image.generate", count=len(images), chars=len(arguments["prompt"]),
+                      scene=(("绘图要求", arguments["prompt"]),))
         return self._call("generate_image", arguments, filename, timeout)
 
     def result(self, task_id, *, filename, timeout=REQUEST_SECONDS):

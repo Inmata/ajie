@@ -124,7 +124,9 @@ class MessageIngress:
                   msg_type=message.type, is_self=message.is_self, is_group=True,
                   mentioned=bool(message.data.get("is_at_self")),
                   quoted=bool(message.data.get("quote")), key_present=native is not None,
-                  source=message.trace_origin)
+                  source=message.trace_origin,
+                  scene=(("收到的文字", message.text),)
+                  if not message.is_self and message.type == 1 and message.data.get("is_at_self") else None)
         return replace(message, trace_ref=root, trace_scope=scope)
 
     @staticmethod

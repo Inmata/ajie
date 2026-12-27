@@ -62,6 +62,81 @@ def add_usage(usage, fields):
             entry["tokens"] += amount
 
 
+ACK_EVENTS = {"delivery.attempt", "delivery.confirmation"}
+FIRST_EVENTS = ("ingress.received", "delivery.request", "delivery.attempt", "delivery.confirmation",
+                "writer.part", "writer.submission", "voice.part", "reply.saved", "reply.tail",
+                "reply.recovered", "front.exit")
+
+
+def request_key(row):
+    ref = row.get("subject") if row["kind"] == "delivery.request" else row.get("parent") or row.get("subject")
+    return row.get("run"), row["fields"].get("role"), ref or id(row)
+
+
+def _prior_piece(row):
+    """这些事件只有在先前至少一段已提交时才出现。提交时间早于它们的记录时间。"""
+    kind, f = row["kind"], row["fields"]
+    if kind in {"writer.part", "voice.part", "reply.saved", "reply.tail"} and observed(f, "ordinal"):
+        return True
+    return (kind == "writer.submission" and f.get("submitted") or
+            kind == "voice.part" and f.get("status") == "submitted" or
+            kind == "reply.tail" and f.get("confirmed") or
+            kind == "front.exit" and observed(f, "count"))
+
+
+class Submissions:
+    """回执按请求去重。日志可能迟于后台的实际提交边界，首答只用后者计时。"""
+
+    def __init__(self, rows):
+        self.receipt = next((r for r in rows if r["kind"] == "ingress.received" and not r["fields"].get("is_self")), None)
+        self.requests, self.acks = {}, {}
+        for row in rows:
+            if self.receipt and row.get("run") != self.receipt.get("run"):
+                continue
+            if row["kind"] == "delivery.request":
+                self.requests[request_key(row)] = row
+            elif row["kind"] in ACK_EVENTS and row["fields"].get("status") in ACK:
+                self.acks.setdefault(request_key(row), row)
+        self.answers = [r for (_, role, _), r in self.acks.items() if role == "answer"]
+        self.first = None
+        self.missing_first = False
+        if not self.receipt or not self.answers:
+            return
+        origin = self.receipt["monotonic_ns"]
+        if all((ns := observed(r["fields"], "boundary_ns")) is not None and ns >= origin for r in self.answers):
+            self.answers.sort(key=lambda r: r["fields"]["boundary_ns"])
+        head = self.answers[0]
+        boundary = observed(head["fields"], "boundary_ns")
+        if boundary is None or boundary < origin:
+            return
+        request = self.requests.get(request_key(head))
+        part = request and request.get("parent")
+        self.missing_first = bool(request and observed(request["fields"], "index")) or any(
+            r.get("run") == head.get("run") and _prior_piece(r) and
+            (origin <= r["monotonic_ns"] < boundary or
+             part and r["kind"] == "writer.part" and r.get("subject") == part)
+            for r in rows)
+        if not self.missing_first:
+            self.first = head
+
+    def piece(self, key):
+        """补发会更换请求编号，同一物理分段沿用操作编号和序号。"""
+        request = self.requests.get(key)
+        if request:
+            f = request["fields"]
+            if f.get("link_ref") and observed(f, "index") is not None:
+                return *key[:2], f["link_ref"], f["index"]
+        return key
+
+    def first_answer_request(self):
+        """只取首答对应的文字请求，不用后续段、状态说明或候选填空。"""
+        if self.first and self.first.get("parent"):
+            request = self.requests.get(request_key(self.first))
+            if request and request["fields"].get("medium") == "text":
+                return request["event_id"]
+        return None
+
+
 def _breakdown(start, end, spans):
     """首答前按实际时钟切片。并发时间只计一次，未覆盖的部分明确列出。"""
     changes = defaultdict(Counter, {start: Counter(), end: Counter()})
@@ -128,7 +203,8 @@ def _tool_event(row):
 def evidence(rows, names, zone):
     models, tools, usage, spans = [], [], {}, []
     starts, ends, queue, history = {}, {}, {}, {}
-    ingress = first = None
+    delivery = Submissions(rows)
+    ingress = None
     for i, row in enumerate(rows):
         kind, f = row["kind"], row["fields"]
         mono, ref, parent = row["monotonic_ns"], row.get("subject"), row.get("parent")
@@ -137,8 +213,6 @@ def evidence(rows, names, zone):
             ingress = row
         elif kind == "ingress.decision" and ingress and f.get("reason") in ("plugins", "cold_plugins", "maintenance_group"):
             spans.append(("接收至分发", ingress["monotonic_ns"], mono))
-        elif kind in ("delivery.attempt", "delivery.confirmation") and not first and f.get("role") == "answer" and status in ACK:
-            first = row
         elif kind == "delivery.request":
             spans.append(("提交消息", *_interval(None, row)[:2]))
         elif kind == "slow.job" and ref:
@@ -212,6 +286,7 @@ def evidence(rows, names, zone):
                           time=timestamp(row["occurred_ns"], zone)))
 
     timing, first_at = [], None
+    ingress, first = delivery.receipt, delivery.first
     if ingress and first:
         start, end = ingress["monotonic_ns"], observed(first["fields"], "boundary_ns")
         if end is not None and end >= start:

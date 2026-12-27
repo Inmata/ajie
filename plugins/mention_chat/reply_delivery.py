@@ -32,7 +32,7 @@ class ReplyDelivery:
         self.turn_voice = False
         self.voice_action = ""
         self.pending_choices = ()
-        self.draft_ref = self.selected_ref = self.written_reply = None
+        self.draft_ref = self.selected_ref = self.written_reply = self.plan_ref = None
         self.text_original = False
 
     def dispatch(self, send):
@@ -88,12 +88,18 @@ class ReplyDelivery:
         part_ref = diag.new_ref() if trace.enabled() else None
         if part_ref:
             diag.emit("writer.part", subject=part_ref, parent=self.selected_ref, chars=len(part),
-                      revision=turn.revision, mentioned=use_at and not turn.plain, ordinal=len(turn.result.sent))
+                      revision=turn.revision, mentioned=use_at and not turn.plain, ordinal=len(turn.result.sent),
+                      scene=(("本段文字", part),))
         started = time.monotonic()
-        if use_at and not turn.plain:
-            delivered = self.dispatch(lambda: ctx.reply_at(message, part, display_name=self.display, delivery_guard=send_guard))
-        else:
-            delivered = self.dispatch(lambda: ctx.reply(message, part, delivery_guard=send_guard))
+        action = trace.ACTION.set(part_ref) if part_ref else None
+        try:
+            if use_at and not turn.plain:
+                delivered = self.dispatch(lambda: ctx.reply_at(message, part, display_name=self.display, delivery_guard=send_guard))
+            else:
+                delivered = self.dispatch(lambda: ctx.reply(message, part, delivery_guard=send_guard))
+        finally:
+            if action is not None:
+                trace.ACTION.reset(action)
         ctx.logger.info("艾特文字提交：消息=%s 进入发送到返回=%.2f秒", turn.snapshot.anchor_id, time.monotonic() - started)
         if part_ref:
             diag.emit("writer.submission", parent=part_ref, submitted=bool(delivered))
@@ -113,8 +119,10 @@ class ReplyDelivery:
         if trace.enabled():
             self.selected_ref = diag.new_ref()
             diag.emit("writer.selected", subject=self.selected_ref, parent=self.draft_ref if self.written_reply is reply else None,
-                      revision=turn.revision, chars=len(reply),
-                      reason="same_draft" if self.written_reply is reply else "other_or_modified")
+                      revision=turn.revision, chars=len(reply), link_ref=self.plan_ref,
+                      reason="same_draft" if self.written_reply is reply else "other_or_modified",
+                      scene=(("选用答复", reply), ("分段档位", tier), ("正文字节预算", str(self.byte_budget)),
+                             ("艾特", "关闭" if turn.plain else "开启")))
         use_voice = False
         if sources.voice_supported:
             with ctx.service("media.voice", message.chat_id) as voice:
@@ -150,6 +158,9 @@ class ReplyDelivery:
                     if remaining is None:
                         return
                     reply = remaining
+                    if diag.capturing():
+                        diag.emit("writer.remaining", parent=self.selected_ref, chars=len(reply),
+                                  ordinal=len(turn.result.sent), scene=(("剩余文字", reply),))
         if budget is not None:
             if plugin._wait is not None:
                 plugin._wait.remember_draft(budget, turn.revision, message, turn.snapshot, reply, self.display,

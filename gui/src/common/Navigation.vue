@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
   Boxes, Brain, ChartNoAxesCombined, Images, Layers, MessageSquareHeart,
-  Settings2, SlidersHorizontal, UsersRound, Vote, Waypoints,
+  Route as RouteIcon, Settings2, SlidersHorizontal, UsersRound, Vote, Waypoints,
 } from '@lucide/vue'
 import { computed } from 'vue'
 import { titles, useConsole, type Route } from '../console'
@@ -9,7 +9,7 @@ import { titles, useConsole, type Route } from '../console'
 const { state, route, go } = useConsole()
 const emit = defineEmits<{selected: []}>()
 const sections = [
-  ['工作区', [['home', Layers], ['rooms', UsersRound], ['tasks', ChartNoAxesCombined]]],
+  ['工作区', [['home', Layers], ['rooms', UsersRound], ['tasks', ChartNoAxesCombined], ['trace', RouteIcon]]],
   ['对话能力', [['persona', MessageSquareHeart], ['models', Waypoints], ['plugins', Boxes]]],
   ['数据与偏好', [['memory', Brain], ['media', Images], ['review', Vote], ['settings', Settings2]]],
 ] as const

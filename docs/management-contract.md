@@ -46,3 +46,51 @@
 - `task` 返回事件、分段用时、模型、工具和用量。群筛选按 `room` 的 ID 区分同名群。检查 `incomplete`、`pending_write` 和 `truncated` 确认证据完整程度。仅 `cancellable` 的任务可以尝试 `cancel`。`export_diagnostics` 返回本机导出位置。
 - `media` 检查本机资源。`avatar` 接收内联图片，传空串清除。素材所在目录由 `save` 修改。
 - `backup` 创建实例备份。`restore` 需要备份编号。`migrate` 需要旧目录 `path` 和布尔值 `preview`。预览会核对账号和数据库快照，并可能返回原曲库所在的 `song_folder`。用户勾选后才把它传给应用请求。恢复和应用导入都要先停止机器人。应用时重新核对来源，结果显示本次的 `details` 和迁移前备份编号 `rollback`。
+
+## 回复追踪
+
+任务列表、首页最近回复和独立的「回复追踪」共用同一条任务 ID。所有读写都带群和任务标识，服务逐次校验当前账号、群、历史权限、历史代次和有效期。任何详情都不进入自动刷新的状态、诊断日志或浏览器持久存储。离开页面、切换任务或权限变化时清空原文。
+
+- `trace_catalog` 接收可选的 `room`、显示时区日期 `day`、整数 `before`、布尔 `saved` 与 `reveal`。默认每页最多 40 条，`saved` 只查本机收藏、冻结、实收登记或待办。默认不带原文。授权后临时显示的 `question` 与 `answer` 各最多 96 字。首条正文缺文字或缺提交确认时留空，不由其他段替代。返回 `{tasks: Task[], next_before: number|null, notice: string, incomplete: boolean}`。从具体任务直接打开时无需先翻页。
+- `trace_detail` 接收 `{room,id,reveal?:true,show_note?:true}`。默认只提供脱敏节点和现场可用性，点开本机原文才传 `reveal:true`。编辑待办只传 `show_note:true`，保持对话原文隐藏。返回 `{task: Task, flow: TraceFlow, scene: TraceScene, record: TraceRecord, incomplete: boolean, pending_write: boolean}`。
+- `trace_mark` 接收 `{room,id,op}`。操作 `freeze` 固定当时的节点和可用现场，`good` 和 `issue` 一并冻结并加入本机优秀或问题评测集，`todo` 关联待办（可传 `note`，最多 200 字），`done` 完成待办，`forget` 清除此条冻结、评测、收件标记及待办。重复标注不新增副本。返回 `{message:string}`，随后重取详情。
+- `trace_observe` 接收 `{room,id,observation:WechatObservation|null}`。仅登记发起人微信里同一条消息的实际记录，允许明确登记「未收到正文」。时间须在同一时区，写明精度。返回 `{message:string}`。缺少发起端记录时只计算后台区间。
+- `trace_replay` 接收 `{room,id}`，用冻结材料隔离回放。返回 `{baseline:string,candidate:string,steps:{title:string,before:string|null,after:string|null,fixed:boolean}[],limits:string[]}`。不连接微信、外部模型或工具，不加载用户插件。原始内容只在本机显示。
+- `trace_evaluate` 逐条接收已标注的 `{room,id}`，返回 `{compared:number,changed:number,missing:number,incomplete:boolean}`。只统计当前实现能重算且双方都有值的差异，固定输入与历史回执不计分。批量回放不返回原文。关闭弹窗或隐藏页面即停止后续读取。
+- `trace_export` 接收 `{room,id}`。返回 `{path:string,message:string}`。只导出这条任务的脱敏时间、调用、结果、用量和缺口。诊断包不含原文、人物、群号、待办文字或可关联的外部标识。
+
+```ts
+type WechatObservation = {
+  sent: string, first: string|null, complete: string|null, progress: string|null,
+  precision: 'minute'|'second'|'millisecond', no_answer: boolean
+}
+type TraceRecord = {
+  frozen_at: string|null, version: string|null, label: 'good'|'issue'|null,
+  todo: 'open'|'done'|null, note: string, observation: WechatObservation|null
+}
+type TraceNode = {
+  id: string, events: string[], parents: string[], lane: string,
+  title: string, status: 'ok'|'failed'|'skipped'|'cancelled'|'pending'|'unknown',
+  detail: string, at: string|null, start_ms: number|null, duration_ms: number|null,
+  facts: {label:string,value:string}[]
+}
+type TraceFlow = {
+  nodes: TraceNode[], gaps: {start_ms:number,duration_ms:number}[],
+  markers: {kind:'start'|'progress'|'first'|'complete'|'last',title:string,at:string,ms:number,node:string}[],
+  elapsed_ms: number|null, first_ms: number|null, complete_ms: number|null,
+  outcome: string, warnings: string[]
+}
+type TraceScene = {
+  state: 'off'|'missing'|'hidden'|'visible', partial: boolean,
+  items: {event:string,kind:string,title:string,sections:{label:string,value:string}[]}[]
+}
+```
+
+`TraceFlow` 使用后台单调时钟相对后台接收时间，标记的绝对时间采用带时区的 ISO 格式。发起人微信时间单列，由 `TraceRecord.observation` 给出，未知时保留空值。时长为 0 表示实际同刻，未知时为 null。节点通过 `events` 与现场的 `event` 对应，流程、瀑布和现场共用选中节点。仅在有依赖证据时给出 `parents`。重叠时间按并集计算，空白区域标未定位。未观察到的判断和交付一律不推测。
+
+
+## 存储与权限
+
+- `logs.trace` 依赖持久聊天记录和关闭每日清空。任务详情预算 `logs.trace_budget_mib` 默认 192 MiB，其中约三分之一分给数据库，其余留作事务、回滚及文件系统余量。按保留期和容量轮换，实际可查范围以现存记录为准。设置时不能小于现有库需要的空间，导入或恢复较小的旧预算时按目标机库的实际需要提高。
+- `logs.capture_scene` 默认关闭，授权后只在诊断写线程压缩和加密，再单独写入 `reply-scenes.sqlite3`。保留 64 个待写事件，每事件最多 48 Ki 字，查看单条原文上限 512 Ki 字。该库含本机收藏和标注，上限 32 MiB，另留事务空间。只保存允许的文本与已观察的结果，不记录请求头、密钥、隐藏推理或附件原件。
+- 停止记录现场会清掉片段及冻结原文，保留手工标注、备注和收件登记。撤销历史或任务详情权限、停用群会清理对应范围。冻结沿用该条原记录的最早过期时间，不随重新标记续期。备份不含此库，恢复和迁移清除旧实例的现场和标注。

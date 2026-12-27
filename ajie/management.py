@@ -10,7 +10,7 @@ from wxbot_framework.conversation.personality import PersonalityLLM, Personality
 from wxbot_framework.diagnostics.dashboard import overview, task_detail
 from wxbot_framework.integrations.llm import LLMClient, LLMError
 from wxbot_framework.storage.diagnostic_sqlite import diagnostic_reader
-from . import VERSION, assets, community, extensions, transfer
+from . import VERSION, assets, community, extensions, reply_trace, transfer
 from .fields import FIELDS
 from .logbook import Logbook
 from .runtime import Runtime
@@ -26,7 +26,8 @@ EVENTS = {
     "forget_memory": "停用记忆", "edit_memory": "修订记忆", "persona_import": "导入人格",
     "preview_room_persona": "试生成群人格",
     "restore_memory": "恢复记忆", "change_room_persona": "更新群人格", "change_room_voice": "更新群音色",
-    "change_preset": "管理人格预设", "persona_export": "导出人格", "export_diagnostics": "导出诊断包",
+    "trace_mark": "标注回复", "trace_export": "导出单条诊断", "trace_observe": "更新微信收件记录",
+    "trace_replay": "隔离回放", "change_preset": "管理人格预设", "persona_export": "导出人格", "export_diagnostics": "导出诊断包",
 }
 
 
@@ -249,6 +250,8 @@ class Management:
             if not rt.running or not RuntimeControl(rt.app).request_learning_now():
                 raise ValueError("请先启动机器人并启用后台学习")
             return {"message": "已请求处理积压，完成后会更新各群进度"}
+        if action in reply_trace.ACTIONS:
+            return reply_trace.operate(rt, action, body)
         if action == "task":
             return self._find_task(body.get("id"))
         if action == "cancel":

@@ -120,7 +120,8 @@ class Runtime:
             trace_options = None
             if logs["trace"] and app.members.history_enabled and not app.members.daily_clear:
                 trace_options = dict(directory=self.store.path.parent / ".runtime" / "local-trace",
-                                     build=VERSION, policy_file=self.store.path,
+                                     build=VERSION, policy_file=self.store.path, capture_scene=logs.get("capture_scene", False),
+                                     max_bytes=read_field(app.config, "logs.trace_budget_mib") * 1024**2,
                                      retention_seconds=logs["retention_days"] * 86400)
             app.run(trace_options=trace_options)
         except Exception as problem:

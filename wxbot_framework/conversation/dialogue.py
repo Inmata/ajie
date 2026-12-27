@@ -355,6 +355,18 @@ class Dialogue:
         body = _render(payload)
         scope = diag.current_scope() if diag.active() else None
         total = len(payload["knowledge"])
+        if scope and diag.capturing():
+            from .foreground_trace import ACTION
+            history = options.get("history", ())
+            profiles = ([payload["speaker_profile"]] if payload.get("speaker_profile") else []) + payload.get("people", [])
+            quote = payload.get("quote")
+            diag.emit("writer.context", parent=ACTION.get(), count=len(history), total=total, quoted=bool(quote),
+                      scene=(("可见发言", "\n".join(row["content"] for row in history) or "未附带历史发言"),
+                             ("本轮接话", payload.get("turn_context")),
+                             ("带入的引用", (quote["name"] + "：" + quote["text"]) if quote else None),
+                             ("带入的档案", "\n".join(map(_profile_text, profiles)) or "未附带档案"),
+                             ("带入的记忆", "\n".join(f"{m['name']}（{m['kind']}） {m['content']}"
+                                                 for m in payload["knowledge"]) or "未附带记忆")))
         if scope and total:
             # Actual rendered direct knowledge input, not a model assertion
             # about what it used to compose the answer. Do not read live rows.

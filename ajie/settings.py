@@ -1,7 +1,9 @@
 """配置中心。程序、机器人和管理台共用一个原子写入的本机配置。"""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from copy import deepcopy
+import sqlite3
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
@@ -235,6 +237,12 @@ class Settings(ConfigStore):
         if previous and incoming and Path(previous) == Path(incoming):
             raise ValueError("不能沿用原账号的图片资料目录。请在媒体资源中清空或更换图片资料目录后再重试")
 
+    def minimum_trace_mib(self):
+        from wxbot_framework.diagnostics.recorder import DB
+        from wxbot_framework.diagnostics.store import minimum_mib
+        database = self.path.parent / ".runtime" / "local-trace" / DB
+        return minimum_mib(database) if database.is_file() else 0
+
     def prepare(self, revision, changes, groups=None):
         data = self.load()
         verify_revision(data, revision)
@@ -245,6 +253,8 @@ class Settings(ConfigStore):
             value = checked(key, value)
             assign(data, key, value)
         updated = public_settings(data)
+        if "logs.trace_budget_mib" in changes and updated["logs.trace_budget_mib"] < (needed := self.minimum_trace_mib()):
+            raise ValueError(f"已有任务详情和回滚空间需要至少 {needed} MiB，请提高日志中的任务详情空间预算")
         if old["wechat.account"] and old["wechat.account"] != updated["wechat.account"]:
             if self.database.exists():
                 raise ValueError("本实例已有该账号的数据，请为其他账号选择新的数据目录")
@@ -276,4 +286,25 @@ class Settings(ConfigStore):
 
     def apply(self, revision, changes, groups=None):
         with self._write_lock:
-            return self.save(self.prepare(revision, changes, groups))
+            previous = self.load()
+            updated = self.prepare(revision, changes, groups)
+            try:
+                with self._retire_scenes(previous, updated):
+                    return self.save(updated)
+            except (TimeoutError, sqlite3.Error):
+                raise ValueError("本机追踪记录正忙，暂时无法清理，请稍后再保存") from None
+
+    def _retire_scenes(self, previous, updated):
+        from wxbot_framework.diagnostics.dashboard import authorized_dashboard
+        from wxbot_framework.diagnostics.reply_archive import FILE, retiring
+        directory = self.path.parent / ".runtime" / "local-trace"
+        if not (directory / FILE).is_file():
+            return nullcontext()
+        if (not updated["history_enabled"] or updated["daily_clear"] or not updated["logs"]["trace"]
+                or previous["wechat_account"] != updated["wechat_account"]):
+            return retiring(directory, keep=set())
+        clear_text = previous["logs"].get("capture_scene") and not updated["logs"].get("capture_scene")
+        if previous["groups"].keys() - updated["groups"].keys():
+            with authorized_dashboard(directory, self.path, updated) as (_, rooms, _):
+                return retiring(directory, keep=set(rooms), clear_text=clear_text)
+        return retiring(directory, clear_text=True) if clear_text else nullcontext()

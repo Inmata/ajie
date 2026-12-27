@@ -89,7 +89,10 @@ class ReplySources:
                       native_ref=trace.native_ref(self.raw_quote.get("svrid")), revision=turn.revision,
                       version=turn.snapshot.generation, count=len(turn.snapshot.messages),
                       role="bot" if self.quote_is_bot else "account" if self.origin == ACCOUNT else
-                      "member" if self.raw_quote else "none")
+                      "member" if self.raw_quote else "none",
+                      scene=(("当前提问", clean_query), ("引用作者", self.raw_quote.get("name")),
+                             ("引用原文", self.raw_quote.get("text")), ("联网", "开启" if self.search else "关闭"),
+                             ("图片", "开启" if self.images else "关闭"), ("查记录", "开启" if self.recall else "关闭")))
         self.quote_hint = None
         if self.raw_quote:
             author = self.origin if self.origin != MEMBER else self.raw_quote.get("name") or MEMBER

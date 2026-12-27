@@ -11,6 +11,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from .policy import UNMANAGED, authorization, effective_grants, policy_tag
+from .reply_archive import SceneBuffer, clear_scopes
 from .schema import token, valid
 from .slots import read_slot
 from .store import Store
@@ -57,7 +58,7 @@ class Recorder:
 
     def __init__(self, directory, *, build="unknown", capacity=4096, max_bytes=33554432,
                  retention_seconds=604800, reserve_bytes=268435456, batch_size=_MAX_BATCH_ROWS,
-                 interval=0.02, policy_file=None):
+                 interval=0.02, policy_file=None, capture_scene=False):
         self.active = False
         self._stopping = False
         self._thread = None
@@ -70,7 +71,8 @@ class Recorder:
         self._slot = threading.Lock()
         self.revoked = set()
         self.run = secrets.token_hex(16)
-        self.build = build if type(build) is str and re.fullmatch("[0-9a-f]{7,64}", build) else "unknown"
+        self.build = build if type(build) is str and re.fullmatch(
+            r"[0-9a-f]{7,64}|[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-rc\.[0-9]{1,4})?", build) else "unknown"
         try:
             self.directory = Path(directory).resolve()
             if not (1 <= capacity <= 65536 and 1 <= batch_size <= 256
@@ -88,6 +90,8 @@ class Recorder:
             self.key = _prepare(self.directory)
             self.policy_tag = policy_tag(self.directory, self.key, policy_file)
             self.policy_file = policy_file
+            self.scenes = SceneBuffer() if capture_scene and self.policy_tag != UNMANAGED else None
+            self.scene_problem = False
             self._refresh = self._applied = None
             self._retry_at = None
             self._retiring = None
@@ -180,7 +184,7 @@ class Recorder:
             return
         self.revoked.add(scope)
 
-    def publish(self, kind, event, root, parent, subject, scope, fields):
+    def publish(self, kind, event, root, parent, subject, scope, fields, scene=None):
         ok = valid(kind, (root, parent, subject, scope), fields)
         if ok:
             if kind == "management.send" and (scope is not None or fields.get("is_group") is not False or
@@ -215,6 +219,10 @@ class Recorder:
             # kwargs is a fresh dictionary, all its entries are exact built-in scalars.
             self._queue.append((seq, event, time.time_ns(), time.monotonic_ns(), kind,
                                 root or event, parent, subject, scope, fields))
+            if self.scenes and scene and scope in self.authorized:
+                fields["scene_expected"] = True
+                if not self.scenes.put(event, scene):
+                    self.scene_problem = True
             return event
         finally:
             self._slot.release()
@@ -256,7 +264,7 @@ class Recorder:
     def _write(self):
         store = None
         pending = tail = None
-        maintenance = 0
+        maintenance = scene_maintenance = 0
         try:
             while True:
                 try:
@@ -302,12 +310,21 @@ class Recorder:
                             or self._erased != len(retired)
                             or time.monotonic() >= maintenance or self._dirty != self.coverage_unknown):
                         store.commit(pending, retired, final)
+                        try:
+                            if final or self._erased != len(retired) or time.monotonic() >= scene_maintenance:
+                                clear_scopes(self.directory, retired=retired)
+                                self._erased = len(retired)
+                                scene_maintenance = time.monotonic() + 60
+                            if self.scenes and self.scenes.pending:
+                                self.scenes.flush(self, pending[0], retired)
+                        except Exception:
+                            # An unavailable user profile or full scene store must not stop anonymous tracing.
+                            self.scene_problem = True
                         if self._retiring is not None:
                             self._retiring.close()
                             self._retiring = None
                         self._settled = pending[1]
                         self._dirty = self.coverage_unknown
-                        self._erased = len(retired)
                         maintenance = time.monotonic() + 1
                     pending, tail = tail, None
                     if self.problem != "forbidden":

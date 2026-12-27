@@ -22,6 +22,10 @@ class _DeliveryEvidence:
 
     def __init__(self, root, scope, medium):
         from ..integrations.reply_measure import DELIVERY_PURPOSE
+        from ..conversation.foreground_trace import ACTION
+        from .reply_piece import CURRENT_PIECE
+        self.piece = CURRENT_PIECE.get()
+        self.parent = ACTION.get() if root == diag.current_root() and scope == diag.current_scope() else None
         self.role = DELIVERY_PURPOSE.get()
         self.root, self.scope, self.medium = root, scope, medium
         self.subject = diag.new_ref()
@@ -30,6 +34,7 @@ class _DeliveryEvidence:
         self.attempts = []
         self.byte_size = None
         self.mentions = None
+        self.text = None
         self.delay_ms = None
         self.lock_wait_ns = None
 
@@ -61,10 +66,13 @@ class _DeliveryEvidence:
         self.attempts.append((proof, ticket, native, monotonic_ns(), pending))
 
     def finish(self, failed):
-        diag.emit("delivery.request", root=self.root, scope=self.scope, subject=self.subject,
+        diag.emit("delivery.request", root=self.root, scope=self.scope, subject=self.subject, parent=self.parent,
                   medium=self.medium, role=self.role, status="failed" if failed else "returned", stage=self.stage,
+                  link_ref=diag.ref(self.piece.operation) if self.piece else None,
+                  index=self.piece.ordinal if self.piece else None,
                   byte_size=self.byte_size, mentions=self.mentions, delay_ms=self.delay_ms,
-                  start_ns=self.started, duration_ns=monotonic_ns()-self.started, lock_wait_ns=self.lock_wait_ns)
+                  start_ns=self.started, duration_ns=monotonic_ns()-self.started, lock_wait_ns=self.lock_wait_ns,
+                  scene=(("提交内容", self.text),) if self.text else None)
         for ordinal, (proof, ticket, native, boundary, pending) in enumerate(self.attempts, 1):
             attempt = diag.ref(f"ledger:{self.scope}:{ticket}") if ticket else self.subject
             fields = dict(root=self.root, scope=self.scope, parent=self.subject, subject=attempt,
@@ -201,6 +209,7 @@ class ServiceFacade:
             raise ValueError("文本应为 1–1023 个 UTF-8 字节，且不能包含 NUL")
         if evidence is not None:
             evidence.byte_size, evidence.mentions = len(encoded), len(_mentions)
+            evidence.text = content
             evidence.stage = "session"
         with self._lock:
             if self._backend is None or not self._available:

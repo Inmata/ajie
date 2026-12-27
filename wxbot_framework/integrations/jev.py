@@ -181,9 +181,10 @@ class JevClient:
         from .reply_budget import model_request
         with model_request(timeout, kind="jev") as wait, model_call(
             urlsplit(self.base_url).hostname, payload.get("model", DEFAULT_MODEL),
-            format="jev", timeout_ms=None if wait is None else round(wait * 1000)
+            format="jev", request=payload, timeout_ms=None if wait is None else round(wait * 1000)
         ) as evidence:
-            return self._request(payload, wait, evidence)
+            evidence.output = self._request(payload, wait, evidence)
+            return evidence.output
 
     def _request(self, payload, timeout, evidence):
         deadline = None if timeout is None else time.monotonic() + timeout

@@ -14,7 +14,7 @@ class TraceSchemaCoverageTests(unittest.TestCase):
     def test_direct_producers_only_use_registered_shapes(self):
         failures = []
         total = 0
-        recognized = LABELS | REFS | SCALARS | {"root", "parent", "subject", "scope"}
+        recognized = LABELS | REFS | SCALARS | {"root", "parent", "subject", "scope", "scene"}
         for area in ("wxbot_framework", "plugins", "native"):
             for path in (ROOT / area).rglob("*.py"):
                 tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))

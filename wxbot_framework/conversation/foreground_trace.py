@@ -1,8 +1,8 @@
 """Local decision evidence for authorized foreground work.
 
-Do not pass prompts, free-form verdicts, tool results, model labels, message
-contents or unbounded mutable objects to the recorder. Source row identifiers
-are opaque within a run and may be compared only inside the same scope.
+Anonymous event fields never include message contents. Only the separate,
+opt-in encrypted scene can carry selected text. Source row identifiers are opaque
+within a run and may be compared only inside the same scope.
 """
 from contextlib import nullcontext
 from contextvars import ContextVar
@@ -10,7 +10,7 @@ from itertools import islice
 
 from .. import diagnostics as diag
 
-# Propagated only for the lifetime of one synchronous tool invocation.
+# Scoped to a synchronous tool call or a specific reply draft.
 ACTION = ContextVar("foreground_action", default=None)
 
 _ROUTES = {"近期点评": "recent", "人物详析": "profile", "定向查找": "fact",

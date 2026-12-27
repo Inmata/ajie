@@ -22,7 +22,7 @@ async function apply() {
   if (!preview.value || state.value.running || !await ask({
     title: '导入旧配置？',
     body: (props.hasDraft ? '导入成功后会放弃初次设置中未保存的修改。\n' : '') +
-      '会先备份当前实例，再按预览导入。来源有聊天库时会替换现有聊天、人物和记忆。导入后服务保持停止。\n' + path.value,
+      '会先备份当前实例，再按预览导入。来源有聊天库时会替换现有聊天、人物和记忆。回复追踪的原文、冻结样本、待办和微信实收记录会被清除，备份无法找回。导入后服务保持停止。\n' + path.value,
     ok: props.hasDraft ? '放弃修改并导入' : '确认导入', danger: true,
   })) return
   imported.value = await run('migrate', {path: path.value, preview: false,

@@ -23,7 +23,7 @@ public.evidence public.invoke public.project public.review public.selection repl
 reply.closed reply.fallback reply.interrupt reply.progress reply.recovered reply.recovery reply.research
 reply.saved reply.tail writer.attempt writer.begin writer.checked writer.citation writer.claim
 writer.completeness writer.draft writer.failed writer.message writer.memory_input writer.memory_item writer.numeric writer.part
-writer.rejection writer.review writer.selected writer.source writer.submission
+writer.rejection writer.review writer.selected writer.source writer.submission writer.delivery_plan writer.remaining writer.context
 image.consumed image.download image.download_start image.generate image.index image.pick
 image.plan_requested image.plan_selected image.plan_source image.pool image.quote image.receive
 image.role image.role_binding image.role_candidate image.saved image.scope image.selection image.visual

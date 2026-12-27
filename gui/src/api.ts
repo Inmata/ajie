@@ -59,6 +59,67 @@ export type Task = {
   model?: string
   issue?: string | null
   cancellable?: boolean
+  label?: TraceRecord['label']
+  todo?: TraceRecord['todo']
+  frozen_at?: string | null
+  question?: string
+  answer?: string
+}
+
+export type TraceRef = Pick<Task, 'room' | 'id'>
+export type WechatObservation = {
+  sent: string
+  first: string | null
+  complete: string | null
+  progress: string | null
+  precision: 'minute' | 'second' | 'millisecond'
+  no_answer: boolean
+}
+export type TraceRecord = {
+  frozen_at: string | null
+  version: string | null
+  label: 'good' | 'issue' | null
+  todo: 'open' | 'done' | null
+  note: string
+  observation: WechatObservation | null
+}
+export type TraceNode = {
+  id: string
+  wechat?: string
+  events: string[]
+  parents: string[]
+  lane: string
+  title: string
+  status: 'ok' | 'failed' | 'skipped' | 'cancelled' | 'pending' | 'unknown'
+  detail: string
+  at: string | null
+  start_ms: number | null
+  duration_ms: number | null
+  facts: {label: string; value: string}[]
+}
+export type TraceFlow = {
+  nodes: TraceNode[]
+  gaps: {start_ms: number; duration_ms: number}[]
+  markers: {kind: 'start' | 'progress' | 'first' | 'complete' | 'last'; title: string; at: string; ms: number; node: string}[]
+  elapsed_ms: number | null
+  first_ms: number | null
+  complete_ms: number | null
+  outcome: string
+  warnings: string[]
+}
+export type TraceScene = {
+  state: 'off' | 'missing' | 'hidden' | 'visible'
+  partial: boolean
+  items: {event: string; kind: string; title: string; sections: {label: string; value: string}[]}[]
+}
+export type TraceDetail = {
+  task: Task; flow: TraceFlow; scene: TraceScene; record: TraceRecord; incomplete: boolean; pending_write: boolean
+}
+export type TraceCatalog = {tasks: Task[]; next_before: number | null; notice: string; incomplete: boolean}
+export type TraceMark = 'freeze' | 'good' | 'issue' | 'todo' | 'done' | 'forget'
+export type TraceReplay = {
+  baseline: string; candidate: string; steps: {title: string; before: string | null; after: string | null}[]
+  limits: string[]
 }
 
 export type State = {
@@ -212,6 +273,13 @@ type Inputs = {
     {op: 'unbind' | Relation; id: number}
   )
   task: {id: string}
+  trace_catalog: {room?: string; before?: number; saved?: boolean; day?: string; reveal?: true}
+  trace_detail: TraceRef & {reveal?: true; show_note?: true}
+  trace_mark: TraceRef & {op: TraceMark; note?: string}
+  trace_observe: TraceRef & {observation: WechatObservation | null}
+  trace_replay: TraceRef
+  trace_evaluate: TraceRef
+  trace_export: TraceRef
   cancel: {id: string}
   avatar: {data: string}
   restore: {id: string}
@@ -232,6 +300,13 @@ type Outputs = {
   change_room_voice: RoomVoice
   people: {items: Person[]}
   task: TaskDetail
+  trace_catalog: TraceCatalog
+  trace_detail: TraceDetail
+  trace_mark: {message: string}
+  trace_observe: {message: string}
+  trace_replay: TraceReplay
+  trace_evaluate: {compared: number; changed: number; missing: number; incomplete: boolean}
+  trace_export: {path: string; message: string}
   media: {items: FileItem[]}
   migrate: {details: string[]; rollback?: string; song_folder?: string}
   export_diagnostics: {path: string}

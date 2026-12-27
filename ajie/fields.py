@@ -93,7 +93,12 @@ field("系统", "system.display_timezone", "显示时区", "Asia/Shanghai", path
 field("系统", "system.plugin_queue_size", "插件队列上限", 128, path="plugin_queue_size", low=1, high=10000)
 field("日志", "logs.level", "记录级别", "INFO", path="log_level", kind="select",
       options=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"], apply="live")
-field("日志", "logs.trace", "记录脱敏任务详情", True, help="需保存聊天记录且关闭每日清空。只记录耗时、阶段和结果。")
+field("日志", "logs.trace", "记录脱敏任务详情", True, apply="stop",
+      help="需保存聊天记录且关闭每日清空。记录耗时、阶段和结果。关闭将清除本机保存的现场、标注、待办和收件时间。")
+field("日志", "logs.trace_budget_mib", "任务详情空间预算（MiB）", 192, low=32, high=768, apply="stop",
+      help="含数据库、回滚及写入余量，按需占用。空间接近上限会提前轮换旧记录。原文与收藏另用最多 32 MiB 的数据库。")
+field("日志", "logs.capture_scene", "保存对话现场", False, apply="stop",
+      help="仅对启用持久记录和任务详情的群生效。原文、提示词与答复由当前 Windows 账号加密，随日志过期。关闭会清除原文和提示词，保留标注、待办和微信收件时间。关闭历史或任务详情会一并清除这些记录。")
 field("日志", "logs.retention_days", "本机日志保留天数", 14, low=1, high=180,
       help="保存时立即清理过期管理台日志。任务详情的保留期在服务重启后更新。")
 

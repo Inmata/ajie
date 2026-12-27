@@ -1,6 +1,7 @@
 """按当前账号的有效诊断授权汇总，界面只接收固定词表和数字。"""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime
 from hmac import compare_digest
 import json
@@ -13,9 +14,13 @@ from zoneinfo import ZoneInfo
 from ..storage.diagnostic_sqlite import diagnostic_reader
 from .policy import authorization, effective_grants, policy_tag
 from .reader import DB, query, read_key
+from .recorder import LIVE
 from .schema import LABELS as CODE_FIELDS, identifier, token, valid
 from .slots import read_slot
-from .task_evidence import ACK, PURPOSES, REASONS, TOKENS, TOOLS, add_usage, evidence, model_names, observed, timestamp
+from .task_evidence import (
+    ACK, ACK_EVENTS, FIRST_EVENTS, PURPOSES, REASONS, TOKENS, TOOLS, Submissions, add_usage,
+    evidence, model_names, observed, timestamp,
+)
 
 DASHBOARD_BUDGET = 0.4
 STAGES = {
@@ -57,16 +62,16 @@ DELIVERIES = {"answer": "replies", "progress": "progress", "status": "status", "
 FAILED = {"not_submitted", "timeout", "expired", "invalid_reply", "queue_expired", "model_error",
           "blocked", "interrupted", "deadline", "call_limit"}
 CANCELLED = {"cancelled", "operator_cancelled", "snapshot_expired", "superseded"}
-SUMMARY_EVENTS = ("ingress.received", "delivery.attempt", "delivery.confirmation", "delivery.request", "model.attempt", "front.exit", "front.stop",
+SUMMARY_EVENTS = (*FIRST_EVENTS, "model.attempt", "front.stop",
                   "reply.accept", "reply.closed", "reply.cancel", "image.start", "image.error",
                   "image.worker_end", "writer.failed", "background.hourly", "background.proactive")
 EVENT_FACTS = CODE_FIELDS | set(TOKENS) | {"usage_reported", "attempt", "ordinal", "count", "returned", "cached"}
 
 
-def allowed_events(directory, path, config, start, end):
+@contextmanager
+def authorized_dashboard(directory, path, config):
+    """共用一次只读授权和查询期限，不将未启用的群交给界面。"""
     database = directory / DB
-    if not database.is_file() or not config["logs"]["trace"]:
-        return [], False
     with read_slot() as acquired:
         if not acquired:
             raise TimeoutError
@@ -77,42 +82,69 @@ def allowed_events(directory, path, config, start, end):
         granted = effective_grants(key, authorization(key, path, deadline), database, deadline)
         rooms = {granted[ref][1]: room for room in config["groups"]
                  if (ref := token(key, "room", config["wechat_account"], room)) in granted}
-        if not rooms:
-            return [], False
-        result = []
-        pending = {}
+        live = LIVE.get(directory)
+        if live:
+            rooms = {k: v for k, v in rooms.items() if k not in live.revoked}
         with diagnostic_reader(database) as db:
             db.execute("BEGIN")
             tag = db.execute("SELECT tag FROM policy WHERE id=1").fetchone()
             if not tag or not compare_digest(expected, tag[0]):
                 raise PermissionError
             db.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
-            incomplete = any(
-                uncertain or pruned or any(gap["scope"] in rooms for gap in json.loads(gaps))
-                for uncertain, pruned, gaps in db.execute(
-                    "SELECT coverage_unknown, pruned, gaps FROM runs WHERE started_ns<=? AND updated_ns>=?",
-                    (end, start)))
-            marks = ",".join("?" for _ in SUMMARY_EVENTS)
-            for row in db.execute(f"""SELECT occurred_ns,monotonic_ns,root,kind,scope,fields,subject FROM events
-                    WHERE occurred_ns BETWEEN ? AND ? AND expires_ns>? AND kind IN ({marks})
-                    AND scope NOT IN (SELECT scope FROM retired) ORDER BY occurred_ns,position""",
-                                  (start, end, end, *SUMMARY_EVENTS)):
-                occurred, mono, root, kind, scope, fields, subject = row
-                if scope not in rooms:
-                    continue
-                info = json.loads(fields)
-                if valid(kind, (root, None, None, scope), info):
-                    if kind == "model.attempt":
-                        info["requested"] = names.get(info.get("model_ref"))
-                        info["actual_model"] = names.get(info.get("actual_model_ref"))
-                    if kind == "delivery.attempt" and info.get("status") == "confirmation_pending":
-                        pending[root, subject] = len(result)
-                    elif kind == "delivery.confirmation":
-                        slot = pending.pop((root, subject), None)
-                        if slot is not None:
-                            result[slot] = None
-                    result.append((occurred, mono, root, kind, rooms[scope], info))
-        return [row for row in result if row is not None], incomplete
+            yield db, rooms, names
+            if live and rooms.keys() & live.revoked:
+                raise PermissionError
+
+
+def summary_rows(records, rooms, names, first_requests=None):
+    result, pending, delivery = [], {}, {}
+    for occurred, mono, root, kind, scope, fields, subject, parent, run, event in records:
+        if scope not in rooms:
+            continue
+        info = fields.copy() if type(fields) is dict else json.loads(fields)
+        if not valid(kind, (root, None, None, scope), info):
+            continue
+        if kind == "model.attempt":
+            info["requested"] = names.get(info.get("model_ref"))
+            info["actual_model"] = names.get(info.get("actual_model_ref"))
+        if kind in FIRST_EVENTS:
+            delivery.setdefault((scope, root), []).append(dict(kind=kind, event_id=event, subject=subject,
+                parent=parent, run=run, monotonic_ns=mono, fields=info))
+        if kind == "delivery.attempt" and info.get("status") == "confirmation_pending":
+            pending[root, subject] = len(result)
+        elif kind == "delivery.confirmation":
+            slot = pending.pop((root, subject), None)
+            if slot is not None:
+                result[slot] = None
+        result.append((occurred, mono, root, kind, rooms[scope], info))
+    for (scope, root), rows in delivery.items():
+        if len(rows) == 1:
+            continue
+        paired = Submissions(rows)
+        if first_requests is not None:
+            first_requests[rooms[scope], root] = paired.first_answer_request()
+        for row in paired.answers:
+            row["fields"]["first_boundary_ns"] = paired.first["fields"]["boundary_ns"] if paired.first else None
+    return [row for row in result if row is not None]
+
+
+def allowed_events(directory, path, config, start, end):
+    if not (directory / DB).is_file() or not config["logs"]["trace"]:
+        return [], False
+    with authorized_dashboard(directory, path, config) as (db, rooms, names):
+        if not rooms:
+            return [], False
+        incomplete = any(
+            uncertain or pruned or any(gap["scope"] in rooms for gap in json.loads(gaps))
+            for uncertain, pruned, gaps in db.execute(
+                "SELECT coverage_unknown, pruned, gaps FROM runs WHERE started_ns<=? AND updated_ns>=?",
+                (end, start)))
+        marks = ",".join("?" * len(SUMMARY_EVENTS))
+        records = db.execute(f"""SELECT occurred_ns,monotonic_ns,root,kind,scope,fields,subject,parent,run,event_id FROM events
+                WHERE occurred_ns BETWEEN ? AND ? AND expires_ns>? AND kind IN ({marks})
+                AND scope NOT IN (SELECT scope FROM retired) ORDER BY occurred_ns,position""",
+                             (start, end, end, *SUMMARY_EVENTS))
+        return summary_rows(records, rooms, names), incomplete
 
 
 def _windows(now):
@@ -147,7 +179,7 @@ def _delivery(item, fields, today, metrics, bucket):
     if "first" not in item:
         item["proof"] = LABELS[result]
         # 旧回执可能没有提交时钟。仍然保留配对，后续分段不可替代首答。
-        boundary = fields.get("boundary_ns")
+        boundary = fields.get("first_boundary_ns", fields.get("boundary_ns"))
         item["first"] = ((boundary - item["mono"]) / 1e6 if item.get("ingress")
                          and type(boundary) is int and boundary >= item["mono"] else None)
 
@@ -155,6 +187,8 @@ def _delivery(item, fields, today, metrics, bucket):
 def _advance(item, kind, fields):
     reason = fields.get("reason")
     if kind == "delivery.request" and (fields.get("status") != "failed" or fields.get("role") != "answer"):
+        return
+    if item["status"] == "cancelled":
         return
     if kind == "reply.cancel" or reason in CANCELLED:
         status = "cancelled"
@@ -214,7 +248,7 @@ def summarize(rows, config, now, cancellable=()):
                 add_usage(metrics["usage"], f)
                 if any(observed(f, key) is None for key in ("input_tokens", "output_tokens")):
                     metrics["usage_missing"] += 1
-        if kind in {"delivery.attempt", "delivery.confirmation"}:
+        if kind in ACK_EVENTS:
             _delivery(item, f, today, metrics, bucket)
         else:
             _advance(item, kind, f)
@@ -300,6 +334,12 @@ def task_detail(store, data, task):
         raise ValueError("任务不存在、已过期或所属群已停用")
     rows = page["rows"]
     names = model_names(read_key(store.path.parent / ".runtime/local-trace"), data)
+    return {"task": task, "events": event_details(rows, zone), "truncated": page["truncated"],
+            "incomplete": page["status"] == "partial", "pending_write": page["status"] == "pending_write",
+            **evidence(rows, names, zone)}
+
+
+def event_details(rows, zone):
     events = []
     for row in rows:
         f, kind = row["fields"], row["kind"]
@@ -316,6 +356,4 @@ def task_detail(store, data, task):
         if observed(f, "lock_wait_ns") is not None:
             event["lock_wait_ms"] = round(f["lock_wait_ns"] / 1e6)
         events.append(event)
-    return {"task": task, "events": events, "truncated": page["truncated"],
-            "incomplete": page["status"] == "partial", "pending_write": page["status"] == "pending_write",
-            **evidence(rows, names, zone)}
+    return events

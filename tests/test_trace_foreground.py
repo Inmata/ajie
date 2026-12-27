@@ -111,6 +111,63 @@ class ForegroundTrace(unittest.TestCase):
         for sensitive in ("博物馆", web.OPEN, web.ROOM, web.A, "7803400000"):
             self.assertNotIn(sensitive, data)
 
+
+    def test_trace01_cancel_one_parallel_lookup_preserves_the_other_and_its_receipt(self):
+        from datetime import datetime, timezone
+        from threading import Event
+
+        from wxbot_framework.conversation.slow_replies import SlowReplies
+        from wxbot_framework.diagnostics.dashboard import SUMMARY_EVENTS, summarize, summary_rows
+        from wxbot_framework.diagnostics.reply_flow import build_flow
+
+        h = self.replay()
+        slow = h.f.plugin._slow = SlowReplies(h.f.ctx.logger)
+        self.addCleanup(slow.close)
+        h.model.public_topics = ("甲展馆", "乙展馆")
+        h.model.topics = ((web.OPEN, web.OPEN),)
+        blocked, release, answered = Event(), Event(), Event()
+
+        def lookup(query):
+            if "甲展馆" in query:
+                blocked.set()
+                release.wait(8)
+            return web.OPEN
+
+        h.web.answer = lookup
+        h.on_send = lambda _: answered.set() if h.purpose.get() == "answer" else None
+        try:
+            h.say("查一下甲展馆周五开放的官方公告。", sender="wxid_search_first", wait=False)
+            self.assertTrue(blocked.wait(3))
+            cancelled, = h.f.plugin.cancellable_tasks()
+            h.say("查一下乙展馆周五开放的官方公告。", sender="wxid_search_second", wait=False)
+            self.assertTrue(answered.wait(3))
+            self.assertTrue(h.f.plugin.cancel_task(cancelled))
+        finally:
+            release.set()
+        h.flush()
+        data = self.events()
+        roots = {r["root"] for r in data if r["kind"] == "reply.accept"}
+        self.assertIn(cancelled, roots)
+        completed, = roots - {cancelled}
+        tasks = {root: [r for r in data if r["root"] == root] for root in roots}
+        flows = {root: build_flow(events, {}, timezone.utc) for root, events in tasks.items()}
+        self.assertIn("管理员取消", flows[cancelled]["outcome"])
+        self.assertNotIn("正文提交失败", flows[cancelled]["outcome"])
+        self.assertIsNone(flows[cancelled]["first_ms"])
+        self.assertIsNotNone(flows[completed]["complete_ms"])
+        self.assertTrue(any(m["kind"] == "progress" for m in flows[cancelled]["markers"]))
+        self.assertEqual(sum(m["kind"] == "first" for m in flows[completed]["markers"]), 1)
+        for root, query in zip((cancelled, completed), h.web.queries, strict=True):
+            record, = [r for r in tasks[root] if r["kind"] == "public.invoke"]
+            self.assertEqual(record["fields"]["target_ref"], diag.ref(f"public:{record['scope']}:{query}"))
+            self.assertNotIn(query, json.dumps(flows[root], ensure_ascii=False))
+        subset = ((r["occurred_ns"], r["monotonic_ns"], r["root"], r["kind"], r["scope"], r["fields"],
+                   r["subject"], r["parent"], r["run"], r["event_id"]) for r in data if r["kind"] in SUMMARY_EVENTS)
+        summary = summary_rows(subset, {r["scope"]: web.ROOM for r in data}, {})
+        _, recent = summarize(summary, {"group_names": {}}, datetime.now(timezone.utc))
+        status = {row["id"]: row["status"] for row in recent}
+        self.assertEqual((status[cancelled], status[completed]), ("cancelled", "success"))
+
     def test_web_veto_overrides_model(self):
         h = self.replay()
         h.public_turn("量子计算比特", "不应启动")

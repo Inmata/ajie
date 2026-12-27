@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronRight, CircleStop, RefreshCw } from '@lucide/vue'
+import { ChevronRight, CircleStop, RefreshCw, Route } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { useConsole, useResult } from '../console'
 import { duration, stamp, taskLabels, taskRoomName } from '../format'
@@ -9,7 +9,7 @@ import Empty from './Empty.vue'
 import TaskEvidence from './TaskEvidence.vue'
 
 defineProps<{items: Task[]; compact?: boolean}>()
-const {state, post, ask, pending, run} = useConsole()
+const {state, post, ask, pending, run, openTrace} = useConsole()
 const {result, busy, error, load} = useResult<TaskDetail>()
 const selected = ref('')
 const allSteps = ref(false)
@@ -39,7 +39,8 @@ async function cancel() {
 
 <template>
   <div v-if="items.length" class="tasks divided" :class="{compact}">
-    <button v-for="task in items" :key="task.id" class="task-row" @click="open(task.id)">
+    <div v-for="task in items" :key="task.id" class="task-entry row">
+      <button class="task-row" @click="open(task.id)">
       <span class="task-main">
         <strong class="ellipsis" :title="task.summary">{{ task.summary || task.stage }}</strong>
         <small v-if="task.issue" class="negative ellipsis" :title="task.issue">{{ task.issue }}</small>
@@ -49,7 +50,10 @@ async function cancel() {
       <span class="mark" :class="task.status">{{ taskLabels[task.status] }}</span>
       <span v-if="!compact || task.first_answer_ms !== task.duration_ms" class="task-time muted" title="任务总时长">{{ duration(task.duration_ms) }}</span>
       <ChevronRight/>
-    </button>
+      </button>
+      <button v-if="task.room" class="link task-trace" :aria-label="'追踪回复 ' + task.id"
+        :title="'追踪回复 ' + task.id" @click="openTrace(task)"><Route/><span>追踪</span></button>
+    </div>
   </div>
   <Empty v-else title="暂时没有任务" :hint="compact ? '有群友艾特我后，可以在这里看进度和首答耗时。' : '可以换个筛选条件，或在系统设置中检查任务记录。'"/>
   <Sheet v-if="selected" wide title="任务详情" @close="open('')">
@@ -92,6 +96,7 @@ async function cancel() {
     </template>
     <p v-else-if="busy" role="status">正在读取任务…</p>
     <template #actions>
+      <button v-if="result?.task.room" class="push-left" @click="openTrace(result.task)"><Route/>回复追踪</button>
       <button class="quiet" :disabled="busy" @click="open(selected)"><RefreshCw :class="{spin: busy}"/>刷新</button>
       <button v-if="result?.task.cancellable && result.task.status === 'running'"
         class="danger" :disabled="pending.has('cancel')" @click="cancel"><CircleStop/>取消任务</button>

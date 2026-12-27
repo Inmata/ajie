@@ -36,6 +36,15 @@ SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM retired WHERE s
 """
 
 
+# 回滚日志和文件系统余量与数据库共用预算，配置页面和写入端遵守同一个上限。
+_FILES = 3
+_OVERHEAD = 16384
+
+
+def minimum_mib(database):
+    return (_FILES * database.stat().st_size + _OVERHEAD + 1024**2 - 1) // 1024**2
+
+
 class Store:
     def __init__(self, owner):
         self.owner = owner
@@ -48,7 +57,7 @@ class Store:
             db.execute("PRAGMA cache_size=-512")
             # Allow for rollback journal, header, key file and filesystem slack.
             page = db.execute("PRAGMA page_size").fetchone()[0]
-            self.pages = (owner.max_bytes - 16384) // (3 * page)
+            self.pages = (owner.max_bytes - _OVERHEAD) // (_FILES * page)
             if db.execute(f"PRAGMA max_page_count={self.pages}").fetchone()[0] > self.pages:
                 raise sqlite3.OperationalError("existing store exceeds cap")
             with db:

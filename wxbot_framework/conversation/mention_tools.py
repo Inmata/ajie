@@ -354,7 +354,8 @@ class MentionTools:
                 if projection:
                     diag.emit("public.invoke", parent=projection, subject=diag.new_ref(), edge="consumes",
                               link_ref=getattr(public, "trace_ref", None), limit=max_chars,
-                              target_ref=trace.public_ref(external) if public is not None else None)
+                              target_ref=trace.public_ref(external) if public is not None else None,
+                              scene=(("实际搜索词", external),))
                 if handles_notice:
                     return client.search(external, max_chars=max_chars, timeout=timeout, on_request=public.running)
                 return client.search(external, max_chars=max_chars, timeout=timeout)
@@ -364,7 +365,8 @@ class MentionTools:
         if projection:
             state = ("result" if result.ok else "empty" if result.note == "工具没有返回内容" else
                      "timeout" if "超时" in result.note else "failed")
-            diag.emit("public.close", subject=projection, state=state, chars=len(result.text))
+            diag.emit("public.close", subject=projection, state=state, chars=len(result.text),
+                      scene=(("搜索结果", result.text),))
         if public is not None:
             public.observe(query, result)
             public.remember(external, result)

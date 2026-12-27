@@ -510,7 +510,7 @@ class MagpieTools:
             return self._bounded(self._vision.call("analyze_image", arguments, timeout=timeout), limit)
         ref = diag.new_ref()
         start = time.monotonic_ns()
-        diag.emit("vision.attempt", subject=ref, start_ns=start, status="started")
+        diag.emit("vision.attempt", subject=ref, start_ns=start, status="started", scene=(("看图要求", prompt),))
         try:
             result = self._bounded(self._vision.call("analyze_image", arguments, timeout=timeout), limit)
         except Exception as error:
@@ -522,7 +522,7 @@ class MagpieTools:
                       status="failed", reason=reason)
             raise
         diag.emit("vision.attempt", subject=ref, start_ns=start, duration_ns=time.monotonic_ns() - start,
-                  status="result" if result.text.strip() else "empty")
+                  status="result" if result.text.strip() else "empty", scene=(("识图结果", result.text),))
         return result
 
     def search(self, query, *, max_chars=None, timeout=None, on_request=None):

@@ -99,6 +99,14 @@ export function useDraft(
 
   async function prepare() {
     if (conflict.value || requiresStop.value || !validation.value.valid) return
+    const changes = validation.value.changes
+    const revoke = changes['logs.trace'] === false || changes['members.history_enabled'] === false || changes['members.daily_clear'] === true
+    if ((revoke || changes['logs.capture_scene'] === false) && !await ask({
+      title: revoke ? '清除本机追踪资料？' : '关闭保存对话现场？',
+      body: revoke ? '保存后会清除本机已记录的对话现场、收藏、待办和微信收件记录，无法恢复。'
+        : '保存后会清除对话现场和冻结样本中的聊天原文、提示词和答复，保留标注、待办和微信收件时间。',
+      ok: '关闭并清除', danger: true,
+    })) return
     const cleared = changed.value.filter(f => f.type === 'secret' && values.value[f.key] === null)
     if (cleared.length && !await ask({
       title: '清除已保存的密钥？',

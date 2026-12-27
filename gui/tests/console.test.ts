@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import App from '../src/App.vue'
-import type { Action, LiveState, State, Values } from '../src/api'
+import type { Action, LiveState, State, Values, WechatObservation } from '../src/api'
+import { replay, traceDetail, withScene } from './traceFixture'
 import { fixtureTime, makeState, otherId, roomId, taskId } from './fixture'
 import { exportProgress, readPacket, readProgress, type Progress, type Review } from '../src/review'
 
 let app: ReturnType<typeof createApp>
+let mounted = false
 let state: State
 let respond: (data: Values) => unknown
 let live: (url: string) => LiveState | Promise<LiveState>
@@ -45,7 +47,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  app.unmount()
+  if (mounted) app.unmount()
+  mounted = false
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -56,6 +59,7 @@ async function settle(ms = 0) {
 }
 async function mount() {
   app.mount('#app')
+  mounted = true
   await settle()
 }
 function element<T extends HTMLElement = HTMLElement>(selector: string): T {
@@ -518,6 +522,24 @@ it('群详情区分继承和覆盖，清除设置只更新当前群', async () =
     {action: 'change_room_voice', room: roomId, voice: '炫神'},
     {action: 'change_room_voice', room: roomId, voice: null},
   ])
+})
+
+it('已留历史的群聊停用前说明会清掉的追踪资料，取消时保持启用', async () => {
+  state.config['logs.trace'] = true
+  state.config['members.history_enabled'] = true
+  await mount()
+  await click('群与成员')
+  const selector = '[aria-label="启用测试一群"]'
+  element(selector).click()
+  await settle()
+  expect(element('dialog').textContent).toContain('回复追踪现场、收藏、待办和微信收件记录')
+  await click('取消', 'dialog')
+  expect(calls('save')).toHaveLength(0)
+  element(selector).click()
+  await settle()
+  await click('停用并清除', 'dialog')
+  expect(calls('save')).toHaveLength(1)
+  expect(calls('save')[0]?.groups).toContainEqual(expect.objectContaining({id: roomId, enabled: false}))
 })
 
 it('群音色未保存时，切页、切群和停用当前群都能取消并保留选择', async () => {
@@ -1413,4 +1435,609 @@ it('任务按实际回执分段，缺失用量和缓存命中为零分开显示'
   expect(sheet()).not.toContain('次要步骤')
   await click('查看全部 2 步')
   expect(sheet()).toContain('次要步骤')
+})
+
+it('从首页和任务列表直达同一条追踪，流程、耗时和原文现场互查', async () => {
+  const detail = traceDetail()
+  detail.pending_write = detail.incomplete = true
+  detail.flow.warnings = ['合成证据缺口']
+  respond = body => body.reveal ? withScene(detail) : detail
+  await mount()
+  await click('追踪回复 ' + taskId)
+  expect(calls('trace_catalog')).toHaveLength(0)
+  expect(calls('trace_detail')).toEqual([{action: 'trace_detail', id: taskId, room: roomId}])
+  expect(page()).toContain('合成证据缺口')
+  expect(page()).toContain('正在写入')
+  expect(page()).toContain('未登记')
+  expect(page()).toContain('1.8 秒')
+  expect(document.querySelectorAll('.routes path.route')).toHaveLength(4)
+  const selected = () => element('.diagram .node[aria-pressed=true]')
+  selected().dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true}))
+  await settle()
+  expect(selected().textContent).toContain('生成正文')
+  expect(document.activeElement).toBe(selected())
+  expect(element('.inspector').textContent).toContain('输入词元120')
+  await click('耗时瀑布')
+  expect(selected().textContent).toContain('生成正文')
+  expect(page()).toContain('未定位 200 毫秒')
+  expect(page()).toContain('起点未知')
+  const bars = Array.from(document.querySelectorAll<HTMLElement>('.track .interval'))
+  expect(bars.map(bar => [bar.style.left, bar.style.width])).toEqual([
+    ['0%', '0%'], ['10%', '50%'], ['30%', '60%'], ['90%', '10%'],
+  ])
+  expect(element('.track .gap').style.width).toBe('10%')
+  await click('对话现场')
+  expect(calls('trace_detail')).toHaveLength(1)
+  expect(page()).not.toContain('合成模型原文')
+  await click('查看本机原文')
+  expect(calls('trace_detail').at(-1)).toEqual({action: 'trace_detail', id: taskId, room: roomId, reveal: true})
+  expect(page()).toContain('合成模型原文')
+  expect(page()).not.toContain('合成提问原文')
+  expect(page()).toContain('只保留了部分现场')
+  await click('全部现场 2')
+  await click('定位流程')
+  expect(selected().textContent).toContain('收到艾特')
+  expect(page()).not.toContain('合成提问原文')
+  await click('对话现场')
+  expect(page()).not.toContain('合成模型原文')
+  await click('任务与诊断')
+  await click('追踪回复 ' + taskId)
+  expect(calls('trace_detail').at(-1)).toEqual({action: 'trace_detail', id: taskId, room: roomId})
+  expect(calls('task')).toHaveLength(0)
+})
+
+it('按群翻看跨日目录，切换已保存和分类时舍弃在途的旧目录', async () => {
+  const detail = traceDetail()
+  const today = {...detail.task, summary: '不进追踪目录的原文'}
+  const yesterday = {...today, id: 'earlier', time: '2025-12-31T23:59:59+08:00'}
+  const catalog = {notice: '', incomplete: false, tasks: [today], next_before: 42}
+  let finish!: (result: unknown) => void
+  respond = data => {
+    if (data.action === 'trace_detail') return {...detail, task: yesterday}
+    if (data.saved) return {...catalog, tasks: [{...today, label: 'good'}, {...yesterday, todo: 'open'}], next_before: null}
+    if (data.room === otherId) return new Promise(resolve => { finish = resolve })
+    if (data.before) return {...catalog, tasks: [yesterday], next_before: null, incomplete: true}
+    return catalog
+  }
+  await mount()
+  await click('回复追踪')
+  expect(page()).not.toContain(today.summary)
+  await enter('[aria-label="追踪所在群"]', roomId)
+  await click('加载更早的回复')
+  expect(calls('trace_catalog').at(-1)).toEqual({action: 'trace_catalog', room: roomId, saved: false, before: 42})
+  expect(page()).toContain('2025-12-31')
+  expect(page()).toContain('2026-01-01')
+  expect(page()).toContain('暂时无法读取')
+  await enter('[aria-label="追踪所在群"]', otherId)
+  await click('已保存')
+  finish({...catalog, tasks: [{...today, id: '旧目录不能覆盖'}]})
+  await settle()
+  expect(page()).not.toContain('旧目录不能覆盖')
+  expect(calls('trace_catalog').at(-1)).toEqual({action: 'trace_catalog', room: otherId, saved: true})
+  await enter('[aria-label="保存分类"]', 'open')
+  expect(document.querySelectorAll('.trace-day .entry')).toHaveLength(1)
+  element('.trace-day .entry').click()
+  await settle()
+  expect(calls('trace_detail')).toEqual([{action: 'trace_detail', id: 'earlier', room: roomId}])
+})
+
+it('微信登记保留时区、精度、跨日和同刻，未收到正文时首答和收齐留空', async () => {
+  const detail = traceDetail()
+  respond = data => {
+    if (data.action === 'trace_observe') {
+      detail.record.observation = data.observation as WechatObservation | null
+      return {message: '已更新微信记录'}
+    }
+    return detail
+  }
+  await mount()
+  await click('追踪回复 ' + taskId)
+  await click('登记微信时间')
+  await enter('[aria-label="记录精度"]', 'millisecond')
+  await enter('[aria-label="统一时区"]', '-05:00')
+  await enter('[name=sent]', '2026-01-01T23:59:59.750')
+  await enter('[name=progress]', '2026-01-02T00:00:00.002')
+  await enter('[name=first]', '2026-01-01T00:00:00.600')
+  await click('保存微信记录')
+  expect(calls('trace_observe')).toHaveLength(0)
+  expect(page()).toContain('先后顺序')
+  await enter('[name=first]', '2026-01-02T00:00:00.600')
+  await enter('[name=complete]', '2026-01-02T00:00:00.600')
+  await click('保存微信记录')
+  expect(calls('trace_observe')).toEqual([{action: 'trace_observe', id: taskId, room: roomId, observation: {
+    sent: '2026-01-01T23:59:59.750-05:00', progress: '2026-01-02T00:00:00.002-05:00',
+    first: '2026-01-02T00:00:00.600-05:00', complete: '2026-01-02T00:00:00.600-05:00',
+    precision: 'millisecond', no_answer: false,
+  }}])
+  expect(page()).toContain('850 毫秒')
+  expect(page()).toContain('1.8 秒')
+  await click('定位微信实收首答')
+  expect(element('.node[aria-pressed=true]').textContent).toContain('微信收到首答')
+  expect(element('.inspector').textContent).toContain('UTC-05:00')
+  expect(element('.inspector').textContent).toContain('850 毫秒')
+  await click('耗时瀑布')
+  expect(element('.node[aria-pressed=true] .wechat-time').textContent).toContain('00:00:00.600')
+  expect(document.querySelector('.node[aria-pressed=true] .interval')).toBeNull()
+  await click('定位后台首答确认')
+  expect(element('.node[aria-pressed=true]').textContent).not.toContain('发起人微信')
+  await click('修改记录')
+  element('[name=no_answer]').click()
+  await settle()
+  expect(document.querySelector('[name=first]')).toBeNull()
+  await click('保存微信记录')
+  expect(calls('trace_observe').at(-1)?.observation).toMatchObject({first: null, complete: null, no_answer: true})
+  expect(page()).toContain('未收到正文')
+  expect(page()).toContain('微信未收到正文')
+  expect(page()).not.toContain('微信收齐正文')
+  await click('修改记录')
+  await click('清除微信记录')
+  await click('清除记录')
+  expect(calls('trace_observe').at(-1)?.observation).toBeNull()
+  expect(page()).toContain('未登记')
+})
+
+it('不让待返回的原文跨任务或权限失效后重新出现，也不写入浏览器存储', async () => {
+  const detail = traceDetail()
+  let finish!: (result: unknown) => void
+  respond = body => {
+    if (body.action === 'trace_catalog') return {tasks: [{...detail.task, id: 'newer'}], next_before: null, notice: '', incomplete: false}
+    if (body.reveal) return new Promise(resolve => { finish = resolve })
+    return {...detail, task: {...detail.task, id: body.id}}
+  }
+  await mount()
+  await click('追踪回复 ' + taskId)
+  await click('对话现场')
+  await click('查看本机原文')
+  await click('返回回复目录')
+  element('.trace-day .entry').click()
+  await settle()
+  await click('对话现场')
+  finish(withScene(detail))
+  await settle()
+  expect(page()).not.toContain('合成提问原文')
+  await click('查看本机原文')
+  finish(withScene(detail))
+  await settle()
+  expect(page()).toContain('合成提问原文')
+  expect(localStorage.length).toBe(0)
+  expect(sessionStorage.length).toBe(1)
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  try {
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(page()).not.toContain('合成提问原文')
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(page()).toContain('查看本机原文')
+  } finally {
+    hidden.mockRestore()
+  }
+  await click('查看本机原文')
+  finish(withScene(detail))
+  await settle()
+  expect(page()).toContain('合成提问原文')
+  state.config['members.daily_clear'] = true
+  state.profile++
+  await settle(5000)
+  expect(page()).not.toContain('合成提问原文')
+  expect(page()).toContain('全部回复')
+  expect(calls('trace_detail')).toHaveLength(5)
+})
+
+it('一键标注，回放区分同版号，待办只按需解密，导出单条脱敏诊断', async () => {
+  const detail = traceDetail()
+  let note = ''
+  respond = data => {
+    if (data.action === 'trace_mark') {
+      if (data.op === 'good' || data.op === 'issue' || data.op === 'freeze') {
+        detail.record.frozen_at = fixtureTime
+        detail.record.version = '0.1'
+        if (data.op !== 'freeze') detail.record.label = data.op
+      }
+      if (data.op === 'todo') {
+        if (typeof data.note === 'string') note = data.note
+        detail.record.todo = 'open'
+      }
+      if (data.op === 'done') detail.record.todo = 'done'
+      if (data.op === 'forget') detail.record = traceDetail().record
+      return {message: '保存成功'}
+    }
+    if (data.action === 'trace_replay') return replay
+    if (data.action === 'trace_export') return {message: '已导出', path: 'D:\\合成脱敏诊断.zip'}
+    if (data.show_note) return {...detail, record: {...detail.record, note}}
+    return detail
+  }
+  await mount()
+  await click('追踪回复 ' + taskId)
+  expect(button('隔离回放').disabled).toBe(true)
+  await click('冻结')
+  expect(calls('trace_mark')).toEqual([{action: 'trace_mark', id: taskId, room: roomId, op: 'freeze'}])
+  expect(button('隔离回放').disabled).toBe(false)
+  await click('优秀')
+  expect(calls('trace_mark').at(-1)).toEqual({action: 'trace_mark', id: taskId, room: roomId, op: 'good'})
+  expect(page()).toContain('已冻结于')
+  await click('问题')
+  expect(page()).toContain('已标问题')
+  await click('隔离回放')
+  expect(calls('trace_replay')).toEqual([{action: 'trace_replay', id: taskId, room: roomId}])
+  for (const text of ['冻结时 0.1', '当前 0.1', '仅核对已记录的步骤', '合成冻结原文', '合成回放原文',
+    '5 项对照，1 项有差异', '仅冻结记录', '仅回放结果', '缺少两侧记录'])
+    expect(page()).toContain(text)
+  await click('关闭对比')
+  expect(page()).not.toContain('合成回放原文')
+  await click('添加待办')
+  await enter('#trace-note', '合成私密备注')
+  await click('保存待办')
+  expect(calls('trace_mark').at(-1)).toMatchObject({op: 'todo', note: '合成私密备注'})
+  expect(calls('trace_detail').some(d => d.reveal)).toBe(false)
+  await click('完成待办')
+  await click('重开待办')
+  expect(calls('trace_mark').at(-1)).toEqual({action: 'trace_mark', id: taskId, room: roomId, op: 'todo'})
+  await click('查看 / 编辑备注')
+  expect(calls('trace_detail').at(-1)).toEqual({action: 'trace_detail', id: taskId, room: roomId, show_note: true})
+  expect(element<HTMLTextAreaElement>('#trace-note').value).toBe('合成私密备注')
+  expect(page()).not.toContain('合成提问原文')
+  await click('取消')
+  await click('脱敏导出')
+  expect(calls('trace_export')).toEqual([{action: 'trace_export', id: taskId, room: roomId}])
+  const exported = element<HTMLDetailsElement>('details.exported')
+  expect(exported.open).toBe(false)
+  element('details.exported summary').click()
+  expect(exported.open).toBe(true)
+  expect(exported.textContent).toContain('合成脱敏诊断.zip')
+  await click('清除保存记录')
+  expect(page()).toContain('微信收件记录和待办')
+  await click('清除保存记录', 'dialog')
+  expect(calls('trace_mark').at(-1)?.op).toBe('forget')
+  expect(page()).not.toContain('已标问题')
+  expect(button('隔离回放').disabled).toBe(true)
+})
+
+it('日志设置展示现场开关说明，关闭前说明清理范围并允许取消', async () => {
+  state.fields.push({key: 'logs.capture_scene', group: '日志', type: 'bool', label: '保存对话现场', apply: 'stop',
+    help: '原文由当前 Windows 账号加密，随日志过期。'})
+  state.config['logs.capture_scene'] = true
+  respond = () => ({tasks: [], next_before: null, notice: '', incomplete: false})
+  await mount()
+  await click('回复追踪')
+  await click('记录设置')
+  expect(page()).toContain('随日志过期')
+  element('[name="logs.capture_scene"]').click()
+  await settle()
+  element<HTMLFormElement>('.form-area').requestSubmit()
+  await settle()
+  expect(page()).toContain('保留标注、待办和微信收件时间')
+  await click('取消')
+  expect(calls('save')).toHaveLength(0)
+  element<HTMLFormElement>('.form-area').requestSubmit()
+  await settle()
+  await click('关闭并清除')
+  expect(calls('save')).toEqual([{action: 'save', revision: 'r1', changes: {'logs.capture_scene': false}}])
+})
+
+it('未定位耗时用小字展示，零耗时保留，缺记录的步骤和场景给出可用路径', async () => {
+  const detail = traceDetail()
+  detail.flow.nodes = []
+  detail.flow.warnings = ['有 200 毫秒未定位']
+  detail.flow.first_ms = 0
+  detail.flow.complete_ms = null
+  detail.flow.markers = []
+  detail.scene.state = 'off'
+  respond = () => detail
+  await mount()
+  await click('追踪回复 ' + taskId)
+  expect(page()).toContain('这条回复没有记录处理步骤')
+  expect(element('.backend').textContent).toContain('0 毫秒')
+  expect(document.querySelector('.warning')).toBeNull()
+  expect(element('.view-strip').textContent).toContain('未定位 200 毫秒')
+  await click('收起概览')
+  expect(element('.compact-clock').textContent).toContain('0 毫秒')
+  await click('耗时瀑布')
+  expect(page()).toContain('未定位的 1 段时间')
+  await click('对话现场')
+  expect(page()).toContain('没有开启现场记录')
+  expect(calls('trace_detail')).toHaveLength(1)
+  await click('展开概览')
+  await click('刷新详情')
+  expect(calls('trace_detail').at(-1)).not.toHaveProperty('reveal')
+})
+
+it('分钟精度的同刻记录不显示虚假的零毫秒，更换精度时移除低位时间', async () => {
+  const detail = traceDetail()
+  detail.record.observation = {
+    sent: '2026-01-01T12:00+08:00', first: '2026-01-01T12:00+08:00', progress: null,
+    complete: null, precision: 'minute', no_answer: false,
+  }
+  respond = data => data.action === 'trace_observe' ? {message: '已更新'} : detail
+  await mount()
+  await click('追踪回复 ' + taskId)
+  expect(element('.clock-row').textContent).toContain('同一分钟')
+  expect(element('.clock-row').textContent).not.toContain('0 毫秒')
+  await click('修改记录')
+  await enter('[aria-label="统一时区"]', '+16:00')
+  await click('保存微信记录')
+  expect(calls('trace_observe')).toHaveLength(0)
+  expect(page()).toContain('时区的偏移量')
+  await enter('[aria-label="统一时区"]', '+08:00')
+  await enter('[aria-label="记录精度"]', 'millisecond')
+  await enter('[name=first]', '2026-01-01T12:00:36.250')
+  await enter('[aria-label="记录精度"]', 'second')
+  await click('保存微信记录')
+  expect(calls('trace_observe').at(-1)?.observation).toMatchObject({
+    sent: '2026-01-01T12:00:00+08:00', first: '2026-01-01T12:00:36+08:00', precision: 'second',
+  })
+})
+
+it('重试失败的标注不会重复提交，旧任务的回执不触发新任务重载', async () => {
+  const detail = traceDetail()
+  let resolve!: (result: unknown) => void
+  respond = data => {
+    if (data.action === 'trace_catalog') return {tasks: [{...detail.task, id: 'second'}], next_before: null, notice: '', incomplete: false}
+    if (data.action === 'trace_mark') return calls('trace_mark').length === 1
+      ? Response.json({error: '标注暂时不可用'}, {status: 400})
+      : new Promise(done => { resolve = done })
+    return {...detail, task: {...detail.task, id: data.id}}
+  }
+  await mount()
+  await click('追踪回复 ' + taskId)
+  await click('优秀')
+  expect(page()).toContain('标注暂时不可用')
+  await click('优秀')
+  expect(button('优秀').disabled).toBe(true)
+  expect(button('问题').disabled).toBe(true)
+  await click('返回回复目录')
+  element('.trace-day .entry').click()
+  await settle()
+  resolve({message: '旧任务回执'})
+  await settle()
+  expect(calls('trace_detail').map(v => v.id)).toEqual([taskId, 'second'])
+  expect(page()).not.toContain('旧任务回执')
+})
+
+it('从任务详情进入追踪，缩窄后在检查器侧栏沿依赖切换节点并返回对应耗时', async () => {
+  const detail = traceDetail()
+  respond = data => data.action === 'task' ? {task: detail.task, events: []} : detail
+  await mount()
+  element('.task-row').click()
+  await settle()
+  await click('回复追踪', 'dialog')
+  expect(calls('trace_detail')).toEqual([{action: 'trace_detail', id: taskId, room: roomId}])
+  expect(document.querySelector('dialog')).toBeNull()
+  vi.stubGlobal('innerWidth', 390)
+  window.dispatchEvent(new Event('resize'))
+  await settle()
+  expect(page()).toContain('展开概览')
+  await click('检查所选节点')
+  expect(element('dialog h2').textContent).toBe('节点检查器')
+  const linked = element('dialog .related')
+  expect(linked.textContent).toContain('生成正文')
+  expect(linked.textContent).toContain('已返回')
+  linked.click()
+  await settle()
+  expect(element('dialog .evidence').textContent).toContain('输入词元120')
+  await click('耗时瀑布', 'dialog')
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(element('.waterline[aria-pressed=true]').textContent).toContain('生成正文')
+})
+
+it('问答只在明确开启时出现在当前页，日期按原值传递，翻页和搜索保留范围', async () => {
+  state.config['logs.capture_scene'] = true
+  const detail = traceDetail()
+  const task = {...detail.task, time: '2025-12-17T23:55:21.042+08:00'}
+  respond = data => {
+    if (data.action === 'trace_detail') return detail
+    const tasks = data.before
+      ? [{...task, id: 'later', time: '2025-12-17T20:34:07.523+08:00', answer: '合成首答单侧'}]
+      : [
+          {...task, question: '合成提问片段', answer: '合成答复片段'},
+          {...task, id: 'ask', question: '只有提问'},
+          {...task, id: 'unknown'},
+        ]
+    return {tasks, incomplete: false, notice: '', next_before: data.before ? null : 77}
+  }
+  await mount()
+  await click('回复追踪')
+  expect(calls('trace_catalog')).toEqual([{action: 'trace_catalog', saved: false}])
+  expect(page()).not.toContain('合成提问片段')
+  expect(page()).not.toContain('合成答复片段')
+  await enter('[aria-label="回复日期"]', '2025-12-17')
+  await enter('[aria-label="追踪所在群"]', roomId)
+  await click('已保存')
+  expect(calls('trace_catalog').every(body => !('reveal' in body))).toBe(true)
+  const scope = {action: 'trace_catalog', day: '2025-12-17', saved: true, room: roomId}
+  expect(calls('trace_catalog').at(-1)).toEqual(scope)
+  await click('临时显示问答')
+  expect(calls('trace_catalog').at(-1)).toEqual({...scope, reveal: true})
+  expect(page()).toContain('合成提问片段')
+  expect(page()).toContain('合成答复片段')
+  expect(page()).toContain('只有提问')
+  expect(page()).toContain('暂无可显示的问答片段')
+  const search = '.filters input[type=search]'
+  await enter(search, '合成答复')
+  expect(document.querySelectorAll('.entry')).toHaveLength(1)
+  await enter(search, '提问片段')
+  expect(document.querySelectorAll('.entry')).toHaveLength(1)
+  await click('加载更早的回复')
+  expect(calls('trace_catalog').at(-1)).toEqual({...scope, before: 77, reveal: true})
+  expect(element<HTMLInputElement>(search).value).toBe('提问片段')
+  await enter(search, '20:34:07')
+  expect(page()).toContain('合成首答单侧')
+  expect(page()).not.toContain('合成提问片段')
+  await enter(search, '合成提问')
+  element('.entry').click()
+  await settle()
+  expect(calls('trace_detail')).toEqual([{action: 'trace_detail', room: roomId, id: taskId}])
+  expect(page()).not.toContain('合成提问片段')
+  const count = calls('trace_catalog').length
+  await click('返回回复目录')
+  expect(calls('trace_catalog')).toHaveLength(count)
+  expect(element<HTMLInputElement>(search).value).toBe('')
+  expect(page()).not.toContain('合成答复片段')
+  expect(page()).toContain('临时显示问答')
+  expect(page()).toContain('later')
+  expect(localStorage.length).toBe(0)
+  expect(sessionStorage.length).toBe(1)
+})
+
+it('切换群、日期、目录、分类和隐藏窗口都会清掉临时片段与检索词', async () => {
+  state.config['logs.capture_scene'] = true
+  const detail = traceDetail()
+  respond = data => ({
+    tasks: [{...detail.task, label: 'good', question: data.reveal ? '合成私密关键词' : undefined}],
+    incomplete: false, notice: '', next_before: null,
+  })
+  await mount()
+  await click('回复追踪')
+  const search = '.filters input[type=search]'
+  const reveal = async () => {
+    await click('临时显示问答')
+    await enter(search, '私密关键词')
+    expect(page()).toContain('合成私密关键词')
+  }
+  const cleared = () => {
+    expect(page()).not.toContain('合成私密关键词')
+    expect(element<HTMLInputElement>(search).value).toBe('')
+    expect(page()).toContain('临时显示问答')
+  }
+  await reveal()
+  await click('隐藏问答')
+  cleared()
+  await reveal()
+  await enter('[aria-label="追踪所在群"]', otherId)
+  cleared()
+  await reveal()
+  await enter('[aria-label="回复日期"]', '2026-01-01')
+  cleared()
+  await reveal()
+  await click('清除日期')
+  cleared()
+  expect(calls('trace_catalog').at(-1)).not.toHaveProperty('day')
+  await reveal()
+  await click('已保存')
+  cleared()
+  await reveal()
+  await enter('[aria-label="保存分类"]', 'good')
+  cleared()
+  await reveal()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  try {
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    cleared()
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    cleared()
+  } finally {
+    hidden.mockRestore()
+  }
+  await reveal()
+  await click('运行概览')
+  await click('回复追踪')
+  cleared()
+  await reveal()
+  offline = true
+  await settle(5000)
+  expect(page()).not.toContain('合成私密关键词')
+  offline = false
+  await settle(5000)
+  cleared()
+  expect(calls('trace_catalog').at(-1)).not.toHaveProperty('reveal')
+  await reveal()
+  state.config['logs.capture_scene'] = false
+  await settle(5000)
+  expect(page()).not.toContain('合成私密关键词')
+  expect(page()).not.toContain('临时显示问答')
+  expect(element<HTMLInputElement>(search).value).toBe('')
+})
+
+it('小屏下取消读取和权限变化都能丢弃已经在途的片段，关闭时不提供入口', async () => {
+  vi.stubGlobal('innerWidth', 390)
+  state.config['logs.capture_scene'] = false
+  let deliver!: (data: unknown) => void
+  const current = {tasks: state.tasks, incomplete: false, notice: '', next_before: null}
+  const old = {...current, tasks: [{...state.tasks[0]!, question: '迟到的旧问答'}]}
+  respond = data => data.reveal ? new Promise(resolve => { deliver = resolve }) : current
+  await mount()
+  await click('回复追踪')
+  expect(page()).not.toContain('临时显示问答')
+  expect(calls('trace_catalog')[0]).not.toHaveProperty('reveal')
+  state.config['logs.capture_scene'] = true
+  await settle(5000)
+  await click('临时显示问答')
+  await click('隐藏问答')
+  deliver(old)
+  await settle()
+  expect(page()).not.toContain('迟到的旧问答')
+  await click('临时显示问答')
+  await enter('[aria-label="回复日期"]', '2025-12-15')
+  deliver(old)
+  await settle()
+  expect(page()).not.toContain('迟到的旧问答')
+  expect(calls('trace_catalog').at(-1)).toEqual({action: 'trace_catalog', day: '2025-12-15', saved: false})
+  await click('已保存')
+  await click('临时显示问答')
+  await enter('[aria-label="保存分类"]', 'issue')
+  deliver(old)
+  await settle()
+  expect(page()).toContain('已加载的回复中没有匹配项')
+  expect(page()).not.toContain('迟到的旧问答')
+  await enter('[aria-label="保存分类"]', '')
+  expect(page()).toContain(taskId)
+  await click('临时显示问答')
+  state.profile++
+  state.chat_scope = 'new-generation'
+  await settle(5000)
+  deliver(old)
+  await settle()
+  expect(page()).not.toContain('迟到的旧问答')
+  expect(page()).toContain('临时显示问答')
+})
+
+it('已保存评测只复算筛选后的标注，缺材料单列，可从有变化的样本回看原任务', async () => {
+  const detail = traceDetail()
+  const tasks = [{...detail.task, label: 'good'}, {...detail.task, id: 'pending', todo: 'open'},
+    {...detail.task, id: 'issue', label: 'issue'}]
+  respond = body => {
+    if (body.action === 'trace_evaluate')
+      return body.id === 'issue' ? {compared: 0, missing: 2, changed: 0, incomplete: true}
+        : {compared: 4, missing: 0, changed: 1, incomplete: false}
+    if (body.action === 'trace_detail') return detail
+    return {tasks, next_before: null, notice: '', incomplete: false}
+  }
+  await mount()
+  await click('回复追踪')
+  expect(page()).not.toContain('回放评测集')
+  await click('已保存')
+  await click('回放评测集（2）')
+  expect(calls('trace_evaluate').map(c => c.id)).toEqual([taskId, 'issue'])
+  expect(element('dialog').textContent).toContain('1 条有变化')
+  expect(element('dialog').textContent).toContain('1 条无法比较')
+  expect(element('dialog').textContent).toContain('2 项缺少一侧或两侧记录')
+  await click('关闭评测')
+  await enter('[aria-label=保存分类]', 'good')
+  await click('回放评测集（1）')
+  element('dialog .entry').click()
+  await settle()
+  expect(calls('trace_detail').at(-1)).toEqual({action: 'trace_detail', room: roomId, id: taskId})
+  expect(calls('trace_replay')).toHaveLength(0)
+  expect(document.querySelector('dialog')).toBeNull()
+})
+
+it('在首条回放期间关闭弹窗，后续样本不再读取', async () => {
+  const {task} = traceDetail()
+  const tasks = [{...task, label: 'good'}, {...task, id: 'later', label: 'issue'}]
+  let finish!: (value: unknown) => void
+  respond = body => body.action === 'trace_evaluate'
+    ? new Promise(resolve => { finish = resolve }) : {tasks, next_before: null, notice: '', incomplete: false}
+  await mount()
+  await click('回复追踪')
+  await click('已保存')
+  await click('回放评测集（2）')
+  await click('停止并关闭')
+  finish({compared: 2, missing: 0, changed: 1, incomplete: false})
+  await settle()
+  expect(calls('trace_evaluate')).toHaveLength(1)
+  expect(document.querySelector('dialog')).toBeNull()
 })

@@ -18,7 +18,7 @@ attempt count limit bytes duration_ms revision selected position probability gap
 threshold margin attached directed competing ready required queued accepted confirmed
 has_number automatic fallback available solo matched index total offset returned kept
 batch rank actual expected score allowed cached truncated complete mentioned same_target
-from_quote chars fixed epoch present rate timeout_ms has_token lock_wait_ns boundary_ns version
+from_quote chars fixed epoch present rate timeout_ms has_token lock_wait_ns boundary_ns version scene_expected
 input_tokens output_tokens cache_read_tokens cache_write_tokens usage_reported start_ns
 """.split())
 REFS = frozenset("""

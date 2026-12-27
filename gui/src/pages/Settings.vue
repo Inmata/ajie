@@ -15,7 +15,7 @@ const tab = computed(() => tabs.value.includes(section.value) ? section.value : 
 
 async function restore(id: string) {
   if (state.value.running || !await ask({
-    title: '从备份恢复？', body: '恢复会替换当前配置。请确认要使用的备份。\n' + id,
+    title: '从备份恢复？', body: '恢复会替换当前配置和数据。回复追踪的原文、冻结样本、待办和微信实收记录不在备份中，恢复后会清除。请确认要使用的备份。\n' + id,
     ok: '恢复备份', danger: true,
   })) return
   await run('restore', {id}, '已从备份恢复')
