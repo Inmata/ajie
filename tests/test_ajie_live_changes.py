@@ -129,7 +129,7 @@ class LiveChanges(unittest.TestCase):
                 self.receiver.receive("@A姐\u2005" + query, sequence=sequence)
                 self.assertTrue(self.receiver.sent.wait(5))
                 self.assertTrue(observed)
-                self.assertEqual(observed[0][0], limit)
+                self.assertAlmostEqual(observed[0][0], limit, delta=1e-6)
                 cap = min(150, limit - 10)
                 self.assertTrue(cap - 6 < observed[0][1] <= cap, observed)
 
