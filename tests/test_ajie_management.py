@@ -443,11 +443,12 @@ class ManagementTest(unittest.TestCase):
             kb.members.record(Message("一次",ROOM,sender_id=FRIEND,is_group=True,session_id="test",sequence=1))
             kb.learning.record_error(ROOM,"LLMTimeoutError")
             kb.learning.record_error(ROOM,"LLMTimeoutError")
-            rows = kb.batch(ROOM)
+            batch = kb.learning.snapshot(ROOM)
+            rows = kb.learning.batch(ROOM)
             state = self.m.state()["learning"]
             self.assertEqual((state["pending"],state["failures"]),(1,2))
-            kb.advance(ROOM,rows[0]["id"])
-            self.assertFalse(kb.batch(ROOM))
+            self.assertTrue(kb.learning.commit(batch, cursor=rows[0]["id"]))
+            self.assertFalse(kb.learning.batch(ROOM))
             state = self.m.state()["learning"]
             self.assertEqual((state["pending"],state["failures"]),(0,0))
             self.assertTrue(state["last_success"])

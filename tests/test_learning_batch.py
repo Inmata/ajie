@@ -57,7 +57,7 @@ class BatchAtomicityTests(unittest.TestCase):
 
         with patch.object(kb, "put", side_effect=flaky):
             with self.assertRaises(sqlite3.OperationalError):
-                worker.process(ROOM, kb.batch(ROOM))
+                worker.process(ROOM, kb.learning.batch(ROOM))
         self.assertEqual(len(calls), 2)
         self.assertEqual(kb.search(ROOM, ""), [])
         self.assertEqual(kb.cursor(ROOM), 0)

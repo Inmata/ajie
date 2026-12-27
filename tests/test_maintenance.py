@@ -182,7 +182,7 @@ class MaintenanceTests(unittest.TestCase):
             return {"entities": [], "memories": [{"subject_type": "person", "subject": "示例甲", "key": "爱好",
                     "kind": "他人提及", "content": "喜欢吉他", "message_ids": [message_id]}]}
         worker = MemoryWorker(k, Mock(complete_json=model))
-        worker.process(ROOM, k.batch(ROOM))
+        worker.process(ROOM, k.learning.batch(ROOM))
         self.assertEqual(k.cursor(ROOM), 0)
         self.assertEqual(k.search(ROOM, "示例甲"), [])
 

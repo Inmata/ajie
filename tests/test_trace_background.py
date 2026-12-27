@@ -35,7 +35,7 @@ class BackgroundEvidenceTests(TestCase):
         return repr(query(self.directory, view="find", limit=50))
 
     def test_real_worker_commit_preserves_batch_separate_from_consumption(self):
-        self.worker.process(ROOM, self.knowledge.batch(ROOM))
+        self.worker.process(ROOM, self.knowledge.learning.batch(ROOM))
         self.assertTrue(self.knowledge.search(ROOM, "吉他"))
         data = self.data()
         self.assertIn("learning.batch", data)
@@ -46,7 +46,7 @@ class BackgroundEvidenceTests(TestCase):
     def test_failed_commit_never_claims_write(self):
         with patch.object(self.knowledge, "put", side_effect=sqlite3.OperationalError("fixture")):
             with self.assertRaises(sqlite3.OperationalError):
-                self.worker.process(ROOM, self.knowledge.batch(ROOM))
+                self.worker.process(ROOM, self.knowledge.learning.batch(ROOM))
         self.assertFalse(self.knowledge.search(ROOM, "吉他"))
         data = self.data()
         self.assertIn("learning.batch", data)
@@ -108,7 +108,7 @@ class BackgroundEvidenceTests(TestCase):
         self.assertEqual(len(query(directory, view="trace", scope=new, root=updated, policy_file=path)["rows"]), 1)
 
     def test_learning_commit_count_is_not_capped_by_retained_detail(self):
-        source = self.knowledge.batch(ROOM)[0]["id"]
+        source = self.knowledge.learning.batch(ROOM)[0]["id"]
         snapshot = self.knowledge.learning.snapshot(ROOM)
         items = [self.business.item(self.knowledge, source, slot=f"fixture_{i}") for i in range(21)]
         scope = diag.scope_ref(self.business.store.account, ROOM)
@@ -128,7 +128,7 @@ class BackgroundEvidenceTests(TestCase):
         self.assertEqual(sum(e["kind"] == "learning.commit.item" for e in events), 20)
 
     def test_optional_diagnostics_accept_the_business_iterable_without_altering_transaction(self):
-        source = self.knowledge.batch(ROOM)[0]["id"]
+        source = self.knowledge.learning.batch(ROOM)[0]["id"]
         snapshot = self.knowledge.learning.snapshot(ROOM)
         scope = diag.scope_ref(self.business.store.account, ROOM)
         with diag.bound(diag.new_ref(), scope=scope):
@@ -137,7 +137,7 @@ class BackgroundEvidenceTests(TestCase):
         self.assertEqual(self.business.counts(self.knowledge), (1, 1))
 
     def test_repeated_learning_no_op_is_not_a_new_write(self):
-        source = self.knowledge.batch(ROOM)[0]["id"]
+        source = self.knowledge.learning.batch(ROOM)[0]["id"]
         snapshot = self.knowledge.learning.snapshot(ROOM)
         item = self.business.item(self.knowledge, source)
         first, second = diag.new_ref(), diag.new_ref()
@@ -154,7 +154,7 @@ class BackgroundEvidenceTests(TestCase):
     def test_real_dialogue_reports_memory_revision_it_rendered_not_later_value(self):
         from test_mention_chat import DialoguePayloadTests
         from wxbot_framework.conversation.dialogue import Dialogue
-        source = self.knowledge.batch(ROOM)[0]["id"]
+        source = self.knowledge.learning.batch(ROOM)[0]["id"]
         learning, answer = diag.new_ref(), diag.new_ref()
         scope = diag.scope_ref(self.business.store.account, ROOM)
         with diag.bound(learning, scope=scope):

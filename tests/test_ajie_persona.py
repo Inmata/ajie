@@ -307,10 +307,10 @@ class PersonaMemoryTests(unittest.TestCase):
             self.assertEqual([r["id"] for r in kb.members.recent_rows(OTHER, context=True)], [retained, next_room])
             current = self.record(kb, 4)
             self.assertGreater(current, next_room)
-            self.assertEqual([r["id"] for r in kb.batch(ROOM)], [current])
+            self.assertEqual([r["id"] for r in kb.learning.batch(ROOM)], [current])
             self.assertFalse(kb.members.record(Message("第 4 条消息", ROOM, sender_id=fixture.FRIEND,
                                                       is_group=True, session_id="clear-test", sequence=4)))
-            self.assertEqual(len(kb.batch(ROOM)), 1)
+            self.assertEqual(len(kb.learning.batch(ROOM)), 1)
 
     def test_daily_clear_and_legacy_learning_cursor_do_not_reuse_message_numbers(self):
         with self.m.runtime.knowledge(ROOM) as kb:
@@ -326,7 +326,7 @@ class PersonaMemoryTests(unittest.TestCase):
             self.assertFalse(kb.members.recent_rows(ROOM))
             second = self.record(kb, 2)
             self.assertGreater(second, first)
-            self.assertEqual([r["id"] for r in kb.batch(ROOM)], [second])
+            self.assertEqual([r["id"] for r in kb.learning.batch(ROOM)], [second])
 
     def test_all_edits_are_reachable_in_newest_first_order(self):
         with self.m.runtime.knowledge(ROOM) as kb:

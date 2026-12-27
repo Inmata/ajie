@@ -702,18 +702,6 @@ class KnowledgeStore(KnowledgeAdminMixin):
                 self.suppress_nickname_memories(people[0]["id"], "nickname-correction")
         return pending
 
-    def batch(self, room, limit=50):
-        """按游标取下一批原文；实现在 ``memory.learning``。"""
-        return self.learning.batch(room, limit)
-
-    def advance(self, room, cursor):
-        """兼容入口；学习批次内部由 ``learning.commit`` 与写入同一事务推进。"""
-        return self.learning.commit({"room": room, "generation": self.learning.generation(room)},
-                                     cursor=cursor)
-
-    def error(self, room, text):
-        self.learning.record_error(room, text)
-
     def item_id_by_slot(self, room, entity_id, epoch, slot):
         """按槽位取现行条目编号；没有时返回 None。"""
         with self.lock:

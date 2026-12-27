@@ -466,7 +466,7 @@ service.send_text('12345@chatroom','马上来')
         self.group("我喜欢用红色",sender=A,n=N,bot_generated=True)
         model=Mock()
         worker=MemoryWorker(kb,model)
-        worker.process(R,kb.batch(R))
+        worker.process(R,kb.learning.batch(R))
         model.complete_json.assert_not_called()
         row=self.m.today_group_snapshot(R).messages[-1]
         self.assertEqual(row["text"],"我喜欢用红色")

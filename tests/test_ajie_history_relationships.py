@@ -96,7 +96,7 @@ class HistoryRelationships(unittest.TestCase):
             original = members.register("松树", ROOM, USER)
             self.assertTrue(members.record(Message("短句示例", ROOM, sender_id=USER, is_group=True,
                                                     session_id="sample", sequence=1)))
-            knowledge.learning.save_style(ROOM, knowledge.member_entity(ROOM, USER), knowledge.batch(ROOM),
+            knowledge.learning.save_style(ROOM, knowledge.member_entity(ROOM, USER), knowledge.learning.batch(ROOM),
                                           generation=knowledge.learning.generation(ROOM), description="习惯短句")
             item = knowledge.add_memory(ROOM, ident, "乐器", "人工确认", "喜欢吉他", LOCAL_EDITOR)
             knowledge.quarantine_person(ROOM, ident, LOCAL_EDITOR)
@@ -112,7 +112,7 @@ class HistoryRelationships(unittest.TestCase):
             self.assertEqual(members.list_members(ROOM), [])
             self.assertEqual(knowledge.conversation_people(ROOM), [])
             self.assertFalse(knowledge.conversation_people(ROOM, for_search=True)[0]["registered"])
-            self.assertEqual(eligible(knowledge, ROOM, knowledge.batch(ROOM)), [])
+            self.assertEqual(eligible(knowledge, ROOM, knowledge.learning.batch(ROOM)), [])
             self.assertEqual(collect_messages(members, ROOM), [])
             for name in ("小松", "松子", "松树"):
                 with self.subTest(name=name), self.assertRaises(MemberError):
@@ -133,7 +133,7 @@ class HistoryRelationships(unittest.TestCase):
             self.assertEqual(people(knowledge, ROOM)["items"], [])
             knowledge.restore_person(ROOM, ident, LOCAL_EDITOR)
             self.assertEqual(members.resolve("松子", ROOM), original)
-            self.assertEqual(len(eligible(knowledge, ROOM, knowledge.batch(ROOM))), 2)
+            self.assertEqual(len(eligible(knowledge, ROOM, knowledge.learning.batch(ROOM))), 2)
             self.assertEqual(len(collect_messages(members, ROOM)), 2)
             restored = prefetch_mention_context(tools, ROOM, USER, "松子喜欢吉他吗")
             self.assertEqual(restored.speaker_profile["name"], "小松")

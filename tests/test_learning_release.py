@@ -9,7 +9,7 @@ class ReleaseBoundary(unittest.TestCase):
     def check_label(self, content):
         text='我整理邮票一律用无酸卡套。'
         i=self.record(text);item=memory([i],content,key='邮票',receipts=[text])
-        MemoryWorker(self.knowledge,Mock(complete_json=Mock(return_value=response(item)))).process(ROOM,self.knowledge.batch(ROOM))
+        MemoryWorker(self.knowledge,Mock(complete_json=Mock(return_value=response(item)))).process(ROOM,self.knowledge.learning.batch(ROOM))
         return [r['content'] for r in self.knowledge.search(ROOM,'邮票')]
 
     def test_verified_sender_prefix_only(self):
@@ -23,7 +23,7 @@ class ReleaseBoundary(unittest.TestCase):
         self.store.reset_context(ROOM)
         new=self.record('我整理邮票一律用无酸卡套。',sequence=2)
         from wxbot_framework.memory.receipts import prior
-        rows=self.knowledge.batch(ROOM)
+        rows=self.knowledge.learning.batch(ROOM)
         self.assertEqual(prior(self.knowledge,ROOM,[r for r in rows if r['id']==new]),[])
     def test_earlier_cannot_cross_person_learning_floor(self):
         old=self.record('过去的私人安排',sequence=1)
@@ -31,7 +31,7 @@ class ReleaseBoundary(unittest.TestCase):
         with self.knowledge.database.transaction() as db:db.execute("UPDATE knowledge_entities SET epoch=epoch+1,learning_floor=? WHERE id=?",(old,e['id']))
         new=self.record('我整理邮票一律用无酸卡套。',sequence=2)
         from wxbot_framework.memory.receipts import prior
-        self.assertEqual(prior(self.knowledge,ROOM,[r for r in self.knowledge.batch(ROOM) if r['id']==new]),[])
+        self.assertEqual(prior(self.knowledge,ROOM,[r for r in self.knowledge.learning.batch(ROOM) if r['id']==new]),[])
 
     def test_quiet_restart_consumes_once_without_touching_next_start(self):
         from types import SimpleNamespace

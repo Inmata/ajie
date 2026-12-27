@@ -24,7 +24,7 @@ class LearningBatchProperties(unittest.TestCase):
 
                     with patch.object(knowledge, "put", side_effect=write):
                         with self.assertRaises(sqlite3.OperationalError):
-                            worker.process(room, knowledge.batch(room))
+                            worker.process(room, knowledge.learning.batch(room))
                     self.assertEqual(len(attempted), failing_index)
 
                 self.check_batch(extract, process)
@@ -40,7 +40,7 @@ class LearningBatchProperties(unittest.TestCase):
                     return result
 
                 def process(fixture, knowledge, worker, room):
-                    worker.process(room, knowledge.batch(room))
+                    worker.process(room, knowledge.learning.batch(room))
 
                 self.check_batch(extract, process)
 
@@ -52,7 +52,7 @@ class LearningBatchProperties(unittest.TestCase):
             db = knowledge.database.transaction()
             with self.assertRaisesRegex(RuntimeError, "外层事务失败"):
                 with db:
-                    worker.process(room, knowledge.batch(room))
+                    worker.process(room, knowledge.learning.batch(room))
                     self.assertEqual(len(knowledge.search(room, "")), 3)
                     self.assertGreater(knowledge.cursor(room), 0)
                     self.assertEqual(knowledge.connection().execute(

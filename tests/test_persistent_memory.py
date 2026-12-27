@@ -298,7 +298,7 @@ class MemoryTests(unittest.TestCase):
             "subject_type": "speaker", "subject": "P1", "key": "爱好", "kind": "本人陈述",
             "content": "喜欢吉他", "tags": ["吉他"], "message_ids": [msg_id], "receipts": ["我喜欢吉他"]}]}))
         worker = MemoryWorker(kb, model)
-        worker.process(ROOM, kb.batch(ROOM))
+        worker.process(ROOM, kb.learning.batch(ROOM))
         self.assertEqual(kb.cursor(ROOM), msg_id)
         self.assertEqual(kb.search(ROOM, "吉他")[0]["sources"][0]["message_id"], msg_id)
         self.assertNotIn(CAT, model.complete_json.call_args.args[1])
@@ -340,7 +340,7 @@ class MemoryTests(unittest.TestCase):
             }}]}).encode("utf-8"))
 
         with patch("wxbot_framework.integrations.llm.urlopen", side_effect=strict_provider) as post:
-            worker.process(ROOM, kb.batch(ROOM))
+            worker.process(ROOM, kb.learning.batch(ROOM))
         self.assertEqual(post.call_count, 1)
         self.assertEqual(kb.cursor(ROOM), msg_id)
         self.assertEqual(kb.search(ROOM, "吉他")[0]["sources"][0]["message_id"], msg_id)
@@ -352,7 +352,7 @@ class MemoryTests(unittest.TestCase):
             "subject_type": "speaker", "subject": "P1", "key": "假来源", "kind": "本人陈述",
             "content": "没有发生", "tags": [], "message_ids": [999999]}]})))
         with self.assertRaises(LLMError):
-            worker.process(ROOM, kb.batch(ROOM))
+            worker.process(ROOM, kb.learning.batch(ROOM))
         self.assertEqual(kb.cursor(ROOM), 0)
         self.assertEqual(kb.search(ROOM, ""), [])
 
@@ -363,7 +363,7 @@ class MemoryTests(unittest.TestCase):
         observed_reply(self.store, ROOM, "机器人自己编的话")
         client = Mock()
         worker = MemoryWorker(kb, client)
-        worker.process(ROOM, kb.batch(ROOM))
+        worker.process(ROOM, kb.learning.batch(ROOM))
         client.complete_json.assert_not_called()
         self.assertGreater(kb.cursor(ROOM), 0)
 
@@ -431,7 +431,7 @@ class MemoryTests(unittest.TestCase):
             message = self.record(text, sender=sender, sequence=sequence)
             if sequence in uncited_sequences:
                 uncited_ids.add(self.store.message_id(message))
-            batch = kb.batch(ROOM)
+            batch = kb.learning.batch(ROOM)
             worker.process(ROOM, batch)
         before = state(kb)
         worker.process(ROOM, batch)
@@ -441,12 +441,12 @@ class MemoryTests(unittest.TestCase):
         self.store = self.new_store()
         kb = self.kb()
         reopened = state(kb)
-        self.assertEqual((kb.cursor(ROOM), kb.batch(ROOM)), (cursor, []))
+        self.assertEqual((kb.cursor(ROOM), kb.learning.batch(ROOM)), (cursor, []))
 
         worker = MemoryWorker(kb, Mock(complete_json=extract))
         for sequence, (text, sender) in enumerate(independent, len(initial) + 1):
             self.record(text, sender=sender, sequence=sequence)
-        batch = kb.batch(ROOM)
+        batch = kb.learning.batch(ROOM)
         worker.process(ROOM, batch)
         promoted = state(kb)
         worker.process(ROOM, batch)
@@ -700,7 +700,7 @@ class MemoryTests(unittest.TestCase):
         for _ in range(55):
             self.record("/help")
         self.record("第二条有效")
-        rows = kb.batch(ROOM, limit=2)
+        rows = kb.learning.batch(ROOM, limit=2)
         self.assertEqual(len(rows), 57)
         self.assertEqual(rows[-1]["text"], "第二条有效")
 
@@ -734,7 +734,7 @@ class MemoryTests(unittest.TestCase):
             "subject_type": "speaker", "subject": "P1", "key": "结论", "kind": "人工确认",
             "content": "模型自封确认", "message_ids": [message_id]}]}))
         with self.assertRaises(LLMError):
-            MemoryWorker(kb, client).process(ROOM, kb.batch(ROOM))
+            MemoryWorker(kb, client).process(ROOM, kb.learning.batch(ROOM))
         self.assertEqual(kb.cursor(ROOM), 0)
 
     def test_runtime_starts_and_stops_background_services_without_wechat(self):

@@ -23,19 +23,19 @@ class ReceiptTests(unittest.TestCase):
 
     def extract(self, *entries):
         result = Mock(complete_json=Mock(return_value=cases.response(*entries)))
-        MemoryWorker(self.knowledge, result).process(ROOM, self.knowledge.batch(ROOM))
+        MemoryWorker(self.knowledge, result).process(ROOM, self.knowledge.learning.batch(ROOM))
         return json.loads(result.complete_json.call_args.args[1])
 
     def test_earlier_keeps_the_most_recent_eighteen_in_conversation_order(self):
         ids = [self.record(f"讨论内容 {i}", sequence=i) for i in range(1, 44)]
-        rows = self.knowledge.batch(ROOM)
+        rows = self.knowledge.learning.batch(ROOM)
         earlier = receipts.prior(self.knowledge, ROOM, rows[-1:])
         self.assertEqual([r["id"] for r in earlier], ids[-19:-1])
 
     def test_earlier_counts_full_utf8_text_before_admitting_it(self):
         for i in range(1, 7):
             self.record("临时说明" * 320 + str(i), sequence=i)
-        rows = self.knowledge.batch(ROOM)
+        rows = self.knowledge.learning.batch(ROOM)
         earlier = receipts.prior(self.knowledge, ROOM, rows[-1:])
         self.assertLessEqual(sum(len(row["text"].encode()) for row in earlier + rows[-1:]), 10_000)
         self.assertEqual([r["id"] for r in earlier], [rows[-2]["id"]])

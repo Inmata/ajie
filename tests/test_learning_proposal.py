@@ -37,7 +37,7 @@ class LearningProposalTests(unittest.TestCase):
         for item in items:
             item["receipts"] = [self.knowledge.connection().execute("SELECT text FROM messages WHERE id=? AND room=?", (i, room)).fetchone()[0] for i in item["message_ids"]]
         model = Mock(complete_json=Mock(return_value=response(*items)))
-        MemoryWorker(self.knowledge, model).process(room, self.knowledge.batch(room))
+        MemoryWorker(self.knowledge, model).process(room, self.knowledge.learning.batch(room))
         return model
 
     def items(self, room=ROOM):
