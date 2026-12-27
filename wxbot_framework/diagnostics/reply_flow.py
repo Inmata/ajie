@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections import defaultdict
 
 from .dashboard import CANCELLED, FAILED, LABELS, STAGES, STEPS, mention_queue_full
+from .search_trace import lookup_summary
+from .speech_trace import LANGUAGE, speech_summary
 from .task_evidence import (
     ACK, ACK_EVENTS, PURPOSES, TOKENS, TOOLS, Submissions, observed, request_key, timestamp,
 )
@@ -13,10 +15,10 @@ _TITLES = {
     **STEPS, "ingress.decision": "接收处理", "plugin.queue": "插件排队", "plugin.callback": "执行插件",
     "delivery.observation": "核对收发方向", "delivery.link": "匹配本机提交", "delivery.link_set": "核对提交记录",
     "front.snapshot": "提问与引用", "writer.context": "上下文、档案和记忆", "writer.memory_input": "带入的记忆",
-    "writer.memory_item": "读取记忆条目", "public.bind": "本轮联网授权", "public.anchor": "确定查询主题",
+    "writer.memory_item": "读取记忆条目", "public.bind": "绑定可公开查询的主题", "public.anchor": "确定查询主题",
     "front.address": "识别点名", "front.quote": "核对引用", "front.vote": "判断选项",
     "front.reference": "引用判据", "front.audience": "判断对谁说", "front.decision": "选择回应方式",
-    "front.intent": "判断取材需求", "front.history_vote": "群内取材判据", "front.public_vote": "联网判据",
+    "front.intent": "判断取材需求", "front.history_vote": "群内取材判据", "front.public_vote": "判断是否联网",
     "front.plan": "拟定回复方式", "front.adopt": "采用回复方式", "front.override": "调整回复方式",
     "front.route": "确定取材范围", "front.addition": "判断补充消息", "front.merged": "合并新要求",
     "front.coverage": "核对记录范围", "front.provenance": "记录达到上限", "front.recovery": "判断补发意图",
@@ -25,6 +27,8 @@ _TITLES = {
     "reply.fallback": "取用备用答复", "reply.closed": "结束本轮处理", "reply.cancel": "请求取消",
     "plan.begin": "安排工具调用", "plan.available": "可用工具", "plan.item": "计划调用",
     "plan.checked": "核对调用计划", "plan.close": "工具规划结束", "public.project": "核对外发查询",
+    "public.invoke": "发起联网搜索", "public.close": "搜索结果",
+    "public.skip": "跳过联网查询", "public.followup": "关联本次追问",
     "public.authorized": "联网授权", "public.review": "复核公开资料", "history.row": "候选记录",
     "history.chosen": "选用的记录", "history.scope": "查找范围", "history.query": "查询群聊",
     "history.stats": "群聊统计", "writer.attempt": "开始撰写", "writer.message": "带入的消息",
@@ -34,6 +38,7 @@ _TITLES = {
     "writer.delivery_plan": "投递前整理", "writer.remaining": "语音回退后待发文字",
     "writer.part": "发送文字分段", "writer.submission": "文字分段返回", "voice.plan": "安排语音分段",
     "voice.reserve": "判断是否用语音", "voice.part": "语音分段结果", "voice.submit": "语音提交结果",
+    "voice.worker": "本机合成进程", "voice.sample": "语音片段尝试", "voice.fallback": "语音回退",
     "voice.encode": "转换语音格式", "voice.encoded": "语音编码完成", "image.dispatch": "安排图片请求",
     "image.delivery": "图片提交结果", "image.worker_end": "图片任务结束", "image.accept": "受理图片任务",
     "status.candidate": "拟定状态说明", "status.review": "复核状态说明", "status.discard": "放弃状态说明",
@@ -51,7 +56,7 @@ _WORDS = {
     "withdrawn": "原消息已撤回", "new_input": "收到新要求", "snapshot": "上下文已更新",
     "shutdown": "服务停止", "call_budget": "调用次数已用完", "answered_early": "提前答复",
     "initial": "首次撰写", "rewrite": "改写", "retry": "重试", "approved": "复核通过",
-    "same_draft": "沿用原稿", "other_or_modified": "另选或修改", "no_calls": "无需调用工具",
+    "same_draft": "沿用原稿", "other_or_modified": "另选或修改", "no_calls": "本轮未调用工具",
     "booked": "调用已登记", "unavailable": "不可用", "invalid_result": "结果无效", "allowed": "允许",
     "not_projected": "未发起外部查询", "web_blocked": "联网受限", "resumed": "已补发剩余内容",
     "no_new_copy": "未新增副本", "unverified": "尚未核实", "text_tail": "余下内容转文字",
@@ -78,7 +83,9 @@ _WORDS = {
     "present": "当前内容", "asset": "素材", "image_picture": "图片本身", "image_words": "图中文字",
     "image_provide": "提供图片", "image_delegate": "代选图片", "image_revise_sources": "调整图片来源",
     "image_status": "图片进度", "image_cancel": "取消图片", "image_new": "新建图片", "image_replace": "替换图片",
-    "delegate": "代选", "provide": "提供", "confirm": "确认", "other_option": "其他选项",
+    "delegate": "代选", "provide": "提供", "confirm": "确认", "other_option": "未记录具体选项",
+    "delivery_status": "核对分段发送记录", "search_status": "询问搜索进度", "wait_status": "追问等待时间",
+    "topic_missing": "缺少可公开查询的主题", "planned": "准备查询", "running": "查询中",
 }
 _PLUGINS = {
     "mention_chat": "艾特对话", "chat_records": "聊天记录", "chat_summary": "群聊总结",
@@ -244,6 +251,13 @@ def _describe(group, names):
         wait = observed(f, "lock_wait_ns")
         if wait is not None:
             add("等待发送锁（毫秒）", round(wait / 1e6))
+    elif kind == "voice.sample":
+        ordinal = observed(f, "ordinal")
+        if ordinal is not None:
+            title += f" · 第 {ordinal} 段" if ordinal else " · 整句重读"
+        add("读法", LANGUAGE.get(f.get("mode"), "未记录"))
+        add("采样种子", f.get("position"))
+        add("裁剪后采样数", f.get("kept"))
     elif observed(f, "ordinal") is not None and kind.startswith(("writer.", "voice.", "reply.")):
         add("分段序号", f["ordinal"] + 1)
         if kind == "writer.part":
@@ -264,7 +278,18 @@ def _describe(group, names):
         elif type(value) is float:
             value = f"{value:g}"
         add(label, value)
-    if kind == "front.coverage" and f.get("complete") is True:
+    if kind == "voice.worker":
+        detail = {"warmup": "音色已就绪" if f.get("ready") else "开始等待预热",
+                  "sent": "已交给本机合成", "timeout": "等待合成超时",
+                  "returned": "收到合成音频" if f.get("ready") else "未获得音频"}.get(f.get("stage"), "合成进程记录")
+    elif kind == "voice.sample":
+        detail = {"candidate": "生成候选音频" if f.get("kept") else "未保留可听片段",
+                  "failed": "片段合成失败", "retry": "未自然结束", "too_long": "音频过长"}.get(f.get("status"), "结果未记录")
+    elif kind == "public.bind" and f.get("chars") == 0:
+        detail = "没有提取到可公开查询的主题"
+    elif kind == "plan.begin" and f.get("count") == 0:
+        detail = "没有可用工具"
+    elif kind == "front.coverage" and f.get("complete") is True:
         status, detail = "ok", "记录齐全"
     elif kind == "voice.synthesis" and "ready" in f:
         detail = "已合成" if f["ready"] else "没有生成音频"
@@ -597,4 +622,5 @@ def build_flow(rows, names, zone):
         warnings.append(f"有 {sum(g['duration_ms'] for g in gaps)} 毫秒未定位")
     markers.sort(key=lambda m: (m["ms"], m["kind"] == "last"))
     return dict(nodes=nodes, gaps=gaps, markers=markers, elapsed_ms=elapsed, first_ms=first_ms,
+                diagnosis=lookup_summary(rows, index, submissions), speech=speech_summary(rows, index, submissions),
                 complete_ms=complete_ms, outcome=outcome, warnings=list(dict.fromkeys(warnings)))

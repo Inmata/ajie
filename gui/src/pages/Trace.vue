@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import { CheckCheck, ChevronRight, Eye, EyeOff, FileClock, RefreshCw, Settings2, X } from '@lucide/vue'
 import { useConsole } from '../console'
 import { duration, matches, stamp, taskLabels, taskRoomName } from '../format'
-import type { Task } from '../api'
+import type { Task, TraceRef } from '../api'
 import Empty from '../common/Empty.vue'
 import Search from '../common/Search.vue'
 import TraceBatch from '../trace/TraceBatch.vue'
@@ -141,7 +141,7 @@ function back() {
   catalog.value?.closest('main')?.scrollTo({top: 0})
   void nextTick(() => catalog.value?.querySelector<HTMLButtonElement>('.tabs [aria-pressed=true]')?.focus())
 }
-function select(task: Task) {
+function select(task: TraceRef) {
   clearPreview()
   traceTarget.value = {room: task.room, id: task.id}
   catalog.value?.closest('main')?.scrollTo({top: 0})
@@ -154,7 +154,7 @@ function sync(task: Task, keep: boolean) {
 
 <template>
   <div ref="catalog" class="catalog stack">
-    <TraceDetail v-if="traceTarget && !offline" :key="traceTarget.id" :target="traceTarget" @back="back" @change="sync"/>
+    <TraceDetail v-if="traceTarget && !offline" :key="traceTarget.id" :target="traceTarget" @back="back" @change="sync" @related="select"/>
     <template v-else-if="!offline">
       <div class="row between wrap toolbar">
         <div class="tabs" aria-label="回复目录">

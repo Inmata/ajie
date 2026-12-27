@@ -13,13 +13,14 @@ import TraceDiagram from './TraceDiagram.vue'
 import TraceInspector from './TraceInspector.vue'
 import TraceScene from './TraceScene.vue'
 import TraceReplay from './TraceReplay.vue'
+import TraceReadout from './TraceReadout.vue'
 import TraceTodo from './TraceTodo.vue'
 import TraceTimes from './TraceTimes.vue'
 import WechatEditor from './WechatEditor.vue'
 import { elapsed, timestamp, views, withWechat, type TraceView } from './display'
 
 const props = defineProps<{target: TraceRef}>()
-const emit = defineEmits<{back: []; change: [task: Task, saved: boolean]}>()
+const emit = defineEmits<{back: []; change: [task: Task, saved: boolean]; related: [target: TraceRef]}>()
 const {state, hidden, post, ask, notify} = useConsole()
 const {result, error, busy, load} = useResult<TraceDetail>()
 const group = computed(() => taskRoomName(state.value.groups, props.target.room))
@@ -129,7 +130,7 @@ async function exportTrace() {
       <template v-if="result">
         <h2 :title="group" class="ellipsis">{{ group }}</h2>
         <span :class="['mark', result.task.status]">{{ taskLabels[result.task.status] }}</span>
-        <span class="summary ellipsis" :title="result.flow.outcome">{{ result.flow.outcome }}</span>
+        <span v-if="!result.flow.diagnosis && !result.flow.speech" class="summary ellipsis" :title="result.flow.outcome">{{ result.flow.outcome }}</span>
         <button class="link meta-button" :aria-expanded="metadata" title="查看任务编号和记录信息" @click="metadata = !metadata">
           <time :datetime="result.task.time">{{ timestamp(result.task.time, 'second') }}</time>
           <span class="short-id">#{{ result.task.id.slice(-7) }}</span>
@@ -156,6 +157,8 @@ async function exportTrace() {
         <span>开始于 {{ result.task.time }}</span>
         <span v-if="record.frozen_at" class="frozen">已冻结于 {{ timestamp(record.frozen_at) }}{{ record.version ? ' · ' + record.version : '' }}</span>
       </div>
+      <TraceReadout :detail="result" :disabled="working" :show-scene="sceneAvailable && !hidden" @scene="jump($event, 'scene')"
+        @locate="jump($event, 'flow')" @open="emit('related', {room: target.room, id: $event})"/>
       <div class="actions row wrap" aria-label="本机保存与评测">
         <button title="加入本机优秀评测集，首次标注会自动冻结" :aria-pressed="record.label === 'good'" :disabled="working || record.label === 'good'" @click="mark('good')">
           <Star/>{{ record.label === 'good' ? '已标优秀' : '优秀' }}
@@ -233,6 +236,7 @@ async function exportTrace() {
   --list-height: clamp(260px, 100dvh - 367px, 850px);
 }
 .detail.condensed { --list-height: clamp(255px, 100dvh - 301px, 920px); }
+.detail:has(.readout) { --list-height: clamp(243px, 100dvh - 505px, 850px); }
 .heading { gap: 4px 14px; }
 .heading h2 { font-size: 17px; max-width: 24%; }
 .summary { font-size: 14px; flex: 0 1 auto; }

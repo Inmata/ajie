@@ -14,6 +14,7 @@ from wxbot_framework.diagnostics.recorder import LIVE
 from wxbot_framework.diagnostics.reply_archive import add_excerpts, read_fragments
 from wxbot_framework.diagnostics.reply_flow import build_flow
 from wxbot_framework.diagnostics.schema import identifier
+from wxbot_framework.diagnostics.task_evidence import timestamp
 from . import trace_cases
 
 
@@ -145,12 +146,47 @@ def _live(store, directory, data, room, scope, root, zone, names, reveal, fallba
                 incomplete=incomplete, pending_write=pending)
 
 
-def _detail(snapshot, record, reveal, note):
+def _related(db, scope, root, zone):
+    """只认同一授权范围内的消息引用。时间只限制读取量，不能用来推断两轮有关。"""
+    now = time.time_ns()
+    kinds = "('reply.accept','public.followup','front.adopt')"
+    active = db.execute(f"""SELECT occurred_ns,json_extract(fields,'$.target_ref') FROM events INDEXED BY e_root
+                            WHERE root=? AND scope=? AND expires_ns>? AND kind IN {kinds}""",
+                        (root, scope, now)).fetchall()
+    refs = {target for _, target in active if identifier(target)}
+    if not refs:
+        return []
+    window = 300 * 10**9
+    marks = ",".join("?" * len(refs))
+    rows = db.execute(f"""SELECT root,occurred_ns,kind,json_extract(fields,'$.reason'),json_extract(fields,'$.action')
+                          FROM events INDEXED BY e_time
+                          WHERE occurred_ns BETWEEN ? AND ? AND scope=? AND expires_ns>?
+                          AND kind IN {kinds} AND json_extract(fields,'$.target_ref') IN ({marks})
+                          ORDER BY occurred_ns,position""",
+                      (min(v[0] for v in active)-window, max(v[0] for v in active)+window, scope, now, *refs))
+    links = {}
+    for task, at, kind, reason, action in rows:
+        if not identifier(task):
+            continue
+        if kind == "front.adopt":
+            if action not in ("delivery_status", "other_option"):
+                continue
+            title = "核对发送" if action == "delivery_status" else "关联回复"
+        elif kind == "public.followup":
+            title = {"retry": "要求重搜", "wait_status": "追问等待", "search_status": "询问进度"}.get(reason, "关联查询")
+        else:
+            title = "原提问"
+        if kind != "reply.accept" or task not in links:
+            links[task] = dict(id=task, time=timestamp(at, zone), title=title)
+    return list(links.values()) if root in links and len(links) > 1 else []
+
+
+def _detail(snapshot, record, reveal, note, related):
     scene = snapshot["scene"]
     if not reveal and scene["state"] == "visible":
         scene = {**scene, "state": "hidden", "items": []}
     task = {**snapshot["task"], **{k: record[k] for k in ("label", "todo", "frozen_at")}}
-    return dict(task=task, record=record if note else {**record, "note": ""},
+    return dict(task=task, related=related, record=record if note else {**record, "note": ""},
                 flow=snapshot["flow"], scene=scene, incomplete=snapshot["incomplete"],
                 pending_write=snapshot["pending_write"])
 
@@ -175,6 +211,8 @@ def _operate(store, action, body):
         reveal = data["logs"].get("capture_scene", False) and (
             action in {"trace_replay", "trace_evaluate"} or action == "trace_detail" and body.get("reveal") is True)
         record, snapshot, expires = trace_cases.read_saved(directory, scope, root, reveal, zone)
+        if action == "trace_detail":
+            related = _related(db, scope, root, zone)
     if action == "trace_evaluate":
         if record["label"] not in ("good", "issue") or not snapshot:
             raise ValueError("请选择已标为优秀或问题的冻结回复")
@@ -189,7 +227,9 @@ def _operate(store, action, body):
     if not data["logs"].get("capture_scene", False):
         snapshot["scene"] = dict(items=[], state="off", partial=False)
     if action == "trace_detail":
-        return _detail(snapshot, record, reveal, body.get("show_note") is True)
+        if "speech" not in snapshot["flow"]:
+            snapshot["flow"] = build_flow(snapshot["rows"], names, zone)
+        return _detail(snapshot, record, reveal, body.get("show_note") is True, related)
     if action == "trace_export":
         return trace_cases.export(directory, snapshot, record, zone)
     if action == "trace_replay":

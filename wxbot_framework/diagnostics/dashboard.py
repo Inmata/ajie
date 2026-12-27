@@ -64,7 +64,7 @@ FAILED = {"not_submitted", "timeout", "expired", "invalid_reply", "queue_expired
           "blocked", "interrupted", "deadline", "call_limit"}
 CANCELLED = {"cancelled", "operator_cancelled", "snapshot_expired", "superseded"}
 SUMMARY_EVENTS = (*FIRST_EVENTS, "model.attempt", "front.stop",
-                  "reply.accept", "reply.closed", "reply.cancel", "image.start", "image.error",
+                  "reply.accept", "reply.closed", "reply.cancel", "public.followup", "status.end", "image.start", "image.error",
                   "image.worker_end", "writer.failed", "background.hourly", "background.proactive")
 # 队列拒绝补充已有回复任务，普通群消息的插件分发不单独生成任务。
 SUMMARY_FILTER = f"""(kind IN ({','.join('?' * len(SUMMARY_EVENTS))}) OR
@@ -219,6 +219,16 @@ def _delivery(item, fields, today, metrics, bucket):
 
 def _advance(item, kind, fields):
     reason = fields.get("reason")
+    if kind == "public.followup":
+        item["query_followup"] = reason != "retry"
+    if kind == "status.end":
+        if item.get("query_followup"):
+            item["ended"] = True
+        return
+    if kind in {"reply.closed", "front.exit"}:
+        item["ended"] = True
+    elif item.get("ended") and kind == "model.attempt":
+        return
     if kind == "delivery.request" and (fields.get("status") != "failed" or fields.get("role") != "answer"):
         return
     if item["status"] == "cancelled":
@@ -318,11 +328,13 @@ def summarize(rows, config, now, cancellable=()):
         status = item["status"]
         if ident in cancellable:
             status = "running"
+        elif item.get("ended") and status in {"skipped", "running"}:
+            status = "ended"
         elif status == "running" and now.timestamp() - item["last"] / 1e9 > 900:
             status = "pending"
         if status == "partial" and item["start"] >= midnight:
             metrics["partial"] += 1
-        summary = {"running": "处理中", "failed": "有失败记录", "pending": "暂无交付结果",
+        summary = {"running": "处理中", "ended": "已结束，未见正文提交确认", "failed": "有失败记录", "pending": "暂无交付结果",
                    "cancelled": "已取消", "skipped": "未发送正文",
                    "partial": "仅确认部分交付"}.get(status, item.get("proof", "已处理"))
         if item.get("first") is not None:

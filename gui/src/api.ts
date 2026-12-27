@@ -59,7 +59,7 @@ export type Task = {
   id: string
   time: string
   stage: string
-  status: 'running' | 'success' | 'partial' | 'failed' | 'cancelled' | 'skipped' | 'pending'
+  status: 'running' | 'success' | 'partial' | 'failed' | 'cancelled' | 'skipped' | 'pending' | 'ended'
   duration_ms: number | null
   first_answer_ms: number | null
   room: string
@@ -105,6 +105,7 @@ export type TraceNode = {
   duration_ms: number | null
   facts: {label: string; value: string}[]
 }
+type TraceReadout = {title: string; end: string; steps: {label: string; text: string; node: string | null}[]}
 export type TraceFlow = {
   nodes: TraceNode[]
   gaps: {start_ms: number; duration_ms: number}[]
@@ -113,6 +114,10 @@ export type TraceFlow = {
   first_ms: number | null
   complete_ms: number | null
   outcome: string
+  diagnosis?: TraceReadout | null
+  speech?: TraceReadout & {
+    segments: {part: number; label: string; language: string; elapsed: string; retries: number; node: string; captured: boolean}[]
+  } | null
   warnings: string[]
 }
 export type TraceScene = {
@@ -121,6 +126,7 @@ export type TraceScene = {
   items: {event: string; kind: string; title: string; sections: {label: string; value: string}[]}[]
 }
 export type TraceDetail = {
+  related?: {id: string; title: string; time: string}[]
   task: Task; flow: TraceFlow; scene: TraceScene; record: TraceRecord; incomplete: boolean; pending_write: boolean
 }
 export type TraceCatalog = {tasks: Task[]; next_before: number | null; notice: string; incomplete: boolean}
