@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from .dashboard import CANCELLED, FAILED, LABELS, STAGES, STEPS
+from .dashboard import CANCELLED, FAILED, LABELS, STAGES, STEPS, mention_queue_full
 from .task_evidence import (
     ACK, ACK_EVENTS, PURPOSES, TOKENS, TOOLS, Submissions, observed, request_key, timestamp,
 )
@@ -421,6 +421,7 @@ def _deliveries(rows, index, submissions):
     running, senders, returned = set(), set(), set()
     foreground = False
     stopped, failure, cancelled, dispatch = "", "", "", ""
+    refused = ""
     for row in rows:
         if submissions.receipt and row.get("run") != submissions.receipt.get("run"):
             continue
@@ -489,6 +490,9 @@ def _deliveries(rows, index, submissions):
         if kind in {"plugin.queue", "plugin.callback", "ingress.decision"}:
             if node["status"] in {"skipped", "failed", "cancelled"}:
                 dispatch = f"{node['title']} · {node['detail']}"
+                if kind == "plugin.queue" and submissions.receipt and mention_queue_full(
+                        f, submissions.receipt["fields"].get("mentioned")):
+                    refused = dispatch
             continue
         if kind in {"front.stop", "reply.cancel", "reply.interrupt", "front.exit", "reply.closed", "slow.job",
                     "image.worker_end"} and node["status"] in {"skipped", "failed", "cancelled"}:
@@ -530,7 +534,7 @@ def _deliveries(rows, index, submissions):
         reason = "正文提交失败" if all(state in {"failed", "not_submitted"} for state in pending) else "正文提交待核实"
     else:
         reason = "未见正文提交确认"
-    if cause := stopped or failure or dispatch:
+    if cause := stopped or failure or refused or dispatch:
         reason += " · " + cause
     return [], progress, False, prefix + reason
 

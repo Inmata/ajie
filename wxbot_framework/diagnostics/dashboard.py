@@ -242,6 +242,10 @@ def _advance(item, kind, fields):
     item["status"] = "partial" if "first" in item and status in {"failed", "cancelled"} else status
 
 
+def mention_queue_full(fields, mentioned):
+    return mentioned and fields.get("plugin") == "mention_chat" and fields.get("status") == "queue_full"
+
+
 def summarize(rows, config, now, cancellable=()):
     zone = now.tzinfo
     first_hour, midnight = _windows(now)
@@ -256,8 +260,7 @@ def summarize(rows, config, now, cancellable=()):
             continue
         if kind == "plugin.queue":
             item = tasks.get(root)
-            if (f.get("plugin") == "mention_chat" and f.get("status") == "queue_full" and item
-                    and item.get("mentioned") and item["status"] in {"pending", "running"}):
+            if item and mention_queue_full(f, item.get("mentioned")) and item["status"] in {"pending", "running"}:
                 item.update(status="failed", stage="艾特对话", issue="艾特对话 · 队列已满", last=utc)
             continue
         index = (utc // 1_000_000_000 - first_hour) // 3600

@@ -576,6 +576,8 @@ class ReplyTraceTest(TestCase):
     def test_full_mention_queue_reports_a_missed_request_across_all_views(self):
         self.host.save({"system.plugin_queue_size": 1})
         self.start(capture=False)
+        self.api(dict(action="plugin", name="stickers", op="enable"))
+        self.api(dict(action="plugin", name="stickers", op="save", settings={"sender_scope": "仅维护者"}))
         record = self.host.m.runtime.app.plugins.records["mention_chat"]
         record.ready.clear()
         try:
