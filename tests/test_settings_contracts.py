@@ -94,7 +94,8 @@ class SettingsContracts(unittest.TestCase):
         self.start()
         fields = {row["key"]: row["apply"] for row in self.m.state()["fields"]}
         self.assertEqual({key for key, policy in fields.items() if policy == "stop"},
-                         {"wechat.account", "wechat.owner", "members.history_enabled", "members.daily_clear"})
+                         {"wechat.account", "wechat.owner", "members.history_enabled", "members.daily_clear",
+                          "logs.trace", "logs.trace_budget_mib", "logs.capture_scene"})
         self.assertEqual(fields["wechat.reconnect_seconds"], "restart")
         self.save({"wechat.reconnect_seconds": 1.5})
         self.assertTrue(self.m.runtime.restart_required)
@@ -103,6 +104,8 @@ class SettingsContracts(unittest.TestCase):
         revision = self.m.store.load()["revision"]
         active = [{**room, "enabled": True} for room in fixture.GROUPS]
         for changes, extra in (({"members.daily_clear": True}, {}), ({"members.history_enabled": False}, {}),
+                               ({"logs.trace": False}, {}), ({"logs.trace_budget_mib": 96}, {}),
+                               ({"logs.capture_scene": True}, {}),
                                ({"wechat.owner": fixture.FRIEND}, {}), ({}, {"groups": active})):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "先停止"):
                 self.save(changes, **extra)

@@ -2,15 +2,13 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import time
 import zlib
 from contextlib import closing, contextmanager
 
-from ..storage.diagnostic_sqlite import diagnostic_reader
+from ..storage.diagnostic_sqlite import SCENE_FILE as FILE, diagnostic_reader, scene_writer
 
 
-FILE = "reply-scenes.sqlite3"
 MAX_PAGES = 8192  # 4 KiB 页面，最多 32 MiB，另留回滚日志空间。
 MAX_TEXT = 48 * 1024
 MAX_BUFFER = 64
@@ -47,7 +45,7 @@ def unseal(body):
 @contextmanager
 def archive(directory):
     directory.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(directory / FILE, timeout=0.1)) as db:
+    with closing(scene_writer(directory)) as db:
         db.execute("PRAGMA secure_delete=ON")
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute(f"PRAGMA max_page_count={MAX_PAGES}")

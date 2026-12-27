@@ -6,6 +6,8 @@ The caller owns deadline, page/statement limits and the connection's lifetime.
 from contextlib import closing, contextmanager
 import sqlite3
 
+SCENE_FILE = "reply-scenes.sqlite3"
+
 
 @contextmanager
 def diagnostic_reader(path):
@@ -14,6 +16,10 @@ def diagnostic_reader(path):
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA trusted_schema=OFF")
         yield db
+
+
+def scene_writer(directory):
+    return sqlite3.connect(directory / SCENE_FILE, timeout=0.1)
 
 
 def diagnostic_writer(directory):

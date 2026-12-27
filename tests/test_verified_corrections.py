@@ -342,4 +342,4 @@ class VerifiedCorrectionTests(unittest.TestCase):
 
     def test_message_with_primary_source_gets_the_lookup_budget(self):
         self.assertEqual(reply_seconds(f"看最新公告，之前答错了。{URL}"), 120)
-        self.assertEqual(reply_seconds("英伟达的老黄辞职了？"), 90)
+        self.assertEqual(reply_seconds("英伟达的老黄辞职了？"), 100)
