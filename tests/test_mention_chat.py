@@ -457,6 +457,7 @@ class FakeCtx:
         self.sent = []  # (方法名, 正文)
         self.before_guard = None  # 守卫之前的钩子，模拟发送层打字节奏等待期间进来的新消息
         self.guard_calls, self.expire_at_call, self.fail_at_send = 0, None, None
+        self.in_delivery = False
         self.completions = 0
         self.knowledge = MagicMock()
         self.knowledge.corrections = None
@@ -489,19 +490,25 @@ class FakeCtx:
 
     @contextmanager
     def response_guard(self, snapshot, personality):
-        self.guard_calls += 1
-        if self.expire_at_call is not None and self.guard_calls >= self.expire_at_call:
-            raise SnapshotExpired("记录已清空")
+        # 写作前也会核对上下文。这里只在真正尝试发送第 N 个气泡时模拟过期。
+        if self.in_delivery:
+            self.guard_calls += 1
+            if self.expire_at_call is not None and self.guard_calls >= self.expire_at_call:
+                raise SnapshotExpired("记录已清空")
         yield
 
     def _send(self, method, text, delivery_guard):
         if self.before_guard is not None:
             self.before_guard(len(self.sent))
-        with delivery_guard() if delivery_guard else nullcontext():
-            if self.fail_at_send is not None and len(self.sent) + 1 >= self.fail_at_send:
-                return False
-            self.sent.append((method, text))
-            return True
+        self.in_delivery = True
+        try:
+            with delivery_guard() if delivery_guard else nullcontext():
+                if self.fail_at_send is not None and len(self.sent) + 1 >= self.fail_at_send:
+                    return False
+                self.sent.append((method, text))
+                return True
+        finally:
+            self.in_delivery = False
 
     def reply_at(self, message, text, *, display_name=None, delivery_guard=None):
         self.at_target = message.sender_id
