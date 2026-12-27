@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
@@ -11,7 +10,6 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
-from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,7 +24,7 @@ class Case:
 
 
 # 校准中发现的漏判单独固定在加强后的测试上，保留原始故障与参考实现。
-CHECK_REVISION = "9408ad639afeb8ef67b35840a264ede686fff473"
+CHECK_REVISION = "9a9ce1f62d5f65038885bb0e2c83367d996e97ba"
 CASES = {
     "D01": Case(
         "74f10a70eb6b8610ce9c4dc5124dc9dba945f7dc",
@@ -79,6 +77,39 @@ CASES = {
         ("test_ajie_management.ManagementTest.test_unconfigured_backup_is_editable_after_a_saved_scene",),
         ("test_ajie_reply_trace.ReplyTraceTest.test_disabling_one_group_removes_its_copies_when_reenabled",),
     ),
+    "D07": Case(
+        "a6c63f0f9f2b7464093d02ea2414471df5a0b8f4",
+        ("wxbot_framework/diagnostics/dashboard.py",),
+        ("test_ajie_reply_trace.ReplyTraceTest.test_overview_allows_trace_writer_while_summarizing_the_snapshot",
+         "test_ajie_reply_trace.ReplyTraceTest.test_overview_denies_revoked_snapshot_even_after_writer_exits",),
+        ("test_ajie_reply_trace.ReplyTraceTest.test_history_off_blocks_live_and_frozen_reads",
+         "test_ajie_reply_trace.ReplyTraceTest.test_disabling_one_group_removes_its_copies_when_reenabled",),
+        ("test_ajie_reply_trace",),
+    ),
+    "D08": Case(
+        "76348348f6659730e2fbeb3c27638035874dd75a",
+        ("tools/acceptance/replay.py",),
+        ("test_acceptance_replay.AcceptanceReplayTest.test_at_delivery_strips_only_the_transport_header",
+         "test_acceptance_scenes.TestSyntheticScenes.test_restricted_mention_compares_planned_sent_and_received_text",),
+        ("test_acceptance_replay.AcceptanceReplayTest.test_identical_bodies_keep_delivery_roles_and_only_verified_writing_advances_series",
+         "test_acceptance_scenes.TestSyntheticScenes.test_followup_quotes_the_delivered_answer_in_its_own_room",),
+    ),
+    "D09": Case(
+        "d8f5b02e96f7232d7dfa2e9e521e8c8c9f46d5b9",
+        ("ajie/runtime.py",
+         "wxbot_framework/diagnostics/__init__.py",
+         "wxbot_framework/diagnostics/recorder.py",),
+        ("test_ajie_reply_trace.ReplyTraceTest.test_stop_keeps_ownership_until_final_archive_write_allows_marking",),
+        ("test_trace_core_faults.Faults.test_writer_hang_bounded_slots_and_visible_pressure",
+         "test_ajie_reply_trace.ReplyTraceTest.test_stopping_discards_already_expired_data_even_without_new_messages",),
+    ),
+    "D10": Case(
+        "ba625594563c60aef4b4f4e9b217ab9a2c40209f",
+        ("wxbot_framework/diagnostics/store.py",),
+        ("test_trace_write_coalescing.CoalescingTests.test_healthy_idle_has_no_writes_but_retention_and_coverage_still_advance",),
+        ("test_trace_write_coalescing.CoalescingTests.test_clean_shutdown_without_new_events_still_closes_run",
+         "test_trace_core_faults.Faults.test_writer_hang_bounded_slots_and_visible_pressure",),
+    ),
 }
 
 
@@ -96,8 +127,10 @@ def copy_answer(case, directory, answer):
 
 def prepare(case, directory, version, answer):
     base = git("rev-parse", case.reference + "^").decode().strip()
-    with ZipFile(BytesIO(git("archive", "--format=zip", base))) as files:
-        files.extractall(directory)
+    # 回放从 HEAD 和工作区差异记录运行版本。临时仓库只取修复前的那一次提交。
+    git("init", "--quiet", "--template=", directory)
+    git("-C", directory, "fetch", "--quiet", "--no-tags", "--depth=1", ROOT, base)
+    git("-C", directory, "switch", "--quiet", "--detach", base)
     if version == "reference":
         for name in case.allowed:
             (directory / name).write_bytes(git("show", f"{case.reference}:{name}"))
