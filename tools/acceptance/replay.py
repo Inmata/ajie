@@ -296,8 +296,8 @@ class Receiver:
         return result
 
     def send_at_text(self, room, text, members):
-        from wxbot_framework.messaging.mentions import strip_at_labels
-        return self.send_text(room, strip_at_labels(text).strip())
+        # 发送端单独占一行的艾特前缀。下一行起保留分段空白和正文里引用的艾特。
+        return self.send_text(room, text.split("\n", 1)[1])
 
     def send_image(self, room, path):
         if not Path(path).is_file():
@@ -399,11 +399,12 @@ def wrap_send(original, events):
     return send
 
 
-def observe_speech(stack, events, anchors, module):
+def observe_speech(stack, events, anchors, package):
+    from wxbot_framework.conversation import utterance
     from wxbot_framework.conversation.utterance import SpeakResult, plan_utterance
     from wxbot_framework.integrations.reply_budget import CURRENT
 
-    original = module.speak
+    original = utterance.speak
 
     @wraps(original)
     def speak(text, **options):
@@ -433,7 +434,10 @@ def observe_speech(stack, events, anchors, module):
                 if result.failed or error or list(sent) != list(plan.parts):
                     events.block(key, "未能完整提交计划中的文字")
 
-    stack.enter_context(patch.object(module, "speak", speak))
+    # 点名回答在调用时导入 speak，常规交付和朗读在加载插件时已绑定它。
+    for module in (utterance, sys.modules[package], sys.modules.get(package + ".reply_delivery")):
+        if getattr(module, "speak", None) is original:
+            stack.enter_context(patch.object(module, "speak", speak))
 
 
 def contains_medium(expected, medium):
@@ -813,9 +817,7 @@ def replay(args, source, cases, events, home, *, echo_first=False):
                     mention.room_state.put(case["room"], "mention_voice_reply", {**previous, case["sender"]: True})
             text_only = any(case.get("expectation") == "text_reply" for case in cases)
             if events.capture_http or text_only:
-                package = type(mention).__module__
-                delivery = sys.modules.get(package + ".reply_delivery", sys.modules[package])
-                observe_speech(stack, events, anchors, delivery)
+                observe_speech(stack, events, anchors, type(mention).__module__)
             if "song_request" in selected:
                 songbook = app.plugins.records["song_request"].instance.songs
                 voice = app.plugins.records["voice_reply"].instance.voice

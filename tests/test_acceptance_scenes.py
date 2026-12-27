@@ -93,6 +93,18 @@ with series.fixture(d, require_previous=False) as (config, name):
                     if other.rsplit("-", 1)[0] != story:
                         self.assertNotIn(body, prompt)
 
+    def test_restricted_mention_compares_planned_sent_and_received_text(self):
+        from eval.group_chat import requests
+
+        pair = [r for r in requests("holdout") if r["case_id"].startswith("GRPH111-")]
+        self.assertEqual(len(pair), 2)
+        rows = [e for e in self.replay(pair, captured=True) if e["case_id"] == pair[1]["case_id"]]
+        self.assertTrue(any(e.get("purpose") == "点名后的文字答复" for e in rows))
+        speech, = [e for e in rows if e["kind"] == "speech"]
+        received = [e["body"] for e in rows if e["kind"] == "received" and e["purpose"] == "answer"]
+        self.assertEqual(speech["planned"], received)
+        self.assertEqual(speech["sent"], received)
+
     def test_followup_quotes_the_delivered_answer_in_its_own_room(self):
         from eval.group_chat import cases, requests, review_context
 

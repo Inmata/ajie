@@ -87,6 +87,19 @@ class AcceptanceReplayTest(unittest.TestCase):
         events.emit(key, "model", purpose="写回复", status="failed")
         self.assertFalse(events.delivered_write(key))
 
+    def test_at_delivery_strips_only_the_transport_header(self):
+        from tools.acceptance.replay import Receiver
+
+        case = sample(1, "接着讲")
+        key = case["case_id"]
+        events = Events([case], StringIO())
+        receiver = Receiver(events)
+        chunks = ["第一步\n\n", "    下一步引用 @小明\u2005的说法"]
+        with bound(CASE, key):
+            for text in chunks:
+                receiver.send_at_text(case["room"], "@甲\u2005 @乙\u2005\n" + text, ["a", "b"])
+        self.assertEqual(events.answers[key], [("text", part) for part in chunks])
+
     def test_restricted_answer_starts_writing_before_review(self):
         stream = StringIO()
         case = sample(0, "")
