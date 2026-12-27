@@ -40,9 +40,15 @@ jobs:
           python -m eval.run
       - name: 安装依赖
         run: |
+          $gui = Join-Path $PWD 'gui'
+          $frontend = Start-ThreadJob {
+            npm --prefix $using:gui ci --no-audit --no-fund
+            if ($LASTEXITCODE) { throw "前端依赖安装失败，退出码 $LASTEXITCODE" }
+          }
           python -m pip install -r requirements-build.txt
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm --prefix gui ci --no-audit --no-fund
+          $pipCode = $LASTEXITCODE
+          Receive-Job $frontend -Wait -AutoRemoveJob -ErrorAction Stop
+          exit $pipCode
       - name: 桌面交互与样式
         if: matrix.task == '回归'
         run: npm --prefix gui test
