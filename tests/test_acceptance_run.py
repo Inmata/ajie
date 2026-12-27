@@ -1,12 +1,12 @@
 import json
 from pathlib import Path
-import subprocess
-import sys
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import unittest
 
 from support.recyclable_tempdir import RecyclableTemporaryDirectory
 from tools.acceptance.gateway import HELIUM_LOW, FixedRoute
-from tools.acceptance.run import route_audit, schedule
+from tools.acceptance.run import main, route_audit, schedule
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,14 +64,17 @@ class AcceptanceRunTest(unittest.TestCase):
                           expectation=["text"], context_message_id="", reply_to=0, snapshot=[], receipts=[])
                      for i, cohort in enumerate(("sample", "sample", "history"))]
             manifest.write_text(json.dumps(dict(schema=1, cases=cases)), encoding="utf-8")
-            command = [sys.executable, "-B", "-X", "utf8", "-m", "tools.acceptance.run", "--baseline", str(ROOT),
-                       "--candidate", str(ROOT), "--manifest", str(manifest), "--out", str(out),
-                       "--batch-size", "1", "--recorded-response"]
-            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=35)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            # 同一进程调度，六个版本和分组仍分别启动独立回放。超时按单批计算。
+            console = StringIO()
+            with redirect_stdout(console), redirect_stderr(console):
+                main(["--baseline", str(ROOT), "--candidate", str(ROOT), "--manifest", str(manifest),
+                      "--out", str(out), "--batch-size", "1", "--timeout", "35", "--recorded-response"])
             raw = (out / "report" / "report.json").read_text(encoding="utf-8")
-            self.assertNotIn("保密正文", raw + result.stdout)
+            self.assertNotIn("保密正文", raw + console.getvalue())
             data = json.loads(raw)
+            self.assertEqual([r["leg"] for r in data["runs"]], [
+                "sample-1-baseline", "sample-1-candidate", "sample-2-candidate", "sample-2-baseline",
+                "history-1-baseline", "history-1-candidate"])
             self.assertEqual(len(data["pairs"]), 3)
             self.assertTrue(all(pair["comparable"] for pair in data["pairs"]))
             self.assertEqual(data["paired_confirmations"]["sample"]["baseline"]["first_ms"]["n"], 2)
