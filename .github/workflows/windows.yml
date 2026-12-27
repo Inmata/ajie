@@ -52,6 +52,18 @@ jobs:
       - name: 桌面交互与样式
         if: matrix.task == '回归'
         run: npm --prefix gui test
+      - name: 在隔离桌面验证新手引导、群公告和模型设置
+        if: matrix.task == '回归'
+        run: |
+          python -m pip install playwright==1.57.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m playwright install chromium --only-shell
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm --prefix gui run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m tools.isolated_desktop tools.guide_check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m tools.isolated_desktop tools.product_check
       - name: 回复口吻与发送边界
         if: matrix.task == '回归'
         run: python -m tools.reply_voice_gate --checkout

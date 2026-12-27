@@ -10,7 +10,6 @@ from wxbot_framework.integrations.jev import JevClient
 from wxbot_framework.integrations.llm import LLMClient
 from wxbot_framework.memory.worker import MemoryWorker
 from wxbot_framework.messaging.message import Message
-from wxbot_framework.settings_file import model_settings
 
 
 class LiveChanges(unittest.TestCase):
@@ -102,6 +101,38 @@ class LiveChanges(unittest.TestCase):
             current = self.m.runtime.app.plugins.records["mention_chat"].context.llm
             self.assertEqual(current.chat_reasoning_effort, expected)
 
+    def test_reply_limits_follow_running_settings_for_both_kinds_of_mention(self):
+        from wxbot_framework.integrations.reply_budget import CURRENT
+        from wxbot_framework.integrations import llm
+
+        self.start()
+        changes = {"llm.reply_timeout_seconds": 143, "llm.detail_reply_timeout_seconds": 169,
+                   "llm.chat_timeout_seconds": 150}
+        self.save(changes)
+        before = self.m.state()["revision"]
+        for key, invalid in (("llm.reply_timeout_seconds", 74), ("llm.detail_reply_timeout_seconds", 601)):
+            with self.assertRaises(ValueError):
+                self.save({key: invalid})
+        self.assertEqual(self.m.state()["revision"], before)
+        observed = []
+        original = llm.urlopen
+
+        def capture(request, timeout):
+            budget = CURRENT.get()
+            if budget and request.full_url.endswith("/chat/completions"):
+                observed.append((budget.deadline - budget.arrived, timeout))
+            return original(request, timeout)
+
+        with patch.object(llm, "urlopen", capture):
+            for sequence, (query, limit) in enumerate((("一箱三个，两箱几个", 143), ("详细说说两箱怎么计算", 169)), start=15):
+                observed.clear()
+                self.receiver.receive("@A姐\u2005" + query, sequence=sequence)
+                self.assertTrue(self.receiver.sent.wait(5))
+                self.assertTrue(observed)
+                self.assertEqual(observed[0][0], limit)
+                cap = min(150, limit - 10)
+                self.assertTrue(cap - 6 < observed[0][1] <= cap, observed)
+
     def test_tool_settings_reach_all_live_clients_and_refuse_busy_switch(self):
         self.save({"logs.trace": False})
         for name in ("web_search", "vision", "image_generation"):
@@ -110,7 +141,8 @@ class LiveChanges(unittest.TestCase):
         manager = self.m.runtime.plugins
         chat = manager.records["mention_chat"]
         changes = {"llm.magpie_tools.base_url": "http://127.0.0.1:39123",
-                   "llm.magpie_tools.timeout_seconds": 17, "llm.magpie_tools.max_result_chars": 777}
+                   "llm.magpie_tools.timeout_seconds": 17, "llm.magpie_tools.max_result_chars": 777,
+                   "llm.magpie_tools.search_timeout_seconds": 124}
         old = self.m.store.load()["llm"]["magpie_tools"]
         for feature in ("tools.search", "tools.vision", "tools.image"):
             with self.subTest(feature=feature), manager.borrow_service(feature, fixture.ROOM) as current:
@@ -122,6 +154,7 @@ class LiveChanges(unittest.TestCase):
         with manager.borrow_service("tools.search", fixture.ROOM) as search, \
                 manager.borrow_service("tools.vision", fixture.ROOM) as vision, \
                 manager.borrow_service("tools.image", fixture.ROOM) as images:
+            self.assertEqual(search.search_timeout, 124)
             for client in (search, vision.client):
                 self.assertEqual((client.base_url, client.timeout, client.max_result_chars),
                                  (changes["llm.magpie_tools.base_url"], 17, 777))
@@ -257,37 +290,35 @@ class Plugin:
         self.assertEqual(starts.call_count, 1)
         self.assertEqual(self.m.runtime.app.memory_worker.extractor.model, "test/new-main")
 
-    def migrate(self, *, bot_options=None, **plugins):
-        source = self.temp / "old"
-        source.mkdir()
-        bot = {"wechat_account": fixture.BOT, "backend": "native_text", "plugins": plugins, **(bot_options or {})}
-        members = {"database_file": "missing.db", "groups": {fixture.ROOM: [], fixture.OFF: []}, "history_enabled": True}
-        for name, data in (("bot_config", bot), ("members_config", members),
-                           ("llm_config", model_settings(self.m.store.path))):
-            (source / f"{name}.json").write_text(json.dumps(data), encoding="utf8")
-        self.api({"action": "migrate", "path": str(source), "preview": False})
+    def restore_and_start(self):
+        saved = self.api({"action": "backup"})
+        self.save({"members.history_enabled": False}, groups=fixture.GROUPS)
+        self.api({"action": "restore", "id": saved["id"]})
         self.start()
         return self.m.runtime.app
 
-    def test_import_preserves_omitted_enabled_flags_without_starting_unsolicited_messages(self):
-        app = self.migrate(idiom_chain={"target_rounds": 20}, proactive_chat={"quiet_seconds": 8},
-                           stickers={"enabled": False})
+    def test_restore_keeps_explicit_plugin_switches_without_unsolicited_messages(self):
+        for name in ("knowledge", "idiom_chain", "chat_summary"):
+            self.plugin(name, "enable")
+        app = self.restore_and_start()
         for name in ("knowledge", "idiom_chain", "chat_summary"):
             self.assertTrue(app.plugins.is_active(name), name)
         for name in ("stickers", "proactive_chat", "repeat"):
             self.assertFalse(app.plugins.is_active(name), name)
         self.assertFalse(self.receiver.messages)
 
-    def test_import_keeps_voice_transcription_without_mentions(self):
-        paths = self.media("本地转写")
-        app = self.migrate(bot_options={"media": {"asr": paths["media.asr"]}},
-                           mention_chat={"enabled": False})
+    def test_restore_keeps_voice_transcription_without_mentions(self):
+        self.save(self.media("本地转写"))
+        self.plugin("mention_chat", "disable")
+        self.plugin("voice_recognition", "enable")
+        app = self.restore_and_start()
         self.assertFalse(app.plugins.is_active("mention_chat"))
         self.assertTrue(app.plugins.has_feature("media.asr", room=fixture.ROOM))
 
-    def test_import_keeps_images_limited_after_renaming_and_switching_rooms(self):
+    def test_restore_keeps_images_limited_after_renaming_and_switching_rooms(self):
         from wxbot_framework.integrations.wechat import NativeTextBackend
-        self.migrate(bot_options={"image_allowlist": [fixture.OFF]})
+        self.save({}, groups=[dict(g, enabled=True, images=g["id"] == fixture.OFF) for g in fixture.GROUPS])
+        self.restore_and_start()
         groups = self.m.state()["groups"]
         self.assertEqual({g["id"]: g["images"] for g in groups}, {fixture.ROOM: False, fixture.OFF: True})
         self.save({}, groups=[dict(g, name="改名") for g in groups])
@@ -303,8 +334,9 @@ class Plugin:
         self.save({}, groups=[dict(g, images=True) for g in groups])
         self.assertEqual(allowed(), frozenset({fixture.ROOM, fixture.OFF}))
 
-    def test_import_maps_legacy_tool_switch_without_leaving_hidden_veto(self):
-        app = self.migrate(mention_chat={"enabled": True, "tools": {"enabled": False, "vision_threshold": 0.8}})
+    def test_restored_tool_threshold_does_not_override_live_switches(self):
+        self.plugin("mention_chat", "save", settings={"tools": {"vision_threshold": 0.8}})
+        app = self.restore_and_start()
         for name, feature in (("web_search", "tools.search"), ("vision", "tools.vision")):
             self.assertFalse(app.plugins.has_feature(feature, room=fixture.ROOM))
             self.plugin(name, "enable")
@@ -313,9 +345,13 @@ class Plugin:
         self.assertIsNotNone(tools)
         self.assertEqual(tools["vision_threshold"], 0.8)
 
-    def test_import_preserves_repeat_schedule_and_one_editable_room_filter(self):
+    def test_restore_preserves_repeat_schedule_and_editable_room_filters(self):
         options = dict(start_hour=9, end_hour=18, quiet_seconds=6, max_wait_seconds=15, mention_aliases=["测试别名"])
-        app = self.migrate(proactive_chat=dict(enabled=True, rooms=[fixture.ROOM], **options))
+        self.save({}, groups=[dict(g, enabled=True) for g in fixture.GROUPS])
+        for name in ("proactive_chat", "repeat"):
+            self.plugin(name, "save", include_rooms=[fixture.ROOM], settings=options)
+            self.plugin(name, "enable")
+        app = self.restore_and_start()
         for name in ("proactive_chat", "repeat"):
             context = app.plugins.records[name].context
             self.assertFalse(context.allows_room(fixture.OFF))

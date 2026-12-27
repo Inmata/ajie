@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  Boxes, Brain, ChartNoAxesCombined, Images, Layers, MessageSquareHeart,
+  Boxes, Brain, ChartNoAxesCombined, Images, Layers, MessageSquareHeart, Megaphone,
   Route as RouteIcon, Settings2, SlidersHorizontal, UsersRound, Vote, Waypoints,
 } from '@lucide/vue'
 import { computed } from 'vue'
@@ -9,7 +9,7 @@ import { titles, useConsole, type Route } from '../console'
 const { state, route, go } = useConsole()
 const emit = defineEmits<{selected: []}>()
 const sections = [
-  ['工作区', [['home', Layers], ['rooms', UsersRound], ['tasks', ChartNoAxesCombined], ['trace', RouteIcon]]],
+  ['工作区', [['home', Layers], ['rooms', UsersRound], ['announcements', Megaphone], ['tasks', ChartNoAxesCombined], ['trace', RouteIcon]]],
   ['对话能力', [['persona', MessageSquareHeart], ['models', Waypoints], ['plugins', Boxes]]],
   ['数据与偏好', [['memory', Brain], ['media', Images], ['review', Vote], ['settings', Settings2]]],
 ] as const
@@ -22,7 +22,7 @@ async function select(item: Route) {
 
 <template>
   <nav aria-label="主导航">
-    <button v-if="!state.configured" :aria-current="route === 'setup' ? 'page' : undefined" @click="select('setup')">
+    <button v-if="!state.configured && !state.running" :aria-current="route === 'setup' ? 'page' : undefined" @click="select('setup')">
       <SlidersHorizontal/>初次设置
     </button>
     <div v-for="[title, pages] in sections" :key="title" class="nav-group">

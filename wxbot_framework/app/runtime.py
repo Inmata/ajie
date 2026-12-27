@@ -227,24 +227,23 @@ class BotApplication:
         if self.memory_options["enabled"] and not self.memory_worker and memory_rooms:
             options = {key: self.memory_options[key] for key in (
                 "batch_size", "flush_seconds", "persona_refresh_hours", "persona_days")}
+            jev = self._jev_client(path) if options["persona_refresh_hours"] else None
             self.memory_worker = self._activate("memory.learning", memory_rooms, model_file=path,
-                                                jev=self._jev_client(), options=options)
+                                                jev=jev, options=options)
         if self.hourly_options["enabled"] and not self.hourly_scheduler and hourly_rooms:
             options = {key: value for key, value in self.hourly_options.items() if key != "enabled"}
             self.hourly_scheduler = self._activate(
                 "timers.hourly", hourly_rooms, service=self.service, options=options,
-                jev=self._jev_client(), ready=lambda: self._connection_ready,
+                jev=self._jev_client(path), ready=lambda: self._connection_ready,
                 stale_minutes=lambda: self.hourly_options["stale_candidate_minutes"])
 
-    def _jev_client(self):
-        """人格补充的安全筛查客户端；配置缺失时关闭归纳，只记错误类型，不回显密钥。"""
-        if not self.memory_options.get("persona_refresh_hours"):
-            return None
+    @staticmethod
+    def _jev_client(path):
         from ..integrations.jev import JevClient
         try:
-            return JevClient.from_file(self.store.path.parent / self.config.get("llm_config_file", "llm_config.json"))
+            return JevClient.from_file(path)
         except Exception as error:
-            logger.warning("人格补充已关闭：Jev 配置不可用 error=%s", type(error).__name__)
+            logger.warning("后台任务的判断服务不可用 error=%s", type(error).__name__)
             return None
 
     def run(self, *, seconds=0, trace_options=None):

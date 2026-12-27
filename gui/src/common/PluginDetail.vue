@@ -12,6 +12,8 @@ import PluginInstall from './PluginInstall.vue'
 import RoomOptions from './RoomOptions.vue'
 import Empty from './Empty.vue'
 import MemberPicker from './MemberPicker.vue'
+import ToolThresholds from './ToolThresholds.vue'
+import IdiomNames from './IdiomNames.vue'
 
 const props = defineProps<{plugin: Plugin}>()
 const emit = defineEmits<{close: []; toggle: []}>()
@@ -20,6 +22,7 @@ const tab = ref('运行状态')
 const upgrade = ref(false)
 const limited = ref(false)
 const overrides = ref<InstanceType<typeof RoomOptions>>()
+const parameterError = ref('')
 const selected = ref<string[]>([])
 const rooms = ref<{id: string; name: string; hint: string}[]>([])
 let original: string[]
@@ -88,6 +91,8 @@ const contextualError = computed(() => {
   if (!String(values.value.contextual_model || '').trim()) return '开启上下文判断时请填写判断模型。'
   return ''
 })
+const invalid = computed(() => !validation.value.valid || scopeError.value || memberMissing.value ||
+  !!contextualError.value || !!overrides.value?.error || !!parameterError.value)
 
 function resetAll() {
   overrides.value?.reset()
@@ -98,7 +103,7 @@ async function close() {
   if (!dirty.value || await discard()) emit('close')
 }
 async function submit() {
-  if (!dirty.value || scopeError.value || memberMissing.value || contextualError.value || overrides.value?.error) return
+  if (!dirty.value || busy.value || invalid.value) return
   const data = await prepare()
   if (!data) return
   const scope = scopeDirty.value ? {
@@ -215,7 +220,11 @@ async function remove() {
       <fieldset v-for="{title, items, common, hint} in sections" :key="title" class="stack" :disabled="busy">
         <div class="row between"><h3>{{ title }}</h3><small v-if="hint">{{ hint }}</small></div>
         <template v-for="field in items" :key="field.key">
-          <FieldInput v-if="plugin.name === 'mention_chat' && field.key === 'contextual_rooms'"
+          <ToolThresholds v-if="plugin.name === 'mention_chat' && field.key === 'tools'"
+            v-model="values[field.key]" v-model:error="parameterError"/>
+          <IdiomNames v-else-if="plugin.name === 'idiom_chain' && field.key === 'member_names'"
+            v-model="values[field.key]" v-model:error="parameterError" :selected="selected"/>
+          <FieldInput v-else-if="plugin.name === 'mention_chat' && field.key === 'contextual_rooms'"
             v-model="values[field.key]" :field="field" :hide-policy="common">
             <label v-for="room in contextualChoices" :key="room.id" class="check item">
               <input v-model="contextualRooms" type="checkbox" :name="field.key" :value="room.id"
@@ -234,12 +243,13 @@ async function remove() {
     <RoomOptions v-if="roomFields.length" v-show="tab === '分群参数'" ref="overrides"
       :fields="roomFields" :defaults="values" :selected="selected" :busy="busy" :saved="plugin.room_overrides || {}"/>
     <p v-if="overrides?.error" class="negative" role="alert">{{ overrides.error }}</p>
+    <p v-if="parameterError" class="negative" role="alert">{{ parameterError }}</p>
     <p v-if="!validation.valid && tab !== '插件参数'" class="negative">请先修正插件参数。</p>
     <p v-if="memberMissing && tab !== '适用群聊'" class="negative">请在「适用群聊」指定可用成员。</p>
     <p v-if="scopeError && tab !== '适用群聊'" class="negative">请先选择适用群聊。</p>
     <template #actions>
       <SaveBar v-if="dirty || conflict" :dirty="dirty" :conflict="conflict" form="plugin-draft"
-        :disabled="busy || !validation.valid || scopeError || memberMissing || !!contextualError || !!overrides?.error" @reset="resetAll"/>
+        :disabled="busy || invalid" @reset="resetAll"/>
       <button v-else @click="close">完成</button>
     </template>
     <PluginInstall v-if="upgrade" :plugin="plugin" @close="upgrade = false"/>

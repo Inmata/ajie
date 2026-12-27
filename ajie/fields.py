@@ -4,6 +4,7 @@ from __future__ import annotations
 from math import isfinite
 
 from wxbot_framework.feature_config import FEATURE_RANGES, feature_options
+from wxbot_framework.integrations.reply_budget import DETAIL_REPLY_SECONDS, REPLY_RANGE, REPLY_SECONDS, SEARCH_WALL_SECONDS
 
 FIELDS = {}
 PATHS = {}
@@ -30,20 +31,28 @@ field("微信", "wechat.owner", "维护者微信 ID", "", path="owner_wxid", app
 field("微信", "wechat.pid", "微信进程号", 0, path="wechat_pid", low=0, help="通常留 0，由程序按账号选择。")
 field("微信", "wechat.reconnect_seconds", "重连间隔（秒）", 5, low=0.1, decimal=True, path="reconnect_seconds")
 field("微信", "maintenance.default_room", "管理命令的默认群", "")
-field("微信", "maintenance.startup_greeting", "启动问候", {}, help="留空保持安静。需要时填写 room 和 text。")
-field("微信", "maintenance.announcements", "待发送公告", [], kind="json", help="每条需有唯一 id、目标群 room 和正文 text，启动后依次发送。")
+field("群公告", "maintenance.startup_greeting", "启动问候", {}, apply="stop")
+field("群公告", "maintenance.announcements", "启动公告", [], kind="json", apply="stop")
+field("群公告", "notice_draft", "公告草稿", "", kind="textarea", apply="live")
+field("群公告", "notice_draft_room", "草稿目标群", "", apply="live")
+field("群公告", "notice_draft_plugins", "草稿插件署名", [], apply="live")
 field("模型", "llm.base_url", "模型接口地址", "", apply="reload", help="兼容 OpenAI 的接口根地址。切换地址时请同步更新密钥。")
 field("模型", "llm.api_key", "接口密钥", "", kind="secret", apply="reload")
-field("模型", "llm.model", "主模型", "agy-tui/gemini-helium", apply="reload")
-field("模型", "llm.timeout_seconds", "请求超时（秒）", 20, apply="reload", low=1, high=60, decimal=True)
-field("模型", "llm.chat_timeout_seconds", "对话超时（秒）", 75, apply="reload", low=1, high=180, decimal=True,
-      help="每次等模型的上限。普通艾特从接收起共 100 秒，最后 10 秒留给核对和发送。首次等待越长，留给重试的时间越少。")
+field("模型", "llm.model", "主模型", "", apply="reload")
+field("模型", "llm.timeout_seconds", "基础请求超时（秒）", 20, apply="reload", low=1, high=60, decimal=True,
+      help="结构化处理等基础请求使用这个上限。")
+field("模型", "llm.reply_timeout_seconds", "普通艾特（秒）", REPLY_SECONDS, apply="reload",
+      low=REPLY_RANGE[0], high=REPLY_RANGE[1])
+field("模型", "llm.detail_reply_timeout_seconds", "详答或明确检索（秒）", DETAIL_REPLY_SECONDS, apply="reload",
+      low=REPLY_RANGE[0], high=REPLY_RANGE[1])
+field("模型", "llm.chat_timeout_seconds", "模型写一次回复最多等（秒）", 75, apply="reload", low=1, high=180, decimal=True,
+      help="每次撰写还受本轮剩余时间限制。群内深度取材另有计时规则。")
 for key, label, default, low, high in (
         ("max_tokens", "基础回复上限（令牌）", 512, 128, 4096),
         ("chat_max_tokens", "聊天回复上限（令牌）", 1024, 128, 4096),
         ("detail_max_tokens", "详细回复上限（令牌）", 3072, 128, 4096)):
     field("模型", "llm." + key, label, default, apply="reload", low=low, high=high)
-for name, label, default in (("reasoning_effort", "推理档位", "low"),
+for name, label, default in (("reasoning_effort", "推理档位", "默认"),
                              ("chat_reasoning_effort", "对话推理档位", "默认"),
                              ("learning.reasoning_effort", "学习推理档位", "默认")):
     field("模型", "llm." + name, label, default, kind="select", options=EFFORTS, apply="reload")
@@ -53,7 +62,14 @@ field("模型", "llm.jev.base_url", "判断接口地址", "", apply="reload", he
 field("模型", "llm.jev.api_key", "判断接口密钥", "", kind="secret", apply="reload")
 field("模型", "llm.jev.timeout_seconds", "判断超时（秒）", 30, low=1, high=120, decimal=True, apply="reload")
 field("模型", "llm.magpie_tools.base_url", "工具服务地址", "http://127.0.0.1:3425", apply="reload")
-field("模型", "llm.magpie_tools.timeout_seconds", "工具超时（秒）", 45, low=1, high=120, decimal=True, apply="reload")
+field("模型", "llm.magpie_tools.timeout_seconds", "工具连接与请求超时（秒）", 45, low=1, high=120, decimal=True, apply="reload",
+      help="联网时限制建立连接的时间。等候搜索结果另有上限。")
+field("模型", "llm.magpie_tools.search_timeout_seconds", "联网搜索最多等待（秒）", SEARCH_WALL_SECONDS, low=1, high=600, apply="reload",
+      help="从首次检索起计时，补查共用剩余时间。等待搜索结果时暂停普通回复计时。")
+field("模型", "llm.magpie_tools.max_image_bytes", "看图文件上限（字节）", 10 * 1024 * 1024, low=1024, high=50 * 1024 * 1024,
+      apply="reload", help="默认 10 MiB，超出上限的文件不会交给识图服务。")
+field("模型", "llm.magpie_tools.image_roots", "允许看图的本机目录", [], kind="list", apply="reload",
+      help="每行一个绝对目录。留空不额外限制，填入后只读取这些目录里的图片。")
 field("模型", "llm.magpie_tools.max_result_chars", "工具结果保留字符", 4000, low=200, high=20000, apply="reload")
 field("人格", "persona.name", "名字", "A 姐", apply="live")
 field("人格", "persona.voice", "默认音色", "星瞳", apply="live", help="群内单独设置的音色优先。")
@@ -68,12 +84,13 @@ field("聊天", "text_send_delay.enabled", "模拟打字间隔", True, apply="li
 field("聊天", "text_send_delay.characters_per_group", "每组字数", 10, low=1, high=10000, apply="live")
 field("聊天", "text_send_delay.min_seconds", "每组最少秒数", 0.1, low=0, high=60, decimal=True, apply="live")
 field("聊天", "text_send_delay.max_seconds", "每组最多秒数", 0.3, low=0, high=60, decimal=True, apply="live")
+memory_defaults, hourly_defaults = feature_options({})
 for section, group, settings, names in (
-        ("memory", "记忆", feature_options({})[0], {
+        ("memory", "记忆", memory_defaults, {
             "enabled": "后台学习", "batch_size": "每批消息数", "flush_seconds": "最长等待（秒）",
             "persona_refresh_hours": "人格补充间隔（小时，0 关闭）", "persona_days": "人格观察天数",
         }),
-        ("hourly_chat", "定时", feature_options({})[1], {
+        ("hourly_chat", "定时", hourly_defaults, {
             "enabled": "定时聊天", "start_hour": "开始时刻（小时）", "end_hour": "结束时刻（小时）",
             "evening_start_hour": "晚间开始（小时）", "active_min_minutes": "白天最小间隔（分钟）",
             "active_max_minutes": "白天最大间隔（分钟）", "evening_min_minutes": "晚间最小间隔（分钟）",
@@ -86,6 +103,9 @@ for section, group, settings, names in (
         low, high = FEATURE_RANGES[section].get(key, (None, None))
         field(group, section + "." + key, label, settings[key], low=low, high=high,
               decimal=key == "flush_seconds", apply="reload")
+field("记忆", "memory.seed_file", "本地知识种子文件（可选）", "", kind="path",
+      help=f"填写相对于本实例数据目录的 JSON 文件路径。留空沿用 {memory_defaults['seed_file']}。"
+           "启动时若文件存在，将导入已启用群的知识。")
 for key, label in (("songs", "曲库目录"), ("voice", "声音模型目录"), ("images", "图片资料目录"),
                    ("asr", "语音识别资源目录")):
     field("媒体", "media." + key, label, "", kind="path", apply="reload", help="本机已有资源的绝对路径，留空使用数据目录。")
@@ -117,11 +137,20 @@ def checked(key, value):
     elif kind == "bool":
         if type(value) is bool:
             return value
+    elif kind == "list":
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            return value
     elif kind == "json":
         if isinstance(value, type(info["default"])):
             return value
-    elif kind == "secret" and value is None:
-        return None
+    elif kind == "secret":
+        if value is None:
+            return None
+        if isinstance(value, str):
+            key_text = value.strip()
+            if not key_text.isascii() or not key_text.isprintable():
+                raise ValueError(info["label"] + "含有换行或不支持的字符，请重新复制完整的单行密钥")
+            return key_text
     elif isinstance(value, str) and "\0" not in value:
         if kind != "select" or value in info["options"]:
             return value.strip()

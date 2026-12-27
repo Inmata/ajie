@@ -83,6 +83,31 @@ class CurrentMessageTests(DeliveryFixture):
         self.plugin.on_message(message, self.ctx)
         wait_for(lambda: not self.plugin.has_pending_callbacks())
 
+    def test_live_name_reaches_typed_and_spoken_calls_alongside_aliases(self):
+        requests = []
+
+        def write(system, user, **options):
+            requests.append((system, user))
+            return "明天见。"
+
+        self.ctx._llm.complete_text = write
+        self.plugin.aliases = ("值班员",)
+        self.members.persona = {"name": "小汐"}
+        for sequence, text in enumerate(("@小汐 明天见", "小汐，明天见", "@值班员 明天见"), 1):
+            self.deliver(replace(self.message, text=text, sequence=sequence, data={"native_message_id": str(sequence)}))
+        self.assertEqual(self.calls, [("answer", "明天见。")] * 3)
+        for system, user in requests:
+            self.assertIn("自称「小汐」", system)
+            self.assertIn("明天见", user)
+            self.assertNotIn("小汐", user)
+        self.members.persona = {"name": "阿宁"}
+        self.deliver(replace(self.message, text="@小汐 在吗", data={}))
+        self.deliver(replace(self.message, text="@阿宁 在吗", data={"at_members": ["wxid_two"]}))
+        self.assertEqual(len(self.calls), 3)
+        self.deliver(self.message)
+        self.assertEqual(len(self.calls), 4)
+        self.assertIn("自称「阿宁」", requests[-1][0])
+
     def test_creator_and_friend_stay_distinct_without_group_history(self):
         from wxbot_framework.authorization import LOCAL_EDITOR
         from wxbot_framework.memory.knowledge import KnowledgeStore

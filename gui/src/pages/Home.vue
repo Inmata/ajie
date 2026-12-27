@@ -20,7 +20,7 @@ const subtitle = computed(() => {
   if (bot.cleanup_pending) return '先完成上次停止，再启动服务。'
   if (!bot.configured) return '完成初次设置后，就能在这里启动服务。'
   if (bot.running && bot.started_at) return '启动于 ' + stamp(bot.started_at, true) + ' · ' + (bot.mode === 'wechat' ? '微信模式' : '离线模式')
-  if (!groups.value.length) return '当前没有启用的群，启动后也不会接收群消息。'
+  if (!groups.value.length) return '启动前，请先到「群与成员」启用至少一个群。'
   if (!bot.account && bot.mode === 'wechat') return '启动前，请先确认微信账号与管理权限。'
   return bot.mode === 'wechat' ? '启动后接收已选群聊的消息' : '离线模式下不会收发微信消息'
 })

@@ -130,7 +130,11 @@ export type TraceReplay = {
   limits: string[]
 }
 
+export type Guide = 'welcome' | 'profile' | 'model' | 'chat' | 'wechat' | 'ready' | 'home'
+export type Announcement = {id: string; room: string; text: string; status: string; updated_at: string | null;
+  attempts: number; queued: boolean; source: 'configured' | 'archived' | 'history'}
 export type State = {
+  guide?: Guide
   version: string
   profile: number
   chat_scope: string
@@ -228,7 +232,7 @@ export type RoomPersona = {
 }
 export type PersonaChange = {op: 'save'; text: string} | {op: 'activate'; version: number} | {op: 'rollback'}
 export type RoomVoice = {voice: string; override: string | null; default_voice: string; choices: string[]}
-export type Person = {id: number; name: string; aliases: string[]; wxid: string; relation: string}
+export type Person = {id: number; name: string; aliases: string[]; wxid: string; relation: string; fixed_voice?: boolean}
 export type Relation = 'creator' | 'friend' | 'clear_creator' | 'clear_friend'
 export type FileItem = {kind: string; name: string; type: string; path: string; available: boolean; size: number}
 export type TokenKind = 'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cache_write_tokens'
@@ -266,6 +270,7 @@ type Inputs = {
   room_persona: {room: string}
   preview_room_persona: {room: string; revision: number}
   change_room_persona: {room: string; revision: number} & PersonaChange
+  change_member_voice: {room: string; id: number; wxid: string; enabled: boolean}
   room_voice: {room: string}
   change_room_voice: {room: string; voice: string | null}
   memories: {room: string; query?: string; limit?: number; forgotten?: boolean}
@@ -291,7 +296,7 @@ type Inputs = {
   cancel: {id: string}
   avatar: {data: string}
   restore: {id: string}
-  migrate: {path: string; preview: boolean; song_folder?: string}
+  guide: {step: Guide}
   persona_import: {persona: Values; preview: true}
   change_preset: {revision: string; label: string} & ({op: 'save'; persona: Persona} | {op: 'delete'})
 }
@@ -310,6 +315,7 @@ type Outputs = {
   change_room_persona: {version: number}
   room_voice: RoomVoice
   change_room_voice: RoomVoice
+  change_member_voice: {fixed_voice: boolean}
   people: {items: Person[]}
   task: TaskDetail
   trace_catalog: TraceCatalog
@@ -319,8 +325,13 @@ type Outputs = {
   trace_replay: TraceReplay
   trace_evaluate: {compared: number; changed: number; missing: number; incomplete: boolean}
   trace_export: {path: string; message: string}
+  voice_choices: {choices: string[]}
   media: {items: FileItem[]}
-  migrate: {details: string[]; rollback?: string; song_folder?: string}
+  guide: {guide: Guide}
+  notice_credits: {credits: Record<string, string>}
+  notices: {items: Announcement[]; archived: number}
+  discover_models: {models: string[]}
+  inspect_accounts: {accounts: string[]; message: string}
   export_diagnostics: {path: string}
   persona_export: {persona: Persona}
   persona_import: {persona: Persona}
@@ -328,7 +339,8 @@ type Outputs = {
 }
 
 export type Action = keyof Inputs | 'start' | 'stop' | 'restart' | 'reconnect' | 'test_model' |
-  'media' | 'learn' | 'backup' | 'export_diagnostics' | 'persona_export' | 'settings_history'
+  'notices' | 'notice_credits' | 'discover_models' | 'inspect_accounts' |
+  'voice_choices' | 'media' | 'learn' | 'backup' | 'export_diagnostics' | 'persona_export' | 'settings_history'
 export type Input<A extends Action> = A extends keyof Inputs ? Inputs[A] : Record<string, never>
 export type Output<A extends Action> = {message?: string} & (A extends keyof Outputs ? Outputs[A] : unknown)
 

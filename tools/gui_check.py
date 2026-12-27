@@ -288,67 +288,33 @@ def long_plugin_check(page, app, picture):
     page.keyboard.press("Escape")
 
 
-def migration_check(page, app, picture):
-    with TemporaryDirectory(dir=app.directory.parent) as temp:
-        source = Path(temp)
-        account = app.store.load()["wechat_account"]
-        old_library = source / "Downloads" / "星瞳点歌库"
-        old_library.mkdir(parents=True)
-        (old_library / "曲库.json").write_text("[]", encoding="utf-8")
-        bot = {"backend": "native_text", "wechat_account": account, "media": {"songs": "示例曲库"},
-               "plugins": {"custom_filter": {"enabled": True}}}
-        for name, data in (("bot_config", bot), ("members_config", {"groups": {ROOM: []}}), ("llm_config", {})):
-            (source / (name + ".json")).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        button(page, "系统设置").click()
-        button(page, "备份与迁移").click()
-        button(page, "导入旧配置").click()
-        page.locator("#legacy-path").fill(str(source))
-        with patch.object(Path, "home", return_value=source):
-            button(page, "预览").click()
-            expect(page.locator("dialog li").filter(has_text="未找到可迁移的")).to_contain_text("曲库")
-            expect(page.get_by_role("dialog")).to_contain_text(account)
-            expect(page.get_by_role("dialog")).to_contain_text("agy-tui/gemini-helium")
-            picture("migration-preview")
-            selection = page.get_by_role("checkbox", name="使用这台电脑下载目录里的原曲库")
-            expect(selection).not_to_be_checked()
-            selection.check()
-            with page.expect_response(lambda r: r.url.endswith("/api/action") and r.request.post_data_json["action"] == "migrate"):
-                button(page, "重新预览").click()
-            expect(selection).not_to_be_checked()
-        # 在预览和导入之间补上曲库，确认展示的是实际返回值。
-        library = source / "示例曲库"
-        library.mkdir()
-        (library / "曲库.json").write_text("[]", encoding="utf-8")
-        button(page, "应用导入").click()
-        with page.expect_response(lambda r: r.url.endswith("/api/action") and r.request.post_data_json["action"] == "migrate") as response:
-            button(page, "确认导入").click()
-        result = response.value.json()
-        dialog = page.get_by_role("dialog", name="迁移结果")
-        expect(dialog.locator("li")).to_have_text(result["details"])
-        expect(dialog).to_contain_text(result["rollback"])
-        expect(dialog).to_contain_text("custom_filter")
-        expect(dialog.locator("li").filter(has_text="复用")).to_contain_text("曲库")
-        expect(dialog).not_to_contain_text(str(library))
-        expect(dialog.locator("li").filter(has_text="未找到可迁移的")).not_to_contain_text("曲库")
-        assert app.store.load()["media"]["songs"] == str(library) and not app.runtime.running
-        picture("migration-small")
-        page.set_viewport_size(PHONE)
-        picture("migration-mobile")
-        button(page, "完成").click()
-        expect(page.locator(".account")).to_have_attribute("title", account)
-        assert page.locator(".account span").evaluate("el => el.scrollWidth > el.clientWidth")
-        page.set_viewport_size(SMALL)
-        button(page, "模型连接").click()
-        model = page.locator('[name="llm.model"]')
-        model.fill("未保存的测试模型")
-        with page.expect_response(lambda r: r.url.endswith("/api/live?view=status"), timeout=8000) as update:
-            app.action({"action": "theme", "theme": "dark"})
-        payload = update.value.json()
-        assert not {"config", "avatar", "plugins", "logs", "tasks"} & payload.keys()
-        expect(page.locator("html")).to_have_attribute("data-theme", "dark")
-        expect(model).to_have_value("未保存的测试模型")
-        picture("live-draft")
-        print("迁移预览与实际曲库差异、备份编号、低分辨率长账号与五秒轮询草稿保留通过")
+
+def profile_check(page, app, picture):
+    account = app.state()["account"]
+    page.set_viewport_size(SMALL)
+    button(page, "系统设置").click()
+    button(page, "备份与恢复").click()
+    expect(page.get_by_text("导入旧配置", exact=True)).to_have_count(0)
+    button(page, "创建备份").click()
+    expect(page.get_by_text("还没有本机备份", exact=True)).to_have_count(0)
+    assert app.state()["backups"]
+    picture("backup-small")
+    page.set_viewport_size(PHONE)
+    picture("backup-mobile")
+    expect(page.locator(".account")).to_have_attribute("title", account)
+    assert page.locator(".account span").evaluate("el => el.scrollWidth > el.clientWidth")
+    page.set_viewport_size(SMALL)
+    button(page, "模型连接").click()
+    model = page.locator('[name="llm.model"]')
+    model.fill("未保存的测试模型")
+    with page.expect_response(lambda r: r.url.endswith("/api/live?view=status"), timeout=8000) as update:
+        app.action({"action": "theme", "theme": "dark"})
+    payload = update.value.json()
+    assert not {"config", "avatar", "plugins", "logs", "tasks"} & payload.keys()
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    expect(model).to_have_value("未保存的测试模型")
+    picture("live-draft")
+    print("备份与恢复、独立实例、低分辨率长账号与五秒轮询草稿保留通过")
 
 
 def check(label="screens", review=None, photo=None):
@@ -398,7 +364,7 @@ def check(label="screens", review=None, photo=None):
                 app.action({"action":"save","revision":app.state()["revision"],
                             "changes":{"wechat.account":"wxid_example_bot","wechat.owner":"wxid_example_owner",
                                        "members.history_enabled":True, "llm.base_url":"http://127.0.0.1:1/v1",
-                                       "llm.api_key":"test-only"},
+                                       "llm.api_key":"test-only", "llm.model":"offline-demo"},
                             "groups":[{"id":ROOM,"name":"周三放映室","enabled":True},
                                       {"id":OTHER,"name":"周末一起去看展","enabled":False}]})
                 seed_members(app)
@@ -433,6 +399,8 @@ def check(label="screens", review=None, photo=None):
                         expect(page.locator(".resource").first).to_be_visible()
                     picture(name)
                     if name == "persona":
+                        page.locator('[name="persona.voice"]').focus()
+                        expect(page.locator('datalist option[value="炫神"]')).to_have_count(1)
                         preset_check(page, app, picture)
                     elif name == "plugins":
                         room_options_check(page, app, picture)
@@ -507,13 +475,13 @@ def check(label="screens", review=None, photo=None):
                 button(page, "插件中心").click()
                 picture("plugins-100")
                 long_plugin_check(page, app, picture)
-                # 模拟独立的目标实例，不把另一个账号导入已有聊天记录的资料目录。
+                # 用独立实例验证长账号和本机备份。
                 with TemporaryDirectory(dir=folder) as profile, closing(Management(profile, backend_factory=Receiver)) as target:
                     target.action({"action": "save", "revision": target.store.load()["revision"],
-                                   "changes": {"wechat.account": "wxid_example_migration_" + "0123456789" * 3}})
+                                   "changes": {"wechat.account": "wxid_example_long_" + "0123456789" * 3}})
                     with serve(target) as local:
                         page.goto(local.url, wait_until="networkidle")
-                        migration_check(page, target, picture)
+                        profile_check(page, target, picture)
                 assert not problems, problems
                 print("管理台全部导航、插件开关与详情、3 种尺寸及主题持久化通过")
         finally:

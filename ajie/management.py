@@ -10,19 +10,22 @@ from wxbot_framework.conversation.personality import PersonalityLLM, Personality
 from wxbot_framework.diagnostics.dashboard import overview, task_detail
 from wxbot_framework.integrations.llm import LLMClient, LLMError
 from wxbot_framework.storage.diagnostic_sqlite import diagnostic_reader
-from . import VERSION, assets, community, extensions, reply_trace, transfer
+from . import VERSION, assets, community, extensions, notices, reply_trace, transfer
+from .model_setup import discover_models, model_problem
 from .fields import FIELDS
 from .logbook import Logbook
 from .runtime import Runtime
 from .settings import Conflict, Settings, checked_persona, public_settings, groups_view, require_model
 
 THEMES = ("system", "light", "dark")
+GUIDE = ("welcome", "profile", "model", "chat", "wechat", "ready", "home")
 LIVE_VIEWS = ("status", "home", "tasks", "logs", "rooms", "memory", "plugins", "backups", "media")
 EVENTS = {
     "start": "启动机器人", "stop": "停止机器人", "restart": "重启机器人", "reconnect": "重连微信",
     "save": "更新设置", "plugin": "变更插件", "install": "安装本地插件", "chat": "本机试聊",
     "test_model": "测试模型", "avatar": "更新头像", "backup": "备份实例", "restore": "恢复备份",
-    "migrate": "迁移数据", "learn": "请求后台学习", "person": "维护人物", "cancel": "取消任务",
+    "change_member_voice": "更新成员固定语音",
+    "learn": "请求后台学习", "person": "维护人物", "cancel": "取消任务",
     "forget_memory": "停用记忆", "edit_memory": "修订记忆", "persona_import": "导入人格",
     "preview_room_persona": "试生成群人格",
     "restore_memory": "恢复记忆", "change_room_persona": "更新群人格", "change_room_voice": "更新群音色",
@@ -39,6 +42,8 @@ class Management:
         self.theme = self.theme_file.read_text(encoding="utf-8").strip() if self.theme_file.exists() else "system"
         if self.theme not in THEMES:
             self.theme = "system"
+        self.guide_file = self.directory / "guide.txt"
+        self.guide = self.guide_file.read_text(encoding="utf-8").strip() if self.guide_file.exists() else ""
         self.runtime = Runtime(self.store, **runtime_options)
         data = self.store.load()
         self.log = Logbook(self.directory, data["logs"]["retention_days"], data["log_level"])
@@ -99,7 +104,9 @@ class Management:
                           started_at=rt.started_at, error=error, theme=self.theme, restart_required=rt.restart_required,
                           cleanup_pending=rt.cleanup_pending)
             if full:
-                result.update(version=VERSION, chat_scope=self._trial_scope(data), configured=bool(data.get("wechat_account") or data["llm"].get("api_key")),
+                configured = bool(data.get("wechat_account") or data["llm"].get("api_key"))
+                result.update(version=VERSION, chat_scope=self._trial_scope(data), configured=configured,
+                              guide=self.guide if self.guide in GUIDE else "home" if configured else "welcome",
                               mode="offline" if rt.backend_factory else "wechat", account=data.get("wechat_account", ""),
                               avatar=assets.avatar(self.directory), data_dir=str(self.directory),
                               config=public_settings(data), fields=list(FIELDS.values()),
@@ -169,7 +176,7 @@ class Management:
             if not reply or not reply.strip():
                 raise ValueError("接口已响应，但没有返回正文")
         except LLMError as problem:
-            raise ValueError(f"模型没有完成回复（{type(problem).__name__}），请检查接口和路由") from None
+            raise ValueError(model_problem(problem)) from None
         result = {"model": client.model, "latency_ms": round((time.perf_counter() - start) * 1000)}
         if trial:
             result["reply"] = reply
@@ -216,6 +223,28 @@ class Management:
 
     def _dispatch(self, action, body):
         rt = self.runtime
+        if action == "notice_credits":
+            return notices.credits(self.store)
+        if action == "notices":
+            with rt.lock:
+                return notices.overview(self.store, self.store.load())
+        if action == "discover_models":
+            return discover_models(self.store)
+        if action == "inspect_accounts":
+            if rt.backend_factory:
+                return {"accounts": [], "message": "离线模式不连接微信。可以手动填写测试账号。"}
+            from .wechat_setup import inspect_accounts
+            return inspect_accounts()
+        if action == "guide":
+            step = body.get("step")
+            if step not in GUIDE:
+                raise ValueError("请选择引导中的一页")
+            with rt.lock:
+                temp = self.guide_file.with_suffix(".tmp")
+                temp.write_text(step, encoding="utf8")
+                temp.replace(self.guide_file)
+                self.guide = step
+            return {"guide": step}
         if action == "theme":
             theme = body.get("theme")
             if theme not in THEMES:
@@ -246,7 +275,7 @@ class Management:
                 return result
         if action == "preview_room_persona":
             return community.preview_room_persona(rt, body)
-        if action in ("people", "person", "memories", "memory_detail", "edit_memory", "forget_memory",
+        if action in ("people", "person", "change_member_voice", "memories", "memory_detail", "edit_memory", "forget_memory",
                       "restore_memory", "room_persona", "change_room_persona", "room_voice", "change_room_voice"):
             return community.operate(rt, action, body)
         if action == "learn":
@@ -263,6 +292,8 @@ class Management:
             if not provider or not provider.cancel_task(ident):
                 raise ValueError("这条任务已经结束或已进入交付阶段")
             return {"message": "已取消这条回复"}
+        if action == "voice_choices":
+            return {"choices": community.voice_choices(self.store.load(), self.directory)}
         if action == "media":
             return assets.media(self.store.load(), self.directory)
         if action == "avatar":
@@ -288,16 +319,10 @@ class Management:
             with rt.lock:
                 info = transfer.backup(self.store)
             return {"id": info["id"], "message": "已创建本机备份"}
-        if action in ("restore", "migrate"):
+        if action == "restore":
             with rt.lock:
-                if action == "restore" or body.get("preview") is not True:
-                    rt.ensure_stopped()
-                if action == "restore":
-                    result = transfer.restore(self.store, body.get("id"))
-                else:
-                    result = transfer.migrate(self.store, body.get("path"), body.get("preview"),
-                                              song_folder=body.get("song_folder"))
-                if action == "restore" or body.get("preview") is not True:
-                    self.log.configure(self.store.load())
+                rt.ensure_stopped()
+                result = transfer.restore(self.store, body.get("id"))
+                self.log.configure(self.store.load())
                 return result
         raise ValueError("此操作不可用")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from plugins._shared.voice import fixed_members, set_fixed_voice
 from wxbot_framework.authorization import LOCAL_EDITOR
 from wxbot_framework.conversation.dialogue import CHAT_STYLE_PROMPT
 from wxbot_framework.conversation.members import parse_json_list
@@ -14,6 +15,7 @@ from wxbot_framework.integrations.voice_local import LocalVoice
 from wxbot_framework.memory.persona import MAX_TEXT_CHARS, PersonaDeriver
 from wxbot_framework.timeutil import format_local
 from . import VERSION
+from .extensions import present_plugins
 from .settings import require_model
 
 
@@ -93,9 +95,13 @@ def change_room_persona(knowledge, room, body):
     return {"version": version, "message": f"已启用群人格第 {version} 版" if version else "本群已恢复基准人格"}
 
 
+def voice_choices(data, directory):
+    return LocalVoice.available_voices(media_paths(data, directory)["voice"])
+
+
 def manage_room_voice(runtime, knowledge, room, action, body):
     data = runtime.store.load()
-    voices = LocalVoice.available_voices(media_paths(data, runtime.store.path.parent)["voice"])
+    voices = voice_choices(data, runtime.store.path.parent)
     if knowledge is None:
         voice = data["persona"]["voice"]
         return {"voice": voice, "override": None, "default_voice": voice, "choices": voices}
@@ -208,6 +214,7 @@ def people(knowledge, room, query=""):
         return {"items": []}
     with knowledge.lock:
         state = knowledge.members.personality(room)
+        fixed = fixed_members(knowledge.members.room_state, room)
         result = []
         for row in knowledge.connection().execute("""
                 SELECT id,name,wxid,aliases FROM knowledge_entities
@@ -222,8 +229,39 @@ def people(knowledge, room, query=""):
             elif state.close_friend and row["id"] == state.close_friend.entity_id:
                 relation = "挚友"
             result.append(dict(id=row["id"], name=row["name"], wxid=row["wxid"] or "",
-                               aliases=aliases, relation=relation))
+                               aliases=aliases, relation=relation, fixed_voice=bool(fixed.get(row["wxid"]))))
         return {"items": result}
+
+
+def active_person(knowledge, room, ident):
+    if type(ident) is not int or not 0 < ident < 2**63:
+        raise ValueError("请选择本群人物")
+    entity = knowledge.admin_entity(room, ident)
+    if not entity["entity_key"].startswith("person:") or entity["status"] != "active":
+        raise ValueError("请选择本群的有效人物")
+    return entity
+
+
+def change_member_voice(runtime, knowledge, room, body):
+    enabled = body.get("enabled")
+    if type(enabled) is not bool:
+        raise ValueError("请选择开启或关闭固定语音")
+    voice = next((row for row in present_plugins(runtime.plugins) if row["name"] == "voice_reply"), None)
+    if not voice or not voice["enabled"]:
+        raise ValueError("请先在插件中心启用「语音回答」")
+    if room not in voice["effective_rooms"] or (runtime.running and not voice["active"]):
+        raise ValueError("本群暂时无法使用固定语音，请检查「语音回答」和「艾特对话」的启用状态及适用群聊")
+    if knowledge is None:
+        raise ValueError("请先绑定本群成员")
+    with knowledge.database.transaction():
+        entity = active_person(knowledge, room, body.get("id"))
+        wxid = entity["wxid"]
+        if not wxid or wxid != body.get("wxid"):
+            raise ValueError("成员绑定已变化，请刷新列表后再设置固定语音")
+        if wxid == knowledge.account:
+            raise ValueError("不能给机器人自己设置固定语音")
+        set_fixed_voice(knowledge.members.room_state, room, wxid, enabled)
+    return {"fixed_voice": enabled}
 
 
 def person(knowledge, room, op, *, id=None, wxid="", name="", alias=""):
@@ -236,11 +274,7 @@ def person(knowledge, room, op, *, id=None, wxid="", name="", alias=""):
                 raise ValueError("请填写人物名")
             entity = knowledge.link(room, wxid, name.strip(), LOCAL_EDITOR, create_if_missing=True)
             return {"message": "已绑定人物", "id": entity["id"]}
-        if type(id) is not int:
-            raise ValueError("请选择本群人物")
-        entity = knowledge.admin_entity(room, id)
-        if not entity["entity_key"].startswith("person:") or entity["status"] != "active":
-            raise ValueError("请选择本群的有效人物")
+        entity = active_person(knowledge, room, id)
         if op == "rename":
             knowledge.change_identity(room, id, LOCAL_EDITOR, name=name)
         elif op == "alias":
@@ -266,8 +300,8 @@ def person(knowledge, room, op, *, id=None, wxid="", name="", alias=""):
 
 def operate(runtime, action, body):
     room = body.get("room")
-    read_only = action in ("people", "memories", "memory_detail", "room_voice", "room_persona")
-    with runtime.knowledge(room, create=not read_only) as knowledge:
+    create = action not in ("people", "memories", "memory_detail", "room_voice", "room_persona", "change_member_voice")
+    with runtime.knowledge(room, create=create) as knowledge:
         if action == "memories":
             return memories(knowledge, room, body.get("query", ""), body.get("limit", 50),
                             forgotten=body.get("forgotten") is True)
@@ -277,6 +311,8 @@ def operate(runtime, action, body):
             return change_room_persona(knowledge, room, body)
         if action in ("room_voice", "change_room_voice"):
             return manage_room_voice(runtime, knowledge, room, action, body)
+        if action == "change_member_voice":
+            return change_member_voice(runtime, knowledge, room, body)
         if action == "people":
             return people(knowledge, room, body.get("query", ""))
         if action == "person":

@@ -52,4 +52,5 @@ export function taskRoomName(groups: Room[], id: string) {
     ? name + '（' + id.split('@')[0] + '）' : name
 }
 export const trimRoom = ({id, name, enabled, images}: Room): Room => ({id, name, enabled, images})
+export const scheduled = (r: {queued: boolean; status: string}) => r.queued && ['pending', 'not_submitted'].includes(r.status)
 export const idPattern = '[0-9]+@chatroom'

@@ -10,7 +10,7 @@
   先判断看图，识图结果再参与搜索判断。Jev 不可用时含糊提问不调用工具。
 * 重试：明确要求重试搜索时沿用同一发言者上次搜索词；没有可沿用的目标时请对方补充。
 * 预算：普通看图最多一次，明确要求都看时最多三张；初次流程最多搜索一次；答案证据不足时可独立补查一次。
-  Jev 判断和搜索受准备时限约束；决定看图后识图用调用方给的看图时限。单次识图最多等 15 秒，超时或服务连不上时
+  Jev 判断受准备时限约束，搜索及补查共用本轮检索时限。决定看图后识图用调用方给的看图时限。单次识图最多等 15 秒，超时或服务连不上时
   剩余时间够就重试一次。同群图片有微信 MD5 时，追问可沿用识图结果。缺少 MD5 时按文件内容和问题复用。
   客户端的超时只约束单次 socket 操作，所以每次判断 / 调用都在单独线程里执行、最多等到
   剩余时间，迟到的结果丢弃。艾特没有正文时，提问人 90 秒内的上一条发言当作问题来判断。搜索失败和澄清状态交给聊天模型生成回复。回复里不带网址（见 ``strip_links``）。
@@ -254,7 +254,7 @@ def _within(work, timeout, stopped=None, *, search_wall=None):
         raise SnapshotExpired("艾特插件已停止")
     thread = threading.Thread(target=target, name="mention-tool", daemon=True)
     thread.start()
-    wall = (SEARCH_WALL_SECONDS if search_wall is None else min(SEARCH_WALL_SECONDS, search_wall)) if timeout is None else timeout
+    wall = (SEARCH_WALL_SECONDS if search_wall is None else search_wall) if timeout is None else timeout
     try:
         if stopped is None:
             thread.join(wall)
@@ -307,7 +307,8 @@ class MentionTools:
         """等待搜索结果，等待期间暂停本轮回复计时。"""
         if not self.enabled(SEARCH):
             return ToolResult(SEARCH, False, note="本群已关闭联网检索，未发起查询")
-        from ..integrations.reply_budget import CURRENT
+        from ..integrations.magpie_tools import MagpieTools
+        from ..integrations.reply_budget import CURRENT, SEARCH_WALL_SECONDS, SearchWindow
 
         budget = CURRENT.get()
         public = self.public
@@ -328,7 +329,6 @@ class MentionTools:
             if projection:
                 diag.emit("public.close", subject=projection, state="not_projected", actual=0)
             return ToolResult(SEARCH, False, note="查询没有启动")
-        wall = None
         if public is not None:
             cached = public.cached(external)
             if cached is not None:
@@ -337,19 +337,24 @@ class MentionTools:
                     diag.emit("public.close", subject=projection, state="cached", link_ref=origin,
                               cached=True, actual=0)
                 return cached
-            wall = public.time_left()
-            if wall <= 0 or budget and budget.calls.get("search", 0) >= budget.search_limit:
-                if projection:
-                    diag.emit("public.close", subject=projection, state="wall" if wall <= 0 else "budget",
-                              limit=budget.search_limit if budget else None, actual=0)
-                result = ToolResult(SEARCH, False, note="查询没有启动：本轮公开检索时间或次数已用完")
+        window = budget.search_window if budget else public.search_window if public else SearchWindow()
+        if window.deadline is None:
+            # 外层等待先取本轮上限，实际调用仍由工作线程借用服务直到退出。
+            with self._client(SEARCH) as client:
+                window.start(getattr(client, "search_timeout", SEARCH_WALL_SECONDS))
+        wall = window.time_left()
+        if wall <= 0 or budget and budget.calls.get("search", 0) >= budget.search_limit:
+            if projection:
+                diag.emit("public.close", subject=projection, state="wall" if wall <= 0 else "budget",
+                          limit=budget.search_limit if budget else None, actual=0)
+            result = ToolResult(SEARCH, False, note="查询没有启动：本轮公开检索时间或次数已用完")
+            if public is not None:
                 public.observe(query, result)
-                return result
+            return result
 
         def invoke(client, timeout):
-            from ..integrations.magpie_tools import MagpieTools
             max_chars = min(SEARCH_RESULT_CHARS, client.max_result_chars)
-            handles_notice = public is not None and isinstance(client, MagpieTools)
+            handles_notice = isinstance(client, MagpieTools)
             with public.running() if public is not None and not handles_notice else nullcontext():
                 if projection:
                     diag.emit("public.invoke", parent=projection, subject=diag.new_ref(), edge="consumes",
@@ -357,7 +362,8 @@ class MentionTools:
                               target_ref=trace.public_ref(external) if public is not None else None,
                               scene=(("实际搜索词", external),))
                 if handles_notice:
-                    return client.search(external, max_chars=max_chars, timeout=timeout, on_request=public.running)
+                    return client.search(external, max_chars=max_chars, window=window,
+                                         on_request=public.running if public else None)
                 return client.search(external, max_chars=max_chars, timeout=timeout)
 
         with budget.searching() if budget is not None else nullcontext():
@@ -379,7 +385,7 @@ class MentionTools:
               group_context=None, stop_at=None, vision_until=None):
         """``context_question``：艾特没有正文时提问人上一条发言（见 ``previous_question``），只用来判断和调用工具。
 
-        ``stop_at`` 约束 Jev 判断和搜索；决定看图后识图可用到 ``vision_until``（不早于 ``stop_at``），
+        ``stop_at`` 约束 Jev 判断；决定看图后识图可用到 ``vision_until``（不早于 ``stop_at``），
         前面的判断占用了准备时间也不会挤掉识图。
         """
         started = self.clock()

@@ -6,7 +6,7 @@ from time import monotonic, time
 from threading import Lock
 
 from wxbot_framework import diagnostics as diag
-from wxbot_framework.conversation.personality import DEFAULT_VOICE, VOICE_FEATURE, room_voice, voice_self_name
+from wxbot_framework.conversation.personality import DEFAULT_VOICE, VOICE_FEATURE, room_voice
 from wxbot_framework.conversation.members import MemberError
 from wxbot_framework.conversation.reply_voice import reply_in_voice
 from wxbot_framework.integrations.voice_synth import synthesize_voice
@@ -15,8 +15,8 @@ from wxbot_framework.integrations.voice_trace import parent_trace, trace_context
 from wxbot_framework.integrations.jev import JevError
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyExpired
 from plugins._shared.availability import enabled as feature_enabled
+from plugins._shared.voice import REPLY_FEATURE, fixed_members, set_fixed_voice
 
-REPLY_FEATURE = "mention_voice_reply"
 READ_PAUSE_FEATURE = "voice_read_pause"
 READ_PAUSE_SECONDS = 60 * 60
 READ_REVIEW_THRESHOLD = 0.8
@@ -115,8 +115,7 @@ class VoiceReply:
         return room_voice(ctx.room_state, room)
 
     def fixed(self, message, room_state):
-        state = room_state.get(message.chat_id, REPLY_FEATURE) if room_state is not None else None
-        fixed = bool(state and state.get(message.sender_id))
+        fixed = bool(fixed_members(room_state, message.chat_id).get(message.sender_id))
         if diag.active() and diag.current_scope():
             diag.emit("voice.fixed", available=room_state is not None, fixed=fixed)
         return fixed
@@ -186,9 +185,9 @@ class VoiceReply:
         if not feature_enabled(ctx, message, "media.voice"):
             return
         room = message.chat_id
-        state = ctx.room_state.get(room, REPLY_FEATURE) or {}
         if not args:
-            names = [ctx.members.display_name(wxid, room) or wxid for wxid in state]
+            names = [ctx.members.display_name(wxid, room) or wxid
+                     for wxid, active in fixed_members(ctx.room_state, room).items() if active]
             ctx.reply(message, "本群固定语音：" + ("、".join(names) or "暂无") + "。\n" + REPLY_USAGE)
             return
         if not ctx.members.is_admin(message.sender_id):
@@ -205,14 +204,8 @@ class VoiceReply:
         if wxid == ctx.members.account:
             ctx.reply(message, "请指定一位群友。")
             return
-        if enabled:
-            state[wxid] = True
-        else:
-            state.pop(wxid, None)
-        if state:
-            ctx.room_state.put(room, REPLY_FEATURE, state)
-        else:
-            ctx.room_state.clear(room, REPLY_FEATURE)
+        with ctx.members.transaction():
+            set_fixed_voice(ctx.room_state, room, wxid, enabled)
         name = ctx.members.display_name(wxid, room) or wxid
         ctx.reply(message, f"本群对{name}的固定语音已{'开启' if enabled else '关闭'}。")
 
@@ -223,15 +216,15 @@ class VoiceReply:
         room = message.chat_id
         if not choice:
             available = "、".join(self._voices) or "未安装角色音色"
-            voice = self.current_voice(room, ctx)
-            ctx.reply(message, f"当前音色：{voice}，自称{voice_self_name(voice)}。可选：{available}。")
+            persona = ctx.personality(message)
+            ctx.reply(message, f"当前音色：{persona.voice}，自称{persona.spoken_name}。可选：{available}。")
         elif not ctx.members.is_admin(message.sender_id):
             ctx.reply(message, "只有管理员能改音色，发 /音色 可以查看。")
         elif choice not in self._voices:
             ctx.reply(message, f"当前可用音色：{'、'.join(self._voices) or '无'}。用法：/音色 名称。")
         else:
             ctx.room_state.put(room, VOICE_FEATURE, {"voice": choice})
-            ctx.reply(message, f"本群音色已切换为{choice}，现在自称{voice_self_name(choice)}。")
+            ctx.reply(message, f"本群音色已切换为{choice}，现在自称{ctx.personality(message).spoken_name}。")
 
     def reserve(self, message, reply, preference, *, automatic):
         """只选择本轮发送形式并记下冷却时间；不等待合成。"""

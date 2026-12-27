@@ -1,7 +1,7 @@
 {
   "name": "cold_reply",
   "api": "v1",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.3",
   "author": "Inmata",
   "description": "由维护者为指定成员设置一段冷处理时间。",
   "default_enabled": false,

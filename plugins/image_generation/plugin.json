@@ -1,7 +1,7 @@
 {
   "name": "image_generation",
   "api": "v1",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.3",
   "author": "Inmata",
   "description": "根据描述生成图片，沿用引用的原图或上次的成品修改。",
   "default_enabled": false,

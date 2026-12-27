@@ -3,8 +3,8 @@
 ``urlopen`` 的 timeout 只约束单次 socket 操作，服务端每次小口发送都会重新计时，
 慢速发送响应头或正文时一次请求可以远超时限，调用线程和它持有的锁也就一直放不掉。
 这里在 TCP 套接字一建立就启动看门狗，到截止时间关闭连接，代理 CONNECT、
-响应头和正文里阻塞中的读取都随即以 ``OSError`` 结束。不设 timeout 的请求改由
-``HTTP_CANCEL`` 里的事件触发同样的关闭。截止时间从创建连接对象时起算，
+响应头和正文里阻塞中的读取都随即以 ``OSError`` 结束。``HTTP_CANCEL`` 里的事件
+可在截止前触发同样的关闭。截止时间从创建连接对象时起算，
 等于本次请求的 timeout。另外不跟随重定向：每一跳都会重新计时。
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ class _DeadlineConnection:
         self._watched = None
         timeout = self.timeout
         deadline = time.monotonic() + timeout if type(timeout) in (int, float) else None
-        cancel = HTTP_CANCEL.get() if deadline is None else None
+        cancel = HTTP_CANCEL.get()
         if deadline is None and cancel is None:
             return
         watched = self._watched = [None]
@@ -50,8 +50,8 @@ class _DeadlineConnection:
             watched[0] = sock = create(*create_args, **create_kwargs)
 
             def wait_and_close():
-                if deadline is None:
-                    cancel.wait()
+                if cancel is not None:
+                    cancel.wait(None if deadline is None else max(0.0, deadline - time.monotonic()))
                 else:
                     # Windows 事件等待可能提前唤醒，按本次连接的单调时钟等到截止再关。
                     time.sleep(max(0.0, deadline - time.monotonic()))

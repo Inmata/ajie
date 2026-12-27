@@ -4,7 +4,7 @@ import { computed, ref, useId, useSlots } from 'vue'
 import type { Field } from '../api'
 import { applyLabels, display, type Display } from '../draft'
 
-const props = defineProps<{field: Field; saved?: unknown; error?: string; hidePolicy?: boolean; placeholder?: string}>()
+const props = defineProps<{field: Field; saved?: unknown; error?: string; hidePolicy?: boolean; placeholder?: string; suggestions?: string[]}>()
 const value = defineModel<Display>()
 const initial = computed(() => display(props.field, props.field.default))
 const resetLabel = computed(() => {
@@ -73,8 +73,11 @@ const describedBy = () => [help.value || resetLabel.value ? hint : '', props.err
     <textarea v-else-if="['list', 'json', 'textarea'].includes(field.type)" :id="id" v-model="multiline"
       :name="field.key" :rows="field.key === 'persona.prompt' ? 10 : field.type === 'json' ? 6 : 3"
       :aria-invalid="!!error" :aria-describedby="describedBy()" spellcheck="false"/>
-    <input v-else :id="id" v-model="value" :name="field.key" type="text"
+    <input v-else :id="id" v-model="value" :name="field.key" type="text" :list="suggestions?.length ? id + '-choices' : undefined"
       :aria-describedby="describedBy()" autocomplete="off" spellcheck="false">
+    <datalist v-if="suggestions?.length" :id="id + '-choices'">
+      <option v-for="name in suggestions" :key="name" :value="name"/>
+    </datalist>
     <small v-if="help || resetLabel" :id="hint">
       {{ help }}
       <button v-if="resetLabel" type="button" class="link default-action"

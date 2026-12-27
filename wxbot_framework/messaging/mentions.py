@@ -208,9 +208,18 @@ def reset_learned_aliases():
         _learned.clear()
 
 
+def persona_names(members, aliases=()):
+    """改名即时生效，内置身份仍可使用不同音色下的称呼。"""
+    from ..conversation.personality import SELF_NAME
+
+    name = getattr(members, "persona", {}).get("name")
+    names = (name,) if isinstance(name, str) and name and name != SELF_NAME else (SELF_NAME, "A姐", "A哥")
+    return (*names, *(aliases or ()))
+
+
 def bot_names(members, room, aliases=()):
-    """机器人可能被叫到的名字：微信昵称、群昵称、配置别名、本次运行学到的标签。"""
-    names = [*(aliases or ()), "A姐", "A哥"]
+    """手打艾特还可使用微信昵称、群昵称和本次运行学到的标签。"""
+    names = list(persona_names(members, aliases))
     for getter, args in (("wechat_name", (members.account,)), ("display_name", (members.account, room))):
         try:
             name = getattr(members, getter)(*args)

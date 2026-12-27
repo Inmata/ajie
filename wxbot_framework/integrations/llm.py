@@ -10,12 +10,14 @@ from urllib.parse import urlsplit
 from urllib.request import Request
 
 from .deadline_http import build_deadline_opener
+from .reply_budget import DETAIL_REPLY_SECONDS, REPLY_RANGE, REPLY_SECONDS
 from .reply_measure import model_call, usage_metadata
 from .reply_segment import CURRENT_WRITE
 
 
 DEFAULT_BASE_URL = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-flash"
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 _opener = build_deadline_opener()
@@ -55,8 +57,7 @@ class LLMFormatError(LLMError):
 
 
 class LLMClient:
-    def __init__(self, options, *, legacy_thinking=True):
-        self._legacy_thinking = legacy_thinking
+    def __init__(self, options, *, legacy_thinking=None):
         self.request_count = 0
         if not isinstance(options, dict):
             raise ValueError("大模型配置必须是 JSON 对象")
@@ -67,8 +68,15 @@ class LLMClient:
         parsed = urlsplit(self.base_url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("大模型 base_url 应为不含认证信息的 HTTP(S) 地址")
-        if parsed.scheme == "http" and (parsed.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
+        if parsed.scheme == "http" and parsed.hostname not in LOOPBACK:
             raise ValueError("非本机地址的大模型 base_url 必须使用 HTTPS")
+        if legacy_thinking is None:
+            legacy_thinking = parsed.hostname == urlsplit(DEFAULT_BASE_URL).hostname
+            if parsed.hostname in LOOPBACK:
+                from .magpie_tools import DEFAULT_BASE_URL as magpie_url
+                magpie = urlsplit(options.get("magpie_tools", {}).get("base_url", magpie_url))
+                legacy_thinking = magpie.hostname in LOOPBACK and parsed.port == magpie.port
+        self._legacy_thinking = legacy_thinking
         self.model = options.get("model", DEFAULT_MODEL)
         self._api_key = options.get("api_key", "")
         if not isinstance(self.model, str) or not self.model.strip():
@@ -82,6 +90,12 @@ class LLMClient:
         if type(self.max_tokens) is not int or not 128 <= self.max_tokens <= 4096:
             raise ValueError("max_tokens 应为 128–4096 的整数")
         # 聊天专用参数可选；未配置时沿用全局值，行为与数值保持不变。
+        self.reply_timeout = options.get("reply_timeout_seconds", REPLY_SECONDS)
+        self.detail_reply_timeout = options.get("detail_reply_timeout_seconds", DETAIL_REPLY_SECONDS)
+        low, high = REPLY_RANGE
+        for limit in (self.reply_timeout, self.detail_reply_timeout):
+            if type(limit) is not int or not low <= limit <= high:
+                raise ValueError(f"整轮回复时限应为 {low}–{high} 的整数秒")
         self.chat_timeout = options.get("chat_timeout_seconds", self.timeout)
         self.chat_max_tokens = options.get("chat_max_tokens", self.max_tokens)
         self.detail_max_tokens = options.get("detail_max_tokens", self.chat_max_tokens)
@@ -107,18 +121,24 @@ class LLMClient:
 
     @classmethod
     def from_file(cls, path):
-        from ..settings_file import model_settings
-        return cls(model_settings(path))
+        return cls._from_file(path, learning=False)
 
     @classmethod
     def learning_from_file(cls, path):
         """后台学习与群人格试生成共用模型和推理档，接口地址和密钥沿用主配置。"""
-        from ..settings_file import model_settings
-        options = model_settings(path)
+        return cls._from_file(path, learning=True)
+
+    @classmethod
+    def _from_file(cls, path, *, learning):
+        from ..config import read_config
+        from ..settings_file import model_options
+        config = read_config(path)
+        options = model_options(config)
         if not isinstance(options, dict):
             raise ValueError("大模型配置必须是 JSON 对象")
-        if "learning" not in options or options["learning"] == {}:
-            return cls(options)
+        if not learning or "learning" not in options or options["learning"] == {}:
+            # 独立模型文件沿用原请求协议，统一配置按实际服务选择扩展字段。
+            return cls(options) if "ajie_version" in config else cls(options, legacy_thinking=True)
         route = options["learning"]
         if not isinstance(route, dict) or set(route) != {"model", "reasoning_effort"}:
             raise ValueError("learning 仅接受 model 和 reasoning_effort；请同时填写")
@@ -172,6 +192,9 @@ class LLMClient:
             if error.code in (401, 403):
                 raise LLMAuthError(f"大模型接口 HTTP {error.code}；请核对密钥与模型配置") from None
             raise LLMError(f"大模型接口 HTTP {error.code}；请核对密钥、余额和模型配置") from None
+        except ValueError:
+            # 旧设置中的非法请求头可能让 HTTP 库在异常里带出完整密钥。
+            raise LLMAuthError("请核对模型接口地址和密钥格式") from None
         except OSError as error:
             # 无本地时限时，网络或上游主动超时不能归因到本轮等待预算。
             if until is not None and (time.monotonic() >= until or isinstance(error, TimeoutError)

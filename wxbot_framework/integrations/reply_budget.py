@@ -7,7 +7,11 @@ import threading
 import time
 import logging
 
-SEARCH_WALL_SECONDS = 180  # extra wall time per public search; never pause an answer forever
+SEARCH_WALL_SECONDS = 180
+REPLY_SECONDS = 100
+DETAIL_REPLY_SECONDS = 120
+# 常规回合的准备阶段会预留 70 秒给撰写和交付。
+REPLY_RANGE = (75, 600)
 CURRENT = ContextVar("reply_budget", default=None)
 _WORK = ContextVar("reply_work_deadline", default=None)
 
@@ -22,6 +26,20 @@ class ReplyExpired(TimeoutError):
 
 class ReplyCallLimit(ReplyExpired):
     pass
+
+
+class SearchWindow:
+    """首查开始计时，同轮补查和重试都用这个截止时刻。"""
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.deadline = None
+
+    def start(self, seconds):
+        if self.deadline is None:
+            self.deadline = self.clock() + seconds
+
+    def time_left(self):
+        return max(0, self.deadline - self.clock())
 
 
 def allocate_limits(requests, available):
@@ -102,6 +120,7 @@ class ReplyDraft:
 class ReplyBudget:
     def __init__(self, arrived, seconds=90, *, clock=time.monotonic):
         self._clock = clock
+        self.search_window = SearchWindow(clock)
         self._search_started = None
         self._search_elapsed = 0.0
         self.arrived = arrived
@@ -142,7 +161,7 @@ class ReplyBudget:
         with self.lock:
             now = self._clock()
             if self._search_started is not None:
-                now -= min(SEARCH_WALL_SECONDS, max(0, now - self._search_started))
+                now -= min(self._search_pause, max(0, now - self._search_started))
             return now - self._search_elapsed
 
     def local_research(self, *, deep=False):
@@ -175,13 +194,15 @@ class ReplyBudget:
     def searching(self):
         with self.lock:
             self.remaining(1)
+            self.search_window.start(SEARCH_WALL_SECONDS)
+            self._search_pause = self.search_window.time_left()
             self._search_started = self._clock()
             self.stage = "检索资料"
         try:
             yield
         finally:
             with self.lock:
-                self._search_elapsed += min(SEARCH_WALL_SECONDS, max(0, self._clock() - self._search_started))
+                self._search_elapsed += min(self._search_pause, max(0, self._clock() - self._search_started))
                 self._search_started = None
 
     def revise(self):
@@ -249,6 +270,8 @@ class ReplyBudget:
                 self.calls[kind] = self.calls.get(kind, 0) + 1
                 if until is None:
                     self.stage = {"llm": "组织回答", "jev": "核对上下文", "search": "检索资料"}[kind]
+            if kind == "search" and self._search_started is not None:
+                return min(cap, self.search_window.time_left())
             return min(cap, remaining)
 
     @contextmanager

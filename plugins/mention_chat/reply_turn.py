@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from wxbot_framework.integrations.reply_budget import CURRENT
+from wxbot_framework.integrations.reply_budget import CURRENT, DETAIL_REPLY_SECONDS, REPLY_SECONDS
 from wxbot_framework.conversation.members import ConversationSnapshot
 from wxbot_framework.conversation.utterance import SpeakResult
 
@@ -46,10 +46,11 @@ def deep_lookup(query, route):
     return route == "人物详析" and not re.search(r"简单|简短|简答|一句话|只答", surface)
 
 
-def reply_seconds(query):
+def reply_seconds(query, client=None):
     lookup_hints = ("联网", "核实", "查证", "搜一下", "https://", "http://")
-    # 普通艾特从接收起计。默认一次写作最多 75 秒，余下 15 秒可重写，最后 10 秒留给核对和发送。
-    return 120 if wants_detail(query) or any(word in query for word in lookup_hints) else 100
+    if wants_detail(query) or any(word in query for word in lookup_hints):
+        return getattr(client, "detail_reply_timeout", DETAIL_REPLY_SECONDS)
+    return getattr(client, "reply_timeout", REPLY_SECONDS)
 
 
 def _tool_followup(cache, key, received_at, window):

@@ -36,6 +36,8 @@ class Conflict(ValueError):
 
 
 def read_field(data, key):
+    if key == "maintenance.announcements" and (single := data.get("maintenance", {}).get("announcement")):
+        return [single]
     value = data
     for part in PATHS[key]:
         if part not in value or value[part] is None:
@@ -51,13 +53,15 @@ def assign(data, key, value):
     section = data
     for part in parts:
         section = section.setdefault(part, {})
+    if key == "maintenance.announcements":
+        section.pop("announcement", None)
     if key in PRIVILEGED:
         if value == "":
             return
         value = protect(value)
     if (value is None or value == "默认" and key.endswith("reasoning_effort")
             or not value and key in {"llm.jev.base_url", "llm.jev.api_key", "llm.learning.model",
-                                     "maintenance.default_room", "maintenance.startup_greeting",
+                                     "maintenance.default_room", "maintenance.startup_greeting", "memory.seed_file",
                                      "wechat.account", "wechat.owner", "wechat.pid"}):
         section.pop(last, None)
     else:
@@ -192,6 +196,10 @@ class Settings(ConfigStore):
         for path in data["media"].values():
             if path and not Path(path).is_absolute():
                 raise ValueError("媒体目录请填写本机绝对路径")
+        if "seed_file" in data["memory"]:
+            seed = Path(data["memory"]["seed_file"])
+            if seed.anchor or ".." in seed.parts or not seed.name:
+                raise ValueError("本地知识种子文件请填写本实例数据目录内的相对路径")
         if (not data["history_enabled"] or data["daily_clear"]) and (
                 data["memory"]["enabled"] or data["hourly_chat"]["enabled"]):
             raise ValueError("后台学习和定时聊天需要持久记录，请先关闭这两项或启用持久记录")

@@ -1,8 +1,7 @@
 """Authority, egress and outcome for the public part of one conversational turn."""
 from contextlib import nullcontext
-import time
 
-from ..integrations.reply_budget import CURRENT, SEARCH_WALL_SECONDS
+from ..integrations.reply_budget import CURRENT, SearchWindow
 from dataclasses import dataclass
 import re
 import unicodedata
@@ -236,7 +235,8 @@ class PublicTurn:
         self.bind(question, prior=prior)
         self.notify = notify
         self.attempts = []
-        self._search_window = None
+        budget = CURRENT.get()
+        self.search_window = budget.search_window if budget else SearchWindow()
         self._memo = {}
         self.last_query = ""
         self._multi = bool(re.search(r"分别|各自|逐项|每(?:个|项|款)|对应|各.{0,3}(?:多少|时间|状态)|、", question))
@@ -304,11 +304,6 @@ class PublicTurn:
         self.last_query = query
         if result.ok:
             self._memo[query] = result
-
-    def time_left(self):
-        if self._search_window is None:
-            self._search_window = time.monotonic() + SEARCH_WALL_SECONDS
-        return max(0, self._search_window - time.monotonic())
 
     def project(self, candidate):
         if not self.allowed or len(self.subject) < 2:

@@ -8,7 +8,7 @@ RANDOM_SONG = re.compile(r"(?:请|给我|帮我)?(?P<choice>随便|随机)?(?:�
 
 
 def nickname_call(text, aliases):
-    names = sorted({"A姐", "A 姐", "A哥", *aliases}, key=len, reverse=True)
+    names = sorted(set(aliases), key=len, reverse=True)
     for name in names:
         if text.lstrip().casefold().startswith(name.casefold()):
             tail = text.lstrip()[len(name):]

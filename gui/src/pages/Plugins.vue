@@ -12,8 +12,8 @@ import Empty from '../common/Empty.vue'
 import PluginDetail from '../common/PluginDetail.vue'
 import PluginInstall from '../common/PluginInstall.vue'
 
-const { state, pending, run, offline } = useConsole()
-const selected = ref('')
+const { state, pending, run, offline, section } = useConsole()
+const selected = ref(section.value)
 const install = ref(false)
 const query = ref('')
 const filter = ref('全部状态')

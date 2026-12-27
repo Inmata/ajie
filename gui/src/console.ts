@@ -10,6 +10,7 @@ import {
 export const titles = {
   setup: '初次设置',
   home: '运行概览',
+  announcements: '群公告',
   rooms: '群与成员',
   persona: '人格与试聊',
   models: '模型连接',
@@ -47,7 +48,7 @@ function createConsole() {
     if (hidden.value) return 'status'
     switch (route.value) {
       case 'tasks': return section.value === '日志' ? 'logs' : 'tasks'
-      case 'settings': return section.value === '备份与迁移' ? 'backups' : 'status'
+      case 'settings': return section.value === '备份与恢复' ? 'backups' : 'status'
       case 'home': case 'rooms': case 'memory': case 'plugins': case 'media': return route.value
       default: return 'status'
     }
@@ -108,7 +109,9 @@ function createConsole() {
         if (id !== requestId) return
         lastFull = Date.now()
       }
-      if (!snapshot.value && !result.configured) route.value = 'setup'
+      if (!snapshot.value && !result.running && (result.guide ? result.guide !== 'home' : !result.configured)) {
+        route.value = 'setup'
+      }
       if (!result.groups.some(group => group.id === room.value)) {
         room.value = result.groups.find(group => group.enabled)?.id || result.groups[0]?.id || ''
       }

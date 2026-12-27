@@ -480,7 +480,7 @@ class FakeCtx:
                     return ctx.reply_text[min(ctx.completions - 1, len(ctx.reply_text) - 1)]
                 return ctx.reply_text
 
-        self.client = Client()
+        self.client = self.llm = Client()
 
     def personality(self, message):
         return PersonalityState(ROOM)

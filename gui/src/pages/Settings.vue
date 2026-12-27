@@ -1,18 +1,39 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ArrowUpRight, Archive, RotateCcw } from '@lucide/vue'
+import type { Field } from '../api'
 import { themes, useConsole, type Route } from '../console'
 import { size, stamp } from '../format'
 import ConfigForm from '../common/ConfigForm.vue'
 import SettingHistory from '../common/SettingHistory.vue'
-import Migrate from '../common/Migrate.vue'
 import Empty from '../common/Empty.vue'
 
 const {state, section, go, theme, pending, ask, run} = useConsole()
-const destinations: Record<string, Route> = {模型: 'models', 人格: 'persona', 媒体: 'media'}
+const destinations: Record<string, Route> = {模型: 'models', 人格: 'persona', 媒体: 'media', 群公告: 'announcements'}
 const categories = computed(() => [...new Set(state.value.fields.map(f => f.group || '系统'))])
-const tabs = computed(() => ['外观', ...categories.value.filter(k => !destinations[k]), '修改记录', '备份与迁移'])
+const tabs = computed(() => ['外观', ...categories.value.filter(k => !destinations[k]), '修改记录', '备份与恢复'])
 const tab = computed(() => tabs.value.includes(section.value) ? section.value : '外观')
+
+function sectionTitle(field: Field) {
+  const [group, key] = field.key.split('.')
+  switch (group) {
+    case 'wechat': return ['account', 'owner'].includes(key!) ? '账号和权限' : '客户端连接'
+    case 'maintenance': return '私聊管理'
+    case 'members': return '历史记录'
+    case 'text_send_delay': return '发送节奏'
+    case 'memory':
+      if (key === 'seed_file') return '本机知识'
+      return key?.startsWith('persona_') ? '群人格补充' : '学习进度'
+    case 'hourly_chat':
+      if (key === 'enabled' || key?.endsWith('_hour')) return '允许发言的时段'
+      if (key?.startsWith('active_')) return '白天频率'
+      if (key?.startsWith('evening_')) return '晚间频率'
+      if (['daily_limit','cooldown_minutes','stale_candidate_minutes'].includes(key!)) return '发言次数与冷却'
+      return '群聊活跃度与取材'
+    case 'logs': return ['level','retention_days'].includes(key!) ? '本机日志' : '回复追踪与原文'
+    default: return ''
+  }
+}
 
 async function restore(id: string) {
   if (state.value.running || !await ask({
@@ -38,7 +59,10 @@ async function restore(id: string) {
     </aside>
     <section class="panel padded stack">
       <template v-if="tab === '外观'">
-        <h2>外观</h2>
+        <div class="row between wrap">
+          <h2>外观</h2>
+          <button v-if="!state.running" class="link" @click="go('setup')">重新打开初次设置<ArrowUpRight/></button>
+        </div>
         <div class="theme-options">
           <button v-for="(label, key) in themes" :key="key" :aria-pressed="theme === key"
             :disabled="pending.has('theme')" @click="theme !== key && run('theme', {theme: key})">
@@ -53,16 +77,15 @@ async function restore(id: string) {
         </dl>
       </template>
       <SettingHistory v-else-if="tab === '修改记录'"/>
-      <template v-else-if="tab === '备份与迁移'">
+      <template v-else-if="tab === '备份与恢复'">
         <h2>{{ tab }}</h2>
-        <p>备份包含配置、数据库、头像、插件及其数据和迁移历史。模型、曲库等外部媒体只保留原路径。</p>
+        <p>备份包含设置、聊天与记忆库、头像、插件及其数据。音色模型、参考照片和曲库需另行保管。</p>
         <div class="row wrap">
           <button class="primary" :disabled="pending.has('backup')" @click="run('backup', {}, '已创建本机备份')">
             <Archive/>创建备份
           </button>
-          <Migrate/>
         </div>
-        <p v-if="state.running">请先在运行概览停止服务，再恢复备份或应用导入。</p>
+        <p v-if="state.running">请先在运行概览停止服务，再恢复备份。</p>
         <small>数据目录　<code>{{ state.data_dir }}</code></small>
         <div v-if="state.backups.length" class="divided">
           <div v-for="file in state.backups" :key="file.id" class="row item wrap">
@@ -79,7 +102,16 @@ async function restore(id: string) {
       </template>
       <template v-else>
         <h2>{{ tab }}设置</h2>
-        <ConfigForm :key="tab" :group="tab"/>
+        <div v-if="tab === '定时' || tab === '记忆'" class="stack compact">
+          <div v-if="!state.config['members.history_enabled'] || state.config['members.daily_clear']" class="callout row wrap">
+            <span class="grow">启用{{ tab === '定时' ? '定时聊天' : '后台学习' }}需要保存聊天记录，并关闭每天清空。</span>
+            <button class="link" @click="go('settings', '聊天')">调整聊天记录<ArrowUpRight/></button>
+          </div>
+          <button class="link" style="align-self:flex-start" @click="go('plugins', tab === '定时' ? 'scheduled_chat' : 'memory_learning')">
+            查看插件和适用群聊<ArrowUpRight/>
+          </button>
+        </div>
+        <ConfigForm :key="tab" :group="tab" :bucket="sectionTitle"/>
       </template>
     </section>
   </div>

@@ -7,11 +7,13 @@ import unittest
 from unittest.mock import patch
 
 from ajie.runtime import Runtime
-from ajie.settings import Settings
+from ajie.settings import Settings, public_settings
 from tempfile import TemporaryDirectory
 from test_framework import MemoryBackend
 from support import wait_for
+from wxbot_framework.app.bootstrap import DEFAULT_SEED
 from wxbot_framework.authorization import LOCAL_EDITOR
+from wxbot_framework.integrations.jev import JevClient
 from wxbot_framework.integrations.llm import LLMClient
 from wxbot_framework.memory.hourly import HourlyScheduler
 from wxbot_framework.memory.worker import MemoryWorker
@@ -42,6 +44,29 @@ def background_runtime(case, *rooms, owner=None, model=None, persona_hours=0):
 
 
 class HistoryPluginTests(unittest.TestCase):
+    def test_optional_seed_file_is_local_and_imported_on_next_start(self):
+        runtime = background_runtime(self, ROOM)
+        root = runtime.store.path.parent
+        saved = runtime.store.load()
+        self.assertEqual(public_settings(saved)["memory.seed_file"], "")
+        for path in ("../资料.json", str(root / "绝对路径.json")):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "相对路径"):
+                runtime.save(saved["revision"], {"memory.seed_file": path})
+        runtime.start()
+        for choice, name in (("资料/本群.json", "小秋"), ("", "小冬")):
+            with self.subTest(choice=choice):
+                seed = root / (choice or DEFAULT_SEED)
+                seed.parent.mkdir(exist_ok=True)
+                seed.write_text(json.dumps({"groups": {ROOM: [{"name": name}]}}), encoding="utf-8")
+                saved = runtime.save(saved["revision"], {"memory.seed_file": choice})
+                self.assertEqual(public_settings(saved)["memory.seed_file"], choice)
+                self.assertEqual("seed_file" in saved["memory"], bool(choice))
+                self.assertTrue(runtime.restart_required)
+                self.assertIsNone(runtime.app.knowledge.resolve_person(ROOM, name))
+                runtime.stop()
+                runtime.start()
+                self.assertEqual(runtime.app.knowledge.find_person(ROOM, name)["name"], name)
+
     def test_history_off_blocks_knowledge_from_maintenance_and_restart_without_erasing_items(self):
         owner = "wxid_editor"
         runtime = background_runtime(self, ROOM, owner=owner)
@@ -150,6 +175,7 @@ class BackgroundPluginTests(unittest.TestCase):
     def test_scheduled_chat_obeys_live_recall_permissions_without_restarting(self):
         scheduler = self.activate("scheduled_chat")
         kb = scheduler.knowledge
+        self.app.members.register("小林", ROOM, "wxid_user1")
         entity = kb.entity(ROOM, "弹吉他", pinned=True)
         with kb.lock, kb.connection():
             kb.put(ROOM, entity["id"], "练习", "群内玩笑", "琴谱总在明天练", tags=["吉他"])
@@ -160,8 +186,10 @@ class BackgroundPluginTests(unittest.TestCase):
                                                 is_group=True, session_id="offline", sequence=index))
         scheduler.now = lambda: now
         scheduler.quiet_minutes = 0
-        with patch.object(scheduler.model.client, "complete_json",
-                          return_value={"speak": False, "topic": "", "text": ""}) as model:
+        with (patch.object(scheduler.model.client, "complete_json",
+                           return_value={"speak": False, "topic": "", "text": ""}) as model,
+              patch.object(self.app.members, "_clock", return_value=now),
+              patch.object(JevClient, "noul", return_value=[1]) as judge):
             for minute, rooms, expected in ((1, None, False), (2, [OTHER], False), (3, [ROOM], True),
                                             (4, None, False)):
                 with self.subTest(rooms=rooms, minute=minute):
@@ -171,17 +199,34 @@ class BackgroundPluginTests(unittest.TestCase):
                     elif minute > 1:
                         self.assertTrue(self.plugins.disable("memory_recall")["ok"])
                     self.assertIs(self.app.hourly_scheduler, scheduler)
+                    judge.reset_mock()
                     with patch.object(kb, "search", wraps=kb.search) as lookup:
                         scheduler.run_candidate(ROOM, now=now + timedelta(minutes=minute))
                     self.assertEqual(model.call_count, minute)
                     self.assertEqual(lookup.called, expected)
+                    self.assertEqual(judge.called, expected)
                     data, _ = json.JSONDecoder().raw_decode(model.call_args.args[1])
                     self.assertEqual(bool(data["knowledge"]), expected)
                     self.assertTrue(data["recent"])
                     if expected:
                         self.assertIn("琴谱总在明天练", data["knowledge"][0]["content"])
+                        self.assertEqual(data["相关成员原话"][0]["text"], "吉他又落灰了")
                     else:
                         self.assertEqual(data["相关成员原话"], [])
+
+    def test_scheduled_judge_is_independent_of_persona_interval_after_changes_and_restart(self):
+        timer = self.activate("scheduled_chat")
+        self.activate("memory_learning")
+        for hours in (1, 0):
+            wait_for(lambda: not self.plugins.records["memory_learning"].busy())
+            self.runtime.save(self.store.load()["revision"], {"memory.persona_refresh_hours": hours})
+            self.assertEqual(self.app.memory_worker.persona is not None, bool(hours))
+            self.assertIs(self.app.hourly_scheduler, timer)
+            self.assertIsInstance(timer.jev, JevClient)
+        self.runtime.stop()
+        self.runtime.start()
+        self.assertIsNone(self.runtime.app.memory_worker.persona)
+        self.assertIsInstance(self.runtime.app.hourly_scheduler.jev, JevClient)
 
     def test_hourly_protects_only_active_scheduler_and_does_not_run_on_failed_switch(self):
         first = self.activate("scheduled_chat")

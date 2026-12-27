@@ -53,7 +53,8 @@ class FixedPersonalityTests(unittest.TestCase):
 
     def setup_chat(self, provider=None):
         self.backend.send_at_text = lambda room, text, ids: self.backend.sent.append((room, text, ids)) or True
-        self.ctx._llm = Mock(complete_text=provider or Mock(return_value="这是自然具体的回答。"))
+        self.ctx._llm = Mock(spec=["complete_text", "complete_json"],
+                             complete_text=provider or Mock(return_value="这是自然具体的回答。"))
         plugin = ChatPlugin()
         plugin.on_load(self.ctx)
         self.voice = VoiceReply()
@@ -200,6 +201,21 @@ class FixedPersonalityTests(unittest.TestCase):
         plugin.on_message(self.chat("那你现在叫什么？", sequence=101), self.ctx)
         self.assertIn("自称「A哥」", provider.call_args.args[0])
         self.assertEqual(self.store.personality(ROOM).voice, "炫神")
+
+    def test_custom_name_survives_voice_change_and_brief_replies(self):
+        plugin = self.setup_chat()
+        self.ctx._room_state = self.store.room_state
+        self.store.persona = {"name": "小汐"}
+        self.voice._voices = ("星瞳", "炫神")
+        plugin.on_message(self.message("/音色", sender=OTHER), self.ctx)
+        self.assertIn("星瞳，自称小汐", self.backend.sent[-1][1])
+        plugin.on_message(self.message("/音色 炫神", sender=CAT), self.ctx)
+        self.assertIn("炫神，现在自称小汐", self.backend.sent[-1][1])
+        self.assertEqual(self.store.personality(ROOM).spoken_name, "小汐")
+        self.ctx.llm_for(self.message("在吗"), for_reply=True).complete_text("简短回复", "在吗", brief_persona=True)
+        system = self.ctx._llm.complete_text.call_args.args[0]
+        self.assertIn("小汐", system)
+        self.assertNotIn(SELF_NAME, system)
 
     def test_length_guidance_is_defined_once_and_deferred_by_personality(self):
         for old in ("120—220", "50—120"):

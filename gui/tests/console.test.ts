@@ -109,6 +109,39 @@ it('只用同源请求头传递入口令牌，断线不覆盖已有页面，恢�
   expect(requests.at(-1)?.url).toBe('/api/state')
 })
 
+it('启动前列出待发群和内容，取消不启动，跳过已发记录与未确认公告', async () => {
+  const info = {room: roomId, text: '第一条公告', id:'one'}
+  state.config['maintenance.announcements'] = [info]
+  state.config['maintenance.startup_greeting'] = {room: roomId, text:'各位早'}
+  const record = (status: string, text: string) => ({...info, status, text, queued:true})
+  respond = data => data.action === 'notices' ? {
+    items:[record('pending','第一条公告'), record('sent','已发的正文'), record('unknown','没有确认的正文')],
+  } : {}
+  await mount()
+  await click('启动微信服务')
+  const content = element('dialog').textContent
+  expect(content).toContain('测试一群')
+  expect(content).toContain('第一条公告')
+  expect(content).toContain('1 条公告结果待核实')
+  expect(content).not.toContain('已发的正文')
+  expect(content).not.toContain('各位早')
+  await click('取消')
+  expect(calls('start')).toHaveLength(0)
+  respond = data => data.action === 'notices' ? {items:[record('sent','已发的正文')]} : {}
+  await click('启动微信服务')
+  expect(element('dialog').textContent).toContain('各位早')
+  await click('确认启动')
+  expect(calls('start')).toHaveLength(1)
+})
+
+it('启动前遇到缺项可直接进入相应页面', async () => {
+  state.groups = []
+  await mount()
+  await click('选择要启用的群')
+  expect(element('h1').textContent).toBe('群与成员')
+  expect(calls('start')).toHaveLength(0)
+})
+
 it('无会话凭据时提示从桌面打开，保持本机服务未调用', async () => {
   history.replaceState(null, '', '/')
   await mount()
@@ -156,7 +189,7 @@ it('任务与日志分开读取，迟到的旧页面响应不会覆盖新页面�
   await click('运行概览')
   expect(requests.at(-1)?.url).toBe('/api/live?view=home')
   await click('系统设置')
-  await click('备份与迁移')
+  await click('备份与恢复')
   expect(requests.at(-1)?.url).toBe('/api/live?view=backups')
 })
 
@@ -208,8 +241,15 @@ it('首次配置只提交改动的模型值，保存后不自动启动微信', a
   await mount()
   expect(page()).not.toContain('重启生效')
   expect(page()).not.toContain('保存后自动重载')
+  await click('认识一下')
+  await click('继续')
   await enter('[name="llm.model"]', 'offline-trial')
-  await click('保存并进入')
+  await click('保存并继续')
+  expect(page()).toContain('本机试聊')
+  await click('继续')
+  await click('继续')
+  await click('完成并进入管理台')
+  expect(calls('guide').map(body => body.step)).toEqual(['profile','model','chat','wechat','ready','home'])
   expect(calls('save')).toEqual([{action: 'save', revision: 'r1', changes: {'llm.model': 'offline-trial'}}])
   expect(calls('start')).toHaveLength(0)
   expect(page()).toContain('运行概览')
@@ -259,11 +299,11 @@ it('测试连接期间保存了另一个地址，旧接口的回包不能给新�
   await click('保存修改')
   finish()
   await settle()
-  expect(page()).not.toContain('上次测试')
+  expect(page()).not.toContain('321 毫秒')
   expect(page()).not.toContain('模型已响应')
   expect(page()).toContain('请重新测试连接')
   await click('测试连接')
-  expect(page()).toContain('上次测试')
+  expect(page()).toContain('321 毫秒')
   expect(page()).toContain('模型已响应')
 })
 
@@ -446,6 +486,7 @@ it('整数限制和小数秒使用同一套设置表单', async () => {
   ]
   await mount()
   await click('模型连接')
+  await click('超时与用量')
   expect(page()).toContain('128–4096 仅限整数')
   await enter('[name="llm.max_tokens"]', '128.5')
   expect(page()).toContain('请填写整数')
@@ -868,117 +909,6 @@ it('从任务详情取消运行任务并导出本机诊断路径', async () => {
   expect(page()).toContain('fixture-diagnostics')
 })
 
-it('旧配置按目录预览，修改路径立即使旧预览失效，确认后才应用', async () => {
-  respond = data => data.preview ? {details: ['导入离线夹具']} : {
-    message: '迁移完成，服务仍保持停止', rollback: 'before-migration-fixture',
-    details: ['复用 2 个本机媒体目录的路径', '未找到可迁移的曲库、语音识别模型', '需自行审查后安装 <本地插件>'],
-  }
-  await mount()
-  await click('系统设置')
-  await click('备份与迁移')
-  await click('导入旧配置')
-  await enter('#legacy-path', 'D:\\first')
-  await click('预览')
-  expect(page()).toContain('导入离线夹具')
-  await enter('#legacy-path', 'D:\\second')
-  expect(page()).not.toContain('应用导入')
-  await click('预览')
-  await click('应用导入')
-  expect(calls('migrate')).toHaveLength(2)
-  await click('确认导入')
-  expect(calls('migrate').at(-1)).toEqual({action: 'migrate', path: 'D:\\second', preview: false})
-  await settle(5000)
-  const dialog = element('dialog')
-  expect(dialog.textContent).toContain('迁移完成，服务仍保持停止')
-  expect(dialog.textContent).not.toContain('导入离线夹具')
-  expect(dialog.textContent).not.toContain('应用导入')
-  expect(dialog.textContent).toContain('before-migration-fixture')
-  expect(Array.from(dialog.querySelectorAll('li'), line => line.textContent)).toEqual([
-    '复用 2 个本机媒体目录的路径', '未找到可迁移的曲库、语音识别模型', '需自行审查后安装 <本地插件>',
-  ])
-  await click('完成', 'dialog')
-  await click('导入旧配置')
-  expect(element<HTMLInputElement>('#legacy-path').value).toBe('')
-  expect(page()).not.toContain('应用导入')
-})
-
-it('选中预览列出的旧曲库后才把它交给本机迁移，再次预览需重新选择', async () => {
-  const song_folder = 'D:\\示例\\Downloads\\星瞳点歌库'
-  respond = data => data.preview ? {details: [], song_folder} : {details: ['复用曲库路径']}
-  await mount()
-  await click('系统设置')
-  await click('备份与迁移')
-  await click('导入旧配置')
-  await enter('#legacy-path', 'D:\\旧实例')
-  await click('预览')
-  const option = () => element<HTMLInputElement>('dialog input[type=checkbox]')
-  expect(option().checked).toBe(false)
-  option().click()
-  await settle()
-  expect(option().checked).toBe(true)
-  await click('重新预览')
-  expect(option().checked).toBe(false)
-  option().click()
-  await settle()
-  await click('应用导入')
-  await click('确认导入')
-  expect(calls('migrate').at(-1)).toEqual({action: 'migrate', preview: false, path: 'D:\\旧实例', song_folder})
-})
-
-it('初次设置导入失败可重试，读完迁移结果后进入概览', async () => {
-  state.configured = false
-  respond = data => {
-    if (data.preview) return {details: ['找到旧目录']}
-    if (calls('migrate').length === 2) return Response.json({error: '目录正在使用'}, {status: 400})
-    state.configured = true
-    return {details: ['复用曲库路径，未复制外部素材']}
-  }
-  await mount()
-  await click('导入旧配置')
-  await enter('#legacy-path', 'D:\\sample')
-  await click('预览')
-  await click('应用导入')
-  await click('确认导入')
-  expect(page()).toContain('目录正在使用')
-  expect(page()).not.toContain('迁移结果')
-  await click('应用导入')
-  await click('确认导入')
-  expect(element('dialog').textContent).toContain('复用曲库路径')
-  expect(element('h1').textContent).toBe('初次设置')
-  await click('关闭窗口', 'dialog')
-  expect(element('h1').textContent).toBe('运行概览')
-  expect(calls('start')).toHaveLength(0)
-})
-
-it('初次设置有草稿时，导入前说明会放弃修改，取消后还能继续填写', async () => {
-  state.configured = false
-  respond = data => {
-    if (data.preview) return {details: ['找到一份配置']}
-    state.configured = true
-    state.revision = 'r2'
-    state.config['llm.model'] = 'imported'
-    return {details: ['已导入']}
-  }
-  await mount()
-  await enter('[name="llm.model"]', 'new-model')
-  await click('导入旧配置')
-  await enter('#legacy-path', 'D:\\待导入')
-  await click('预览')
-  await click('应用导入')
-  expect(element('dialog:last-of-type').textContent).toContain('未保存的修改')
-  await click('取消', 'dialog:last-of-type')
-  await click('关闭窗口', 'dialog')
-  expect(calls('migrate')).toHaveLength(1)
-  expect(element<HTMLInputElement>('[name="llm.model"]').value).toBe('new-model')
-  await click('导入旧配置')
-  await click('应用导入')
-  await click('放弃修改并导入')
-  await click('完成', 'dialog')
-  expect(element('h1').textContent).toBe('运行概览')
-  expect(page()).toContain('imported')
-  expect(calls('save')).toHaveLength(0)
-})
-
 it('群开关保存期间不能另开编辑，完成后按最新版本修改长群名', async () => {
   let finish!: () => void
   respond = data => {
@@ -1111,7 +1041,7 @@ it('服务运行时禁用恢复，停机后核对备份再执行', async () => {
   state.running = true
   await mount()
   await click('系统设置')
-  await click('备份与迁移')
+  await click('备份与恢复')
   await click('创建备份')
   expect(calls('backup')).toHaveLength(1)
   expect(button('恢复').disabled).toBe(true)
@@ -2132,4 +2062,186 @@ it('在首条回放期间关闭弹窗，后续样本不再读取', async () => {
   await settle()
   expect(calls('trace_evaluate')).toHaveLength(1)
   expect(document.querySelector('dialog')).toBeNull()
+})
+
+type NoticeRecord = import('../src/api').Announcement
+
+async function openAnnouncements(history: NoticeRecord[] = []) {
+  respond = data => {
+    if (data.action === 'notices') {
+      const queue = (state.config['maintenance.announcements'] || []) as Pick<NoticeRecord, 'id' | 'room' | 'text'>[]
+      const items = queue.map(n => ({...n, source: 'configured', queued: true, status: 'pending', attempts: 0, updated_at: null}))
+      return {items: [...items, ...history], archived: history.filter(n => n.source === 'archived').length}
+    }
+    if (data.action === 'save') {
+      Object.assign(state.config, data.changes)
+      state.revision = 'r' + (calls('save').length + 1)
+    }
+    return {}
+  }
+  await mount()
+  await click('群公告')
+}
+
+it('群公告保存草稿只写本机，取消排队后仍保留原文', async () => {
+  await openAnnouncements()
+  const text = '周五晚上见。\n记得带伞。'
+  expect(element('.notice-layout select').textContent).not.toContain('测试二群')
+  await enter('.notice-layout textarea', text)
+  expect(element('.preview-text').textContent).toBe(text)
+  await click('保存草稿')
+  expect(calls('save')).toEqual([{action: 'save', revision: 'r1', changes: {notice_draft: text, notice_draft_room: roomId, notice_draft_plugins: []}}])
+  expect(button('草稿已保存').disabled).toBe(true)
+  await click('列入下次启动')
+  expect(element('dialog').textContent).toContain('测试一群')
+  expect(element('dialog').textContent).toContain(text)
+  await click('取消', 'dialog')
+  expect(calls('save')).toHaveLength(1)
+  expect(calls('start')).toHaveLength(0)
+  expect(element<HTMLTextAreaElement>('.notice-layout textarea').value).toBe(text)
+  await click('待发与记录')
+  expect(page()).toContain('还没有公告记录')
+})
+
+it('草稿原目标群停用时保留原文，重新选群前禁止列入启动', async () => {
+  state.config.notice_draft = '这是另一个群的通知'
+  state.config.notice_draft_room = otherId
+  await openAnnouncements()
+  expect(element('.notice-layout [role="alert"]').textContent).toContain('原来的群已停用')
+  expect(button('列入下次启动').disabled).toBe(true)
+  await enter('.notice-layout select', roomId)
+  await click('保存草稿')
+  expect(calls('save')[0]?.changes).toEqual({notice_draft_room:roomId, notice_draft:'这是另一个群的通知', notice_draft_plugins:[]})
+  expect(calls('start')).toHaveLength(0)
+})
+
+it('群公告按确认的群加入待发，移出时保留其他群的公告和插件设置', async () => {
+  state.groups[1]!.enabled = true
+  const previous = {id: 'old', room: roomId, text: '一群原有安排', plugins: ['fixture']}
+  state.config['maintenance.announcements'] = [previous]
+  state.config.notice_draft = '  二群新安排  '
+  await openAnnouncements()
+  expect(button('列入下次启动').disabled).toBe(true)
+  await enter('.notice-layout select', otherId)
+  await click('列入下次启动')
+  expect(element('dialog').textContent).toContain('测试二群')
+  expect(calls('save')).toHaveLength(0)
+  await click('确认加入待发', 'dialog')
+  expect(calls('save')).toEqual([{action: 'save', revision: 'r1', changes: {
+    'maintenance.announcements': [previous, {id: expect.stringMatching(/^notice-.+/), room: otherId, text: '二群新安排'}],
+    notice_draft: '', notice_draft_room: '', notice_draft_plugins: [],
+  }}])
+  expect(element<HTMLSelectElement>('[aria-label="筛选状态"]').value).toBe('待发送')
+  expect(document.querySelectorAll('.notice-item')).toHaveLength(2)
+  await enter('[aria-label="查找公告"]', '测试二群')
+  expect(document.querySelectorAll('.notice-item')).toHaveLength(1)
+  element('.notice-item summary').click()
+  await settle()
+  await click('移出待发', '.notice-item[open]')
+  expect(element('dialog').textContent).toContain('二群新安排')
+  await click('移出待发', 'dialog')
+  expect(calls('save')[1]).toEqual({action: 'save', revision: 'r2', changes: {'maintenance.announcements': [previous]}})
+  expect(page()).toContain('没有匹配的公告')
+  await enter('[aria-label="查找公告"]', '')
+  expect(element('.notice-item summary').textContent).toContain('一群原有安排')
+  expect(calls('start')).toHaveLength(0)
+})
+
+it('群公告的启动问候单独启停，不覆盖待发队列或未保存的正文', async () => {
+  state.groups[1]!.enabled = true
+  const queue = [{id: 'existing', room: roomId, text: '已安排的公告'}]
+  state.config['maintenance.announcements'] = queue
+  await openAnnouncements()
+  await enter('.notice-layout textarea', '还在写的公告')
+  await click('启动问候')
+  element('.notice-layout [role=switch]').click()
+  await settle()
+  await enter('.notice-layout select', otherId)
+  await enter('.notice-layout textarea', '  早上好  ')
+  await click('保存问候设置')
+  expect(element('dialog').textContent).toContain('测试二群')
+  expect(calls('save')).toHaveLength(0)
+  await click('保存并启用', 'dialog')
+  expect(calls('save')[0]?.changes).toEqual({'maintenance.startup_greeting': {room: otherId, text: '早上好'}})
+  element('.notice-layout [role=switch]').click()
+  await settle()
+  await click('保存问候设置')
+  expect(calls('save')[1]?.changes).toEqual({'maintenance.startup_greeting': {}})
+  expect(state.config['maintenance.announcements']).toEqual(queue)
+  await click('写公告')
+  expect(element<HTMLTextAreaElement>('.notice-layout textarea').value).toBe('还在写的公告')
+  expect(element<HTMLSelectElement>('.notice-layout select').value).toBe(roomId)
+})
+
+it('群公告按 UTF-8 计入末尾换行，启动问候正文可用足 900 字节', async () => {
+  await openAnnouncements()
+  await enter('.notice-layout textarea', '好'.repeat(299) + 'ab')
+  expect(page()).toContain('900 / 900 字节')
+  expect(button('列入下次启动').disabled).toBe(false)
+  await enter('.notice-layout textarea', '好'.repeat(300))
+  expect(page()).toContain('901 / 900 字节')
+  expect(button('列入下次启动').disabled).toBe(true)
+  await click('启动问候')
+  element('.notice-layout [role=switch]').click()
+  await settle()
+  await enter('.notice-layout textarea', '好'.repeat(300))
+  expect(page()).toContain('900 / 900 字节')
+  expect(button('保存问候设置').disabled).toBe(false)
+  await enter('.notice-layout textarea', '好'.repeat(300) + 'a')
+  expect(button('保存问候设置').disabled).toBe(true)
+  expect(calls('save')).toHaveLength(0)
+})
+
+it('群公告记录按确认结果、归档来源和编号筛选，复制旧文前保护当前文稿', async () => {
+  state.groups[1]!.enabled = true
+  const sent = {id: 'seen', room: roomId, text: '', status: 'sent', updated_at: fixtureTime, attempts: 1, queued: false}
+  await openAnnouncements([
+    {...sent, source: 'history'},
+    {...sent, id: 'check-01', source: 'history', status: 'unknown'},
+    {...sent, id: 'archive-02', room: otherId, source: 'archived', text: '周末活动', status: 'archived', attempts: 0, updated_at: null},
+  ])
+  await enter('.notice-layout textarea', '今天的安排')
+  await click('待发与记录')
+  expect(document.querySelectorAll('.notice-item')).toHaveLength(3)
+  await enter('[aria-label="筛选状态"]', '已确认')
+  expect(document.querySelectorAll('.notice-item')).toHaveLength(1)
+  expect(element('.notice-item summary').textContent).toContain('后台已确认')
+  expect(element('.notice-item summary').textContent).toContain('未保留正文')
+  expect(document.querySelector('.notice-item button')).toBeNull()
+  await enter('[aria-label="筛选状态"]', '需核实')
+  expect(element('.notice-item summary').textContent).toContain('结果待核实')
+  await enter('[aria-label="查找公告"]', 'ARCHIVE-02')
+  expect(page()).toContain('没有匹配的公告')
+  await enter('[aria-label="筛选状态"]', '归档')
+  expect(element('.notice-item summary').textContent).toContain('周末活动')
+  element('.notice-item summary').click()
+  await settle()
+  await click('复制到编辑区', '.notice-item[open]')
+  await click('取消', 'dialog')
+  await click('写公告')
+  expect(element<HTMLTextAreaElement>('.notice-layout textarea').value).toBe('今天的安排')
+  await click('待发与记录')
+  element('.notice-item summary').click()
+  await settle()
+  await click('复制到编辑区', '.notice-item[open]')
+  await click('替换', 'dialog')
+  expect(element<HTMLTextAreaElement>('.notice-layout textarea').value).toBe('周末活动')
+  expect(element<HTMLSelectElement>('.notice-layout select').value).toBe(otherId)
+  expect(calls('save')).toHaveLength(0)
+})
+
+it('群公告运行中允许存稿，停止后同群已有相同正文时拦住重复排队', async () => {
+  state.running = state.connected = true
+  state.config['maintenance.announcements'] = [{id: 'exists', room: roomId, text: '今晚八点见'}]
+  await openAnnouncements()
+  await enter('.notice-layout textarea', '  今晚八点见  ')
+  expect(button('列入下次启动').disabled).toBe(true)
+  await click('保存草稿')
+  expect(calls('save')[0]?.changes).toEqual({notice_draft: '  今晚八点见  ', notice_draft_room:roomId, notice_draft_plugins:[]})
+  state.running = state.connected = false
+  await click('刷新状态')
+  await click('列入下次启动')
+  expect(page()).toContain('同一群已有这条公告')
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(calls('save')).toHaveLength(1)
 })

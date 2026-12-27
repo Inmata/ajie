@@ -432,7 +432,7 @@
     "count": 1
   },
   {
-    "fingerprint": "10d756ff607a4106cb692da3ddc4306e21d4c1e5fc43df6ad99271c3e2436e2b",
+    "fingerprint": "1c28b7bf3c45d8b3092d2f17f8d5096214bfc212ac8e533a92415255dc99a3ad",
     "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.command",
     "text": "当前音色：{…}，自称{…}。可选：{…}。",
@@ -440,7 +440,7 @@
     "count": 1
   },
   {
-    "fingerprint": "96832dc205959df58e576ff15144420f02a11db957a4b7c30f69c9271e9c7212",
+    "fingerprint": "92fc5c26799b224c3b10236d85583333b83bc0e1d214515443568cc1539c2492",
     "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.command",
     "text": "当前音色：{…}，自称{…}。可选：、。",
@@ -448,7 +448,7 @@
     "count": 1
   },
   {
-    "fingerprint": "a280d5cbaadc4aa23cba4e127a6ee22f141931a9824dbffafa7ff337bf0cb24e",
+    "fingerprint": "8076d3a978e8f0dab0647006cbf1d6106c99b9818fbec17b4af3b76d17fa3f28",
     "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.command",
     "text": "当前音色：{…}，自称{…}。可选：未安装角色音色。",
@@ -488,7 +488,7 @@
     "count": 1
   },
   {
-    "fingerprint": "9963fbbb952cbed291fbe90be68f06d3a9f0ca6251492e6fbfb30906196bec02",
+    "fingerprint": "7d6f7ed52dadd5dc2c6ed24ae80d46dfb16a484ef418421b0fb466f7f678353b",
     "path": "plugins/voice_reply/voice.py",
     "scope": "VoiceReply.command",
     "text": "本群音色已切换为{…}，现在自称{…}。",

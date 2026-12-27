@@ -122,6 +122,30 @@ class LLMTests(unittest.TestCase):
             path.write_text(json.dumps(self.options), encoding="utf-8-sig")
             self.assertEqual(LLMClient.from_file(path).model, "deepseek-flash")
 
+    def test_thinking_depends_on_configuration_and_endpoint_not_model_name(self):
+        standard = {**self.options, "base_url": "https://compatible.example/v1"}
+        magpie = {**self.options, "base_url": "http://localhost:4777/v1",
+                  "magpie_tools": {"base_url": "http://127.0.0.1:4777"}}
+        cases = [
+            (standard, True),
+            ({"ajie_version": 1, "llm": standard}, False),
+            ({"ajie_version": 1, "llm": {**self.options, "base_url": "https://api.deepseek.com/v1"}}, True),
+            ({"ajie_version": 1, "llm": magpie}, True),
+            ({"ajie_version": 1, "llm": {**magpie, "base_url": "http://localhost:8000/v1"}}, False),
+        ]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            for config, expected in cases:
+                path.write_text(json.dumps(config), encoding="utf8")
+                for factory in (LLMClient.from_file, LLMClient.learning_from_file):
+                    with self.subTest(config=config, factory=factory.__name__), patch(
+                            "wxbot_framework.integrations.llm.urlopen", return_value=self.response("{}")) as call:
+                        factory(path).complete_json("JSON", "测试")
+                        payload = json.loads(call.call_args.args[0].data)
+                        self.assertEqual("thinking" in payload, expected)
+                        if expected:
+                            self.assertEqual(payload["thinking"], {"type": "disabled"})
+
     def test_loopback_http_allowed(self):
         for base_url in ("http://127.0.0.1:3425/v1", "http://localhost:3425/v1"):
             with self.subTest(base_url=base_url):

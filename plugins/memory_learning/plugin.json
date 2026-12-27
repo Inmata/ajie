@@ -1,7 +1,7 @@
 {
   "name": "memory_learning",
   "api": "v1",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.3",
   "author": "Inmata",
   "description": "分批整理群聊中的可用资料，记录每群处理位置与失败次数。",
   "default_enabled": false,

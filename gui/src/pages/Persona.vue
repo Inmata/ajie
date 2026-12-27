@@ -1,28 +1,23 @@
 <script setup lang="ts">
-import { BookMarked, Download, History, LoaderCircle, Send, Trash2, Upload } from '@lucide/vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { BookMarked, Download, History, Upload } from '@lucide/vue'
+import { computed, ref } from 'vue'
 import type { Persona, Values } from '../api'
 import { useConsole } from '../console'
-import { duration } from '../format'
 import AvatarEditor from '../common/AvatarEditor.vue'
 import ConfigForm from '../common/ConfigForm.vue'
-import Portrait from '../common/Portrait.vue'
+import TrialChat from '../common/TrialChat.vue'
 import PresetSheet from '../common/PresetSheet.vue'
 import RoomPersonaSheet from '../common/RoomPersonaSheet.vue'
 
-const { state, run, pending, ask, trial, notify, offline } = useConsole()
+const { state, run, pending, ask, notify } = useConsole()
 const config = ref<InstanceType<typeof ConfigForm>>()
 const input = ref<HTMLInputElement>()
-const history = ref<HTMLElement>()
 const showRooms = ref(false)
 const showPresets = ref(false)
 const persona = computed<Persona>(() => {
   const fields = config.value?.values ?? state.value.config
   return {name: String(fields['persona.name']), voice: String(fields['persona.voice']), prompt: String(fields['persona.prompt'])}
 })
-const identity = computed(() => JSON.stringify([state.value.chat_scope, persona.value]))
-const newConversation = computed(() => !!trial.history.length && trial.identity !== identity.value)
-
 function loadDraft(draft: Persona) {
   if (!config.value) return
   for (const [key, value] of Object.entries(draft)) config.value.values['persona.' + key] = value
@@ -67,37 +62,6 @@ async function importPersona() {
   if (result) loadDraft(result.persona)
 }
 
-async function send() {
-  const draft = trial.input
-  const content = draft.trim()
-  if (!content || pending.has('chat') || offline.value) return
-  trial.input = ''
-  trial.sending = content
-  const current = identity.value
-  const history = newConversation.value ? [] : trial.history.slice(-30)
-  const result = await run('chat', {text: content, scope: state.value.chat_scope, history, persona: config.value?.dirty ? persona.value : undefined})
-  trial.sending = ''
-  if (result?.reply?.trim()) {
-    if (trial.identity !== current) trial.history = []
-    trial.identity = current
-    trial.last = {model: result.model, latency_ms: result.latency_ms}
-    trial.history.push({role: 'user', content}, {role: 'assistant', content: result.reply})
-  } else {
-    trial.input = draft
-    if (result) notify('模型没有返回正文，请重新发送。', true)
-  }
-}
-
-async function clearHistory() {
-  if (await ask({title: '清空试聊？', body: '本次试聊的上下文将被清空。', ok: '清空试聊', danger: true})) {
-    trial.history = []
-    trial.last = null
-  }
-}
-watch(() => [trial.history.length, trial.sending], async () => {
-  await nextTick()
-  if (history.value) history.value.scrollTop = history.value.scrollHeight
-}, {immediate: true})
 </script>
 
 <template>
@@ -122,40 +86,7 @@ watch(() => [trial.history.length, trial.sending], async () => {
       <AvatarEditor/>
       <ConfigForm ref="config" group="人格"/>
     </section>
-    <section class="panel chat-panel pin">
-      <header class="row between">
-        <div>
-          <h2>本机试聊</h2>
-          <small>{{ config?.dirty ? '正在试用草稿，群里仍用原设定。' : '使用全局人格，不带群补充和关系。' }}内容仅发给所选模型。</small>
-        </div>
-        <button class="icon" aria-label="清空试聊" :disabled="pending.has('chat') || !trial.history.length"
-          @click="clearHistory"><Trash2/></button>
-      </header>
-      <div ref="history" class="chat-history stack" role="log" aria-label="试聊记录">
-        <div v-if="!trial.history.length && !trial.sending" class="empty">
-          <Portrait/>
-          <strong>{{ persona.name || 'A 姐' }}</strong>
-          <p>发一句话，听听她会怎么回。</p>
-        </div>
-        <div v-for="(line, index) in trial.history" :key="index" :class="['chat-line', line.role]">
-          <Portrait v-if="line.role === 'assistant'"/>
-          <p class="preserve">{{ line.content }}</p>
-        </div>
-        <div v-if="trial.sending" class="chat-line user"><p class="preserve">{{ trial.sending }}</p></div>
-        <div v-if="trial.sending" class="row muted"><LoaderCircle class="spin"/>等待回复…</div>
-      </div>
-      <form class="composer stack compact" @submit.prevent="send">
-        <small v-if="trial.last">{{ trial.last.model }} · {{ duration(trial.last.latency_ms) }}</small>
-        <textarea v-model="trial.input" aria-label="试聊内容" maxlength="12000" rows="3" :disabled="pending.has('chat')"
-          placeholder="输入想和她说的话" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send"/>
-        <div class="row between">
-          <small>{{ newConversation ? '试聊设置已变，下条消息将开始新对话' : 'Ctrl + Enter 发送' }}</small>
-          <button type="submit" class="primary" :disabled="pending.has('chat') || !trial.input.trim() || !!offline">
-            <Send/>发送
-          </button>
-        </div>
-      </form>
-    </section>
+    <TrialChat class="pin" :persona="persona" :draft="config?.dirty"/>
   </div>
   <PresetSheet v-if="showPresets && config" :persona="persona" :dirty="config.dirty" :revision="config.revision"
     @close="showPresets = false" @load="loadDraft" @updated="updateRevision"/>

@@ -167,7 +167,7 @@ class PersonalityLLM:
         if not self.current():
             raise PersonalityExpired("当前回复已失效")
         if brief_persona:
-            system = PERSONA_SUMMARY + "\n" + system
+            system = PERSONA_SUMMARY.replace(SELF_NAME, self.state.name) + "\n" + system
         else:
             system, user = self._request(system, user, options)
         result = self.client.complete_text(system, user, **options)

@@ -1,7 +1,7 @@
 {
   "name": "voice_recognition",
   "api": "v1",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.3",
   "author": "Inmata",
   "description": "用本地语音模型听懂已允许群的语音。修改后自动重连。",
   "default_enabled": false,

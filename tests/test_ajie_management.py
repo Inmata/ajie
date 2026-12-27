@@ -21,7 +21,6 @@ from PIL import Image
 from ajie.management import Management
 from ajie.server import serve
 from ajie.settings import Conflict
-from ajie.transfer import migrate, restore
 from wxbot_framework import diagnostics
 from wxbot_framework.authorization import LOCAL_EDITOR
 from wxbot_framework.messaging.message import Message
@@ -96,6 +95,23 @@ class ManagementTest(unittest.TestCase):
         self.api = self.m.action
         self.addCleanup(self.m.close)
 
+    def test_guide_keeps_step_without_starting_and_never_probes_wechat_offline(self):
+        self.assertEqual(self.m.state()["guide"], "welcome")
+        self.api({"action": "guide", "step": "wechat"})
+        self.save({"llm.api_key": "offline-guide"})
+        self.assertEqual(self.api({"action": "inspect_accounts"})["accounts"], [])
+        self.assertFalse(self.m.state()["account"])
+        with self.assertRaisesRegex(ValueError, "引导"):
+            self.api({"action": "guide", "step": "start"})
+        self.assertFalse(self.m.state()["running"])
+        self.m.close()
+        reopened = Management(self.m.directory, backend_factory=Receiver)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.state()["guide"], "wechat")
+        reopened.action({"action": "guide", "step": "home"})
+        self.assertEqual(reopened.state()["guide"], "home")
+        self.assertFalse(reopened.state()["running"])
+
     def configure(self, history=False):
         target = ThreadingHTTPServer(("127.0.0.1", 0), Model)
         target.inputs = []
@@ -104,7 +120,7 @@ class ManagementTest(unittest.TestCase):
         threading.Thread(target=target.serve_forever, args=(0.02,), daemon=True).start()
         self.addCleanup(target.server_close)
         self.addCleanup(target.shutdown)
-        self.save({"wechat.account": BOT, "wechat.owner": OWNER, "llm.api_key": SECRET,
+        self.save({"wechat.account": BOT, "wechat.owner": OWNER, "llm.api_key": SECRET, "llm.model": "agy-tui/gemini-helium",
                    "llm.base_url": f"http://127.0.0.1:{target.server_port}/v1", "members.history_enabled": history,
                    "text_send_delay.enabled": False, "memory.persona_refresh_hours": 0}, groups=GROUPS)
 
@@ -393,47 +409,35 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(self.m.store.load()["groups"], {})
         self.assertFalse(self.m.store.database.exists())
 
-    def test_restore_without_source_and_migration_without_live_announcements(self):
-        self.configure()
-        target = self.m.directory
+    def test_restore_and_rollback_keep_people_keys_and_history_separate(self):
+        self.configure(history=True)
         with self.m.runtime.knowledge(ROOM) as kb:
-            kb.link(ROOM,FRIEND,"测试人物",LOCAL_EDITOR,create_if_missing=True)
-        source = self.temp / "old"
-        source.mkdir()
-        profiles = source / "profiles"
-        profiles.mkdir()
-        database = profiles / "old.sqlite3"
-        database.write_bytes(self.m.store.database.read_bytes())
-        (source / "old.sqlite3").write_bytes(b"wrong database")
-        bot = {"wechat_account":BOT,"backend":"native_text","members_config_file":"profiles/members.json",
-               "maintenance":{"default_room":ROOM,
-               "announcements":[{"id":"old123","text":"曾经的公告","room":ROOM}],"startup_greeting":{"room":ROOM}},
-               "plugins":{"mention_chat":{"enabled":True}}}
-        for name, value in (("bot_config",bot),("profiles/members",{"database_file":"old.sqlite3","groups":{ROOM:[]}}),
-                            ("llm_config",model_settings(self.m.store.path))):
-            (source / (name+".json")).write_text(json.dumps(value),"utf8")
-        self.save({"system.plugin_queue_size": 137})
-        prev = self.m.store.load()
-        entries = self.m.log.settings_history()
-        preview = migrate(self.m.store,str(source),True)
-        self.assertEqual(self.m.log.settings_history(), entries)
-        shown = "\n".join(preview["details"])
-        self.assertIn(BOT, shown)
-        self.assertIn(prev["llm"]["model"], shown)
-        self.assertNotIn(SECRET, shown)
-        self.assertEqual(self.m.store.load(),prev)
-        before = database.read_bytes()
-        with patch("ajie.transfer.find_media",return_value={}):
-            result = migrate(self.m.store,str(source),False)
+            kb.link(ROOM, FRIEND, "测试人物", LOCAL_EDITOR, create_if_missing=True)
+        saved = self.api({"action": "backup"})
+        self.save({"system.plugin_queue_size": 137, "llm.api_key": "new-local-key"})
+        with self.m.runtime.knowledge(ROOM) as kb:
+            kb.link(ROOM, "wxid_second", "新人物", LOCAL_EDITOR, create_if_missing=True)
+        result = self.api({"action": "restore", "id": saved["id"]})
+        self.assertEqual(len(self.api({"action": "people", "room": ROOM})["items"]), 1)
+        self.assertEqual(model_settings(self.m.store.path)["api_key"], SECRET)
         self.assertIn({"key": "system.plugin_queue_size", "before": 137, "after": 128},
                       self.m.log.settings_history()[0]["items"])
-        self.assertGreater(result["before"]["knowledge_entities"], 0)
-        self.assertEqual(result["before"],result["after"])
-        self.assertEqual(before,database.read_bytes())
-        self.assertFalse(self.m.store.load()["maintenance"].get("announcements"))
+        self.api({"action": "restore", "id": result["rollback"]})
+        self.assertEqual(len(self.api({"action": "people", "room": ROOM})["items"]), 2)
+        self.assertEqual(model_settings(self.m.store.path)["api_key"], "new-local-key")
+        self.assertEqual(self.m.store.load()["plugin_queue_size"], 137)
+        history = self.api({"action": "settings_history"})
+        self.assertNotIn(SECRET, str(history))
+        self.assertNotIn("new-local-key", str(history))
         self.assertFalse(self.receiver.messages)
-        restore(self.m.store,result["rollback"])
-        self.assertEqual(model_settings(self.m.store.path)["api_key"],SECRET)
+
+    def test_retired_import_action_cannot_preview_or_replace_an_instance(self):
+        before = self.m.store.load()
+        for preview in (True, False):
+            with self.subTest(preview=preview), self.assertRaisesRegex(ValueError, "此操作不可用"):
+                self.api({"action": "migrate", "path": str(self.temp), "preview": preview})
+        self.assertEqual(self.m.store.load(), before)
+        self.assertFalse((self.m.directory / "backups").exists())
 
     def test_avatar_and_export_leave_personal_content_in_profile(self):
         self.configure()

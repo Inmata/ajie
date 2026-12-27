@@ -12,6 +12,7 @@ import RuntimeControls from './common/RuntimeControls.vue'
 import Sheet from './common/Sheet.vue'
 import Setup from './pages/Setup.vue'
 import Home from './pages/Home.vue'
+import Announcements from './pages/Announcements.vue'
 import Rooms from './pages/Rooms.vue'
 import Persona from './pages/Persona.vue'
 import Models from './pages/Models.vue'
@@ -23,7 +24,7 @@ import Trace from './pages/Trace.vue'
 import Review from './pages/Review.vue'
 import Settings from './pages/Settings.vue'
 
-const pages = { setup: Setup, home: Home, rooms: Rooms, persona: Persona, models: Models,
+const pages = { setup: Setup, home: Home, rooms: Rooms, announcements: Announcements, persona: Persona, models: Models,
   plugins: Plugins, memory: Memory, media: Media, tasks: Tasks, trace: Trace, review: Review, settings: Settings }
 const logo = '/ajie.svg'
 const {
@@ -50,9 +51,9 @@ watch(route, async page => {
       <button :disabled="refreshing" @click="refresh"><RefreshCw :class="{spin: refreshing}"/>重新连接</button>
     </template>
   </div>
-  <div v-else class="workspace">
+  <div v-else class="workspace" :class="{guided: route === 'setup'}">
     <a href="#content" class="skip" @click.prevent="main?.focus()">跳到主内容</a>
-    <aside class="sidebar">
+    <aside v-if="route !== 'setup'" class="sidebar">
       <button class="brand" aria-label="A 姐管理台首页" @click="go('home')">
         <img :src="logo" alt="" width="34" height="34">
         <strong>A 姐</strong><span>管理台</span>
@@ -64,7 +65,7 @@ watch(route, async page => {
       </div>
     </aside>
     <div class="work">
-      <header class="topbar row between">
+      <header v-if="route !== 'setup'" class="topbar row between">
         <div class="row">
           <button class="icon menu" aria-label="打开导航" @click="mobile = true"><Menu/></button>
           <h1>{{ titles[route] }}</h1>

@@ -1,6 +1,8 @@
 """Magpie MCP 适配的离线验证：请求形状、响应解析、超时、错误与图片校验。"""
 import contextlib
 import json
+import logging
+import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler
@@ -278,6 +280,122 @@ class SlowStreamTests(unittest.TestCase):
         self.assertLess(elapsed, 1.5)
 
 
+class SearchWindowTests(unittest.TestCase):
+    def runner(self, service, stopped=None):
+        from wxbot_framework.conversation.mention_tools import MentionTools
+        from wxbot_framework.conversation.public_search import PublicTurn
+        runner = MentionTools(service=service, router=None, images=None, image_supported=False,
+                              logger=logging.getLogger(__name__), stopped=stopped)
+        runner.public = PublicTurn("联网查北京气温、上海气温、杭州气温")
+        return runner
+
+    def test_reconnect_uses_only_the_remaining_search_time(self):
+        client = MagpieTools({"search_timeout_seconds": 240})
+        now = [100]
+        waits = []
+        replies = iter((
+            (2, init_body(session="old")), (3, Response(status=202)),
+            (205, HTTPError(SEARCH_URL, 404, "gone", {}, None)),
+            (2, init_body(request_id=3, session="new")), (3, Response(status=202)),
+            (1, call_body("核对成功", request_id=4))))
+
+        def exchange(request, timeout):
+            waits.append(timeout)
+            elapsed, result = next(replies)
+            now[0] += elapsed
+            if isinstance(result, HTTPError):
+                raise result
+            return result
+
+        with patch("wxbot_framework.integrations.magpie_tools.time") as clock, patch(
+                "wxbot_framework.integrations.magpie_tools.urlopen", side_effect=exchange):
+            clock.monotonic.side_effect = lambda: now[0]
+            self.assertEqual(client.search("北京气温").text, "核对成功")
+        self.assertEqual(waits, [45, 43, 235, 30, 28, 25])
+
+    def test_supplemental_search_and_reply_clock_keep_the_original_window_across_reload(self):
+        from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget
+        now = [0]
+        waits = []
+        path = Path(self.enterContext(TemporaryDirectory())) / "ajie.json"
+
+        def reload_service(seconds):
+            path.write_text(json.dumps({"ajie_version": 1, "llm": {
+                "magpie_tools": {"search_timeout_seconds": seconds}}}), encoding="utf8")
+            return MagpieTools.from_file(path)
+
+        def exchange(request, timeout):
+            item = json.loads(request.data)
+            if item["method"] == "initialize":
+                return init_body(item["id"])
+            if item["method"] == "notifications/initialized":
+                return Response(status=202)
+            waits.append(timeout)
+            now[0] += 210 if len(waits) == 1 else 25 if len(waits) == 2 else 0
+            return call_body("核对成功", item["id"])
+
+        service = reload_service(240)
+        budget = ReplyBudget(0, clock=lambda: now[0])
+        budget.search_limit = 4
+        token = CURRENT.set(budget)
+        self.addCleanup(CURRENT.reset, token)
+        runner = self.runner(lambda name: contextlib.nullcontext(service))
+        outer = []
+        join = threading.Thread.join
+
+        def record_wait(thread, timeout=None):
+            if thread.name == "mention-tool":
+                outer.append(timeout)
+            join(thread, timeout)
+
+        with patch("wxbot_framework.integrations.magpie_tools.urlopen", side_effect=exchange), patch.object(
+                threading.Thread, "join", record_wait):
+            self.assertTrue(runner.search("北京气温").ok)
+            self.assertEqual(budget.clock(), 0)
+            now[0] += 5
+            service = reload_service(1)
+            self.assertTrue(runner.search("上海气温").ok)
+            self.assertEqual(budget.clock(), 5)
+            self.assertIn("时间或次数已用完", runner.search("杭州气温").note)
+            self.assertEqual(budget.calls["search"], 2)
+            CURRENT.set(ReplyBudget(now[0], clock=lambda: now[0]))
+            self.assertTrue(self.runner(lambda name: contextlib.nullcontext(service)).search("杭州气温").ok)
+        self.assertEqual(outer, [240, 25, 1])
+        for actual, expected in zip(waits, outer, strict=True):
+            self.assertAlmostEqual(actual, expected, delta=0.1)
+
+    def test_one_second_config_cuts_off_the_real_stream(self):
+        with slow_mcp_server(lambda request_id: [(": keep-alive\n\n", 0.2)] * 15) as base_url:
+            service = MagpieTools({"base_url": base_url, "search_timeout_seconds": 1})
+            runner = self.runner(lambda name: contextlib.nullcontext(service))
+            started = time.monotonic()
+            self.assertIn("超时", runner.search("北京气温").note)
+            self.assertLess(time.monotonic() - started, 1.8)
+            self.assertIn("时间或次数已用完", runner.search("上海气温").note)
+
+    def test_stopping_during_search_releases_the_service_before_timeout(self):
+        from wxbot_framework.conversation.members import SnapshotExpired
+        stopped, released = threading.Event(), threading.Event()
+
+        def block(request_id):
+            stopped.set()
+            return [(": keep-alive\n\n", 3)]
+
+        @contextlib.contextmanager
+        def borrow(name):
+            try:
+                yield client
+            finally:
+                if threading.current_thread().name == "mention-tool":
+                    released.set()
+
+        with slow_mcp_server(block) as base_url:
+            client = MagpieTools({"base_url": base_url, "search_timeout_seconds": 600})
+            with self.assertRaises(SnapshotExpired):
+                self.runner(borrow, stopped).search("北京气温")
+            self.assertTrue(released.wait(1))
+
+
 class RedirectTests(unittest.TestCase):
     """重定向必须被拒绝：每跳都会重置 socket 超时，总截止时间会失效。"""
 
@@ -392,6 +510,15 @@ class ImageValidationTests(unittest.TestCase):
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_search_timeout_is_an_independent_integer_setting(self):
+        self.assertEqual(MagpieTools().search_timeout, 180)
+        for seconds in (1, 600):
+            client = MagpieTools({"search_timeout_seconds": seconds})
+            self.assertEqual((client.timeout, client.search_timeout), (45, seconds))
+        for bad in (0, 601, True, 1.5, "30", None):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "search_timeout_seconds"):
+                MagpieTools({"search_timeout_seconds": bad})
+
     def test_invalid_configuration(self):
         for change in ({"base_url": ""}, {"base_url": "http://example.com"},
                        {"base_url": "https://user:pass@example.com"},

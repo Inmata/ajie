@@ -34,6 +34,7 @@ from urllib.request import Request
 
 from .. import diagnostics as diag
 from .deadline_http import build_deadline_opener
+from .reply_budget import SEARCH_WALL_SECONDS, remaining
 
 DEFAULT_BASE_URL = "http://127.0.0.1:3425"
 VISION_ENDPOINT = "/mcp/magpie/vision"
@@ -383,30 +384,28 @@ class _McpEndpoint:
     def call_raw(self, name, arguments, *, timeout=None, on_request=None):
         """调用一个工具并返回原始结果；同一请求最多重试一次（仅会话过期时）。
 
-        ``timeout`` 可缩短配置的时限。搜索未指定时限时，仅初始化受配置约束。
+        搜索正文使用检索窗口。初始化另受连接时限约束，重新握手不延长原截止时间。
         """
-        from .reply_budget import remaining
-        seconds = self.timeout if timeout is None else min(self.timeout, timeout)
-        is_search = name == "web_search"
-        unbounded = is_search and timeout is None
-        allowed = remaining(seconds, kind="search" if is_search else None)
-        deadline = time.monotonic() + (seconds if unbounded else allowed)
-        self._initialize(deadline)
+        if name == "web_search":
+            seconds = remaining(SEARCH_WALL_SECONDS if timeout is None else timeout, kind="search")
+        else:
+            seconds = remaining(self.timeout if timeout is None else min(self.timeout, timeout))
+        deadline = time.monotonic() + seconds
         request = {"jsonrpc": "2.0", "method": "tools/call",
                    "params": {"name": name, "arguments": arguments}}
         for attempt in (0, 1):
+            initialize_until = min(deadline, time.monotonic() + self.timeout)
+            if attempt:
+                self._reset(initialize_until)
+            self._initialize(initialize_until)
             request["id"] = next(self._ids)
             try:
                 from contextlib import nullcontext
                 with on_request() if on_request is not None else nullcontext():
-                    events = self._post(request, None if unbounded else deadline, request["id"])
+                    events = self._post(request, deadline, request["id"])
             except _SessionExpired:
                 if attempt:
                     raise MagpieToolsUnavailableError("Magpie MCP 会话失效且重新初始化后仍被拒绝") from None
-                if unbounded:
-                    deadline = time.monotonic() + seconds
-                self._reset(deadline)
-                self._initialize(deadline)
                 continue
             return _tool_result(_result_for(events, request["id"]))
         raise MagpieToolsUnavailableError("Magpie MCP 会话失效")  # pragma: no cover - 循环内必返回
@@ -431,6 +430,8 @@ class MagpieTools:
             raise ValueError("非本机地址的 Magpie base_url 必须使用 HTTPS")
         self.base_url = base_url
         self.timeout = _limit(options.get("timeout_seconds", DEFAULT_TIMEOUT), "timeout_seconds", 1, 120)
+        self.search_timeout = _int_limit(options.get("search_timeout_seconds", SEARCH_WALL_SECONDS),
+                                         "search_timeout_seconds", 1, 600)
         self.max_result_chars = _int_limit(options.get("max_result_chars", DEFAULT_RESULT_CHARS),
                                            "max_result_chars", 200, 20000)
         self.max_image_bytes = _int_limit(options.get("max_image_bytes", DEFAULT_MAX_IMAGE_BYTES),
@@ -525,16 +526,18 @@ class MagpieTools:
                   status="result" if result.text.strip() else "empty", scene=(("识图结果", result.text),))
         return result
 
-    def search(self, query, *, max_chars=None, timeout=None, on_request=None):
-        """等待搜索服务返回网页摘要和 URL。可选 timeout 限制整次调用。"""
+    def search(self, query, *, max_chars=None, timeout=None, on_request=None, window=None):
+        """同轮搜索共享首次调用时的窗口。单独调用时使用本客户端的检索时限。"""
         if not isinstance(query, str) or not query.strip():
             raise ValueError("搜索词不能为空")
         query = query.strip()
         if len(query) > MAX_QUERY_CHARS:
             raise ValueError(f"搜索词不能超过 {MAX_QUERY_CHARS} 字")
         limit = self._result_limit(max_chars)
-        timeout = self._call_timeout(timeout)
-        return self._bounded(self._web.call("web_search", {"query": query}, timeout=timeout,
+        seconds = self.search_timeout if window is None else window.time_left()
+        if timeout is not None:
+            seconds = min(seconds, _limit(timeout, "timeout", 0.1, 600))
+        return self._bounded(self._web.call("web_search", {"query": query}, timeout=seconds,
                                             on_request=on_request), limit)
 
     def fetch(self, url, *, max_chars=None, offset=0):

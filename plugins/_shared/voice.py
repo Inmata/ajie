@@ -3,6 +3,7 @@
 COMMAND = "/音色"
 READ_COMMAND = "/语音"
 REPLY_COMMAND = "/语音回复"
+REPLY_FEATURE = "mention_voice_reply"
 
 VOICE_PROMPT = """
 语音约定：看当前提问和同一人的这几轮对话，判断对方是不是想听你出声。
@@ -18,6 +19,23 @@ FIXED_VOICE_PROMPT = """
 当前发言者已开启固定语音回复，本轮正文会用语音念出。只写要念的内容，适合直接听，
 不添加表情、拼音、动作说明或 Markdown 排版。需要详细回答时照常完整回答，程序会分段朗读。
 固定语音持续到管理员用 /语音回复 关闭；本轮即使要求文字也继续用语音。"""
+
+
+def fixed_members(room_state, room):
+    return (room_state.get(room, REPLY_FEATURE) or {}) if room_state is not None else {}
+
+
+def set_fixed_voice(room_state, room, wxid, enabled):
+    """命令与管理台在成员事务中更新同一份群设置，保留其他成员及本人的回复偏好。"""
+    state = fixed_members(room_state, room)
+    if enabled:
+        state[wxid] = True
+    else:
+        state.pop(wxid, None)
+    if state:
+        room_state.put(room, REPLY_FEATURE, state)
+    else:
+        room_state.clear(room, REPLY_FEATURE)
 
 
 def voice_reply_format(reply):

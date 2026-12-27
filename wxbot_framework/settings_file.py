@@ -31,7 +31,10 @@ def reveal(value):
 
 
 def model_settings(path):
-    config = read_config(path)
+    return model_options(read_config(path))
+
+
+def model_options(config):
     if not isinstance(config, dict) or "ajie_version" not in config:
         return config
     llm = config["llm"]

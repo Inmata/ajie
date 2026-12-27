@@ -47,7 +47,7 @@ def check():
                     assert not manager.runtime.running
                     manager.action({"action": "save", "revision": manager.store.load()["revision"],
                                     "groups": GROUPS, "changes": {"wechat.account": BOT, "wechat.owner": OWNER,
-                                    "llm.base_url": "http://127.0.0.1:1/v1", "llm.api_key": "test-only"}})
+                                    "llm.base_url": "http://127.0.0.1:1/v1", "llm.api_key": "test-only", "llm.model": "offline-demo"}})
                     manager.action({"action": "start"})
                     assert receiver.connected.wait(5)
                     handle = window.native.Handle.ToInt64()

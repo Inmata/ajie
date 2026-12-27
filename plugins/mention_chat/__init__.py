@@ -31,8 +31,7 @@ from wxbot_framework.integrations.llm import (LLMConnectionError, LLMContentBloc
                                               LLMTimeoutError)
 from wxbot_framework.conversation.members import BEIJING, ConversationSnapshot, SnapshotExpired
 from wxbot_framework.messaging.mentions import (addressed_elsewhere, at_source, bot_names, local_quote, local_quote_id,
-                                                strip_at_labels,
-                                                strip_typed_address, typed_at)
+                                                persona_names, strip_at_labels, strip_typed_address, typed_at)
 from wxbot_framework.conversation.reply_voice import reply_in_voice, write_reply
 from wxbot_framework.conversation.utterance import QA, speak
 from wxbot_framework.commands import IMAGE_COMMAND, command_text, is_control
@@ -308,14 +307,14 @@ class Plugin:
         source = at_source(message, self.members, self.aliases)
         if source or message.data.get("at_members") or (self.actions is None and not self.without_history):
             return source
-        if nickname_call(message.text, self.aliases):
+        if nickname_call(message.text, persona_names(self.members, self.aliases)):
             return "nickname"
         return None
 
     def _clean_query(self, message, source):
         text = strip_at_labels(message.data.get("retry_question", message.text))
         if source == "nickname":
-            text = nickname_call(text, self.aliases)
+            text = nickname_call(text, persona_names(self.members, self.aliases))
         if source == "typed" or (source and text.startswith("@")):
             label = typed_at(text, self._bot_names(message.chat_id))
             if label and text[1:].casefold() == label.casefold():
@@ -607,7 +606,7 @@ class Plugin:
         if not cold_at_receipt and not is_control(message.text) and address.source and not address.other_only:
             if self._wait is not None:
                 try:
-                    waiting = self._wait.accept(message, ctx, reply_seconds(message.text), expected=True)
+                    waiting = self._wait.accept(message, ctx, reply_seconds(message.text, ctx.llm), expected=True)
                 except SnapshotExpired:
                     if trace.enabled():
                         diag.emit("front.stop", reason="expired_at_accept")
@@ -645,7 +644,7 @@ class Plugin:
                     raise SnapshotExpired("提问或引用已撤回")
                 yield
 
-        budget = ReplyBudget(message.received_at, reply_seconds(question))
+        budget = ReplyBudget(message.received_at, reply_seconds(question, ctx.llm))
 
         @contextmanager
         def answer_guard():
@@ -845,7 +844,7 @@ class Plugin:
             return
         if CURRENT.get() is None and self._wait is not None:
             try:
-                waiting = self._wait.accept(message, ctx, reply_seconds(clean_query))
+                waiting = self._wait.accept(message, ctx, reply_seconds(clean_query, ctx.llm))
             except SnapshotExpired:
                 return
             return self._wait.wrap(self._reply_turn(message, ctx, clean_query, game, turns=turns,
