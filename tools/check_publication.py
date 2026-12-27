@@ -23,23 +23,32 @@ SECRET_PATTERNS = {
 }
 
 
+def _publication_files(root, findings):
+    for folder, dirs, files in root.walk():
+        allowed = []
+        for name in sorted(dirs):
+            if name == '.git':
+                continue
+            if name in ('.runtime', 'logs', '__pycache__', '.venv', 'venv', '.build') or name.startswith(('snapshot_', 'ghidra_')):
+                label = (folder / name).relative_to(root).as_posix()
+                findings.append({'file': label, 'kind': 'runtime_or_legacy_directory'})
+            else:
+                allowed.append(name)
+        dirs[:] = allowed
+        for name in sorted(files):
+            if name != '.git':
+                yield folder / name
+
+
 def inspect(root, private_markers=()):
     findings, count, total = [], 0, 0
-    forbidden_dirs = set()
-    for path in sorted(root.rglob('*')):
-        relative = path.relative_to(root)
-        if '.git' in relative.parts:
-            continue
-        if path.is_dir():
-            if path.name in ('.runtime','logs','__pycache__','.venv','venv','.build') or path.name.startswith(('snapshot_','ghidra_')):
-                forbidden_dirs.add(relative.as_posix())
-            continue
+    for path in _publication_files(root, findings):
         if not path.is_file():
             continue
         count += 1
         raw = path.read_bytes()
         total += len(raw)
-        label = relative.as_posix()
+        label = path.relative_to(root).as_posix()
         if path.name.lower() in PROFILE_FILES:
             findings.append({'file': label, 'kind': 'instance_data'})
         if path.suffix.lower() in ('.pyc','.obj','.pdb','.lib','.exp','.exe','.dmp','.db','.sqlite','.sqlite3','.bak','.zip'):
@@ -55,7 +64,6 @@ def inspect(root, private_markers=()):
         if any(marker and (marker.encode('utf-8') in raw or marker.encode('utf-16le') in raw)
                for marker in private_markers):
             findings.append({'file':label,'kind':'known_private_marker'})
-    findings.extend({'file':name,'kind':'runtime_or_legacy_directory'} for name in sorted(forbidden_dirs))
     return {'passed':not findings,'files_scanned':count,'bytes_scanned':total,'findings':findings}
 
 
