@@ -330,6 +330,19 @@ class ManagementTest(unittest.TestCase):
         self.api({"action":"restore","id":rollback["rollback"]})
         self.assertFalse(call("memories")["items"])
 
+    def test_unconfigured_backup_is_editable_after_a_saved_scene(self):
+        empty = self.api({"action": "backup"})
+        self.configure(history=True)
+        self.save({"logs.capture_scene": True})
+        self.start_traced()
+        self.receiver.receive(PRIVATE, sequence=51)
+        self.assertTrue(self.receiver.sent.wait(5))
+        self.api({"action": "stop"})
+        self.api({"action": "restore", "id": empty["id"]})
+        self.save({"members.history_enabled": True})
+        self.save({"wechat.account": BOT})
+        self.assertEqual(self.m.store.load()["wechat_account"], BOT)
+
     def test_restore_without_source_and_migration_without_live_announcements(self):
         self.configure()
         target = self.m.directory
@@ -349,8 +362,11 @@ class ManagementTest(unittest.TestCase):
         for name, value in (("bot_config",bot),("profiles/members",{"database_file":"old.sqlite3","groups":{ROOM:[]}}),
                             ("llm_config",model_settings(self.m.store.path))):
             (source / (name+".json")).write_text(json.dumps(value),"utf8")
+        self.save({"system.plugin_queue_size": 137})
         prev = self.m.store.load()
+        entries = self.m.log.settings_history()
         preview = migrate(self.m.store,str(source),True)
+        self.assertEqual(self.m.log.settings_history(), entries)
         shown = "\n".join(preview["details"])
         self.assertIn(BOT, shown)
         self.assertIn(prev["llm"]["model"], shown)
@@ -359,6 +375,8 @@ class ManagementTest(unittest.TestCase):
         before = database.read_bytes()
         with patch("ajie.transfer.find_media",return_value={}):
             result = migrate(self.m.store,str(source),False)
+        self.assertIn({"key": "system.plugin_queue_size", "before": 137, "after": 128},
+                      self.m.log.settings_history()[0]["items"])
         self.assertGreater(result["before"]["knowledge_entities"], 0)
         self.assertEqual(result["before"],result["after"])
         self.assertEqual(before,database.read_bytes())

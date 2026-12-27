@@ -85,6 +85,13 @@ class LiveChanges(unittest.TestCase):
         self.save({"llm.api_key": "next", "llm.base_url": "https://next.invalid/v1"})
         judge = JevClient.from_file(self.m.store.path)
         self.assertEqual((judge.base_url, judge._api_key), ("https://judge.invalid", "independent"))
+        with self.assertRaisesRegex(ValueError, "判断接口密钥"):
+            self.save({"llm.jev.base_url": "", "llm.jev.api_key": "   "})
+        with self.assertRaisesRegex(ValueError, "主模型密钥"):
+            self.save({"llm.base_url": "https://other.invalid", "llm.api_key": "  "})
+        self.save({"llm.jev.base_url": "", "llm.jev.api_key": None})
+        judge = JevClient.from_file(self.m.store.path)
+        self.assertEqual((judge.base_url, judge._api_key), ("https://next.invalid/v1", "next"))
 
     def test_provider_default_effort_reaches_active_writer(self):
         self.start()
@@ -189,6 +196,8 @@ class Plugin:
         self.save({"logs.level": "DEBUG", "logs.retention_days": 15})
         self.api({"action": "restore", "id": backup["id"]})
         self.assertEqual((self.m.log.level, self.m.log.retention), ("WARNING", 2))
+        latest = self.api({"action": "settings_history"})["records"][0]
+        self.assertIn({"key": "logs.level", "before": "DEBUG", "after": "WARNING"}, latest["items"])
 
     def test_invalid_greeting_never_reports_successful_start(self):
         with self.assertRaises((ValueError, RuntimeError)):

@@ -255,8 +255,8 @@ class Settings(ConfigStore):
         if not isinstance(changes, dict):
             raise ValueError("请提供修改项")
         old = public_settings(data)
+        changes = {key: checked(key, value) for key, value in changes.items()}
         for key, value in changes.items():
-            value = checked(key, value)
             assign(data, key, value)
         updated = public_settings(data)
         if "logs.trace_budget_mib" in changes and updated["logs.trace_budget_mib"] < (needed := self.minimum_trace_mib()):
@@ -267,7 +267,7 @@ class Settings(ConfigStore):
             self.check_photo_transfer(old["media.images"], updated["media.images"])
         # 判断接口可沿用主接口地址，同时保留独立密钥。按整批修改后的实际去向核对。
         for secret in PRIVILEGED:
-            if not old[secret] or secret in changes and changes[secret] != "":
+            if not old[secret] or changes.get(secret, "") != "":
                 continue
             address = secret.removesuffix("api_key") + "base_url"
             previous = urlsplit(old[address] or old["llm.base_url"])
@@ -307,7 +307,7 @@ class Settings(ConfigStore):
         if not (directory / FILE).is_file():
             return nullcontext()
         if (not updated["history_enabled"] or updated["daily_clear"] or not updated["logs"]["trace"]
-                or previous["wechat_account"] != updated["wechat_account"]):
+                or previous.get("wechat_account") != updated.get("wechat_account")):
             return retiring(directory, keep=set())
         clear_text = previous["logs"].get("capture_scene") and not updated["logs"].get("capture_scene")
         if previous["groups"].keys() - updated["groups"].keys():

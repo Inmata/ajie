@@ -148,7 +148,8 @@ def activate(store, stage, *, reason, replace=PORTABLE):
     minimum = store.minimum_trace_mib()
     if read_field(data, "logs.trace_budget_mib") < minimum:
         data["logs"]["trace_budget_mib"] = minimum
-    staged.save(data)
+    installed_data = staged.save(data)
+    original = store.load() if store.settings_written else None
     saved = backup(store, reason)
     # 切换时旧实例的每个目录先保留在同一卷内，任一步出错就原地还原。
     previous = stage.parent / "previous"
@@ -169,6 +170,8 @@ def activate(store, stage, *, reason, replace=PORTABLE):
         for name in reversed(moved):
             (previous / name).replace(root / name)
         raise
+    if original is not None:
+        store.settings_written(original, installed_data)
     return saved["id"]
 
 
