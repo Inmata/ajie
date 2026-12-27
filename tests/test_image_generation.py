@@ -1635,6 +1635,15 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertEqual(self.server.calls[0]["arguments"]["reference_images"], [str(quoted), str(recent)])
         self.assertEqual(self.backend.images, [(ROOM, PNG)])
 
+    def test_explicit_image_command_does_not_edit_a_local_picture_from_a_foreign_quote(self):
+        self.reference_fixture("90501", sender="wxid_other")
+        self.plugin.on_message(self.message("/生图 把这张脸画成水彩", data={
+            "quote": {"ref_type": "3", "svrid": "90501", "fromusr": "334455@chatroom"}}), self.ctx)
+        self.wait_done()
+        self.assertFalse(any(c["name"] == "generate_image" for c in self.server.calls))
+        self.assertFalse(self.backend.images)
+        self.assertTrue(self.backend.texts)
+
     def test_missing_second_reference_asks_for_image_and_resumes_after_upload(self):
         self.bind_text_question()
         first, _ = self.reference_fixture("person")

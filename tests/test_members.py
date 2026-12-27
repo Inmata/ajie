@@ -172,10 +172,22 @@ class MemberTests(unittest.TestCase):
         quote_data = parse_quote(f"<appmsg><refermsg><type>34</type><svrid>{voice_id}</svrid>"
                                  f"<chatusr>{ROBOT}</chatusr><content>{content}</content></refermsg></appmsg>")
         self.store.record(self.message("几点集合？", data={"quote": quote_data}))
-        quote, missing = resolve_reply_quote(quote_data,
-                                             lambda number: self.store.context_text(ROOM, number))
+        quote, missing = resolve_reply_quote(quote_data, ROOM, self.store)
         self.assertEqual(missing, "")
         self.assertEqual(quote["text"], "[语音] 今晚十点南门集合。")
+
+    def test_foreign_reference_never_links_a_local_parent_or_recovers_its_transcript(self):
+        self.store.record(self.message("本群单独的语音", data={"native_message_id": "21098", "context_kind": "voice"}))
+        raw = {"ref_type": "34", "svrid": "21098", "chatusr": "334455@chatroom"}
+        self.store.record(self.message("原话是什么？", sequence=2, data={"quote": raw}))
+        saved, = self.store.recent_rows(ROOM, limit=1)
+        self.assertFalse(saved["reply_to"])
+        quote, missing = resolve_reply_quote(raw, ROOM, self.store)
+        self.assertIsNone(quote)
+        self.assertTrue(missing)
+        card = {**raw, "ref_type": "49", "ref_app_type": "19", "text": "卡片里的原文"}
+        quote, _ = resolve_reply_quote(card, ROOM, self.store)
+        self.assertEqual(quote["text"], "卡片里的原文")
 
     def test_limit_and_time_filter_return_chronological_records(self):
         self.store.bind("成员乙", ROOM, JING)

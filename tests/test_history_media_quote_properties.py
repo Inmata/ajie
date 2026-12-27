@@ -29,6 +29,6 @@ class QuoteProperties(unittest.TestCase):
                                              f"<chatusr>{member_tests.ROBOT}</chatusr>"
                                              f"<content>{content}</content></refermsg></appmsg>")
                     scene.store.record(scene.message("刚才说了什么？", sequence=sequence, data={"quote": quote_data}))
-                    quote, missing = resolve_reply_quote(quote_data, lambda number: scene.store.context_text(room, number))
+                    quote, missing = resolve_reply_quote(quote_data, room, scene.store)
                     self.assertEqual(missing, "")
                     self.assertEqual(quote["text"], "[语音] " + text)

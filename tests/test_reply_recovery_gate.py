@@ -126,6 +126,37 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.calls,["11111","22222","33333"])
         self.assertEqual(self.states()[-1],(2,"submitted","answer"))
 
+    def test_external_quote_cannot_select_or_consume_local_resend(self):
+        self.pieces([True,TextNotSubmitted(),TextNotSubmitted(),True,True])
+        other = self.case.message("没收到，再发一次",data={"quote":{"svrid":"7001","fromusr":"334455@chatroom"}})
+        status = self.wait.pending_state(other)
+        result = self.wait.resend_result(other,self.ctx)
+        self.assertEqual((status,result),(("wrong_target",0),"wrong_target"))
+        self.assertEqual(self.wait.pending_state(self.message)[0],"pending")
+        local = self.case.message("再发一次",data={"quote":{"svrid":"7001","fromusr":img.ROOM}})
+        self.wait.resend_result(local,self.ctx)
+        self.assertEqual(self.calls,["11111","22222","22222","22222","33333"])
+
+    def test_cancel_with_quote_needs_the_local_original(self):
+        self.budget.deep_research = True
+        for quote in ({"svrid":"7001","chatusr":"334455@chatroom"},{"text":"无可核实的原消息"}):
+            with self.subTest(quote=quote):
+                control = self.case.message("取消查询",data={"quote":quote})
+                self.assertFalse(self.wait.cancel_research(control))
+                self.assertFalse(self.budget.cancel_research)
+        local = self.case.message("取消查询",data={"quote":{"svrid":"7001","fromusr":img.ROOM}})
+        self.assertTrue(self.wait.cancel_research(local))
+        self.assertTrue(self.budget.cancel_research)
+
+    def test_only_local_quote_counts_for_withdrawal(self):
+        msg = self.case.message("说说这句",data={"native_message_id":"7002","quote":{
+            "fromusr":"334455@chatroom","svrid":"77","text":"下午两点"}})
+        budget = self.wait.accept(msg,self.ctx,120)
+        self.ctx.members.turns.invalidate_dialogues(img.ROOM,revoked_number="77")
+        self.assertTrue(budget.authorization_current(strict=False))
+        self.ctx.members.turns.invalidate_dialogues(img.ROOM,revoked_number="7002")
+        self.assertFalse(budget.authorization_current(strict=False))
+
     def test_revoked_anchor_cancels_late_tail(self):
         p = PendingText(img.ROOM,"22222",(),time.monotonic())
         self.pieces([True,p,True])

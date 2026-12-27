@@ -101,6 +101,16 @@ def _quoted_app_fields(content):
     return kind, (app.findtext("title") or "").strip() if kind == "57" else ""
 
 
+def local_quote(room, raw):
+    return not any(isinstance(x, str) and x.endswith("@chatroom") and x != room
+                   for x in (raw.get("fromusr"), raw.get("chatusr")))
+
+
+def local_quote_id(message):
+    quote = message.data.get("quote") or {}
+    return quote.get("svrid") if local_quote(message.chat_id, quote) else None
+
+
 def parse_quote(source):
     """解析引用消息 XML：返回当前正文、被引用人的标识、消息类型和可用正文，
     不是引用时返回 None。
@@ -230,7 +240,7 @@ def at_source(message, members, aliases=()):
                 learn_alias(labels[0], message.chat_id, account=account)
         return "structural"
     quote = data.get("quote") or {}
-    if account in (quote.get("chatusr"), quote.get("fromusr")):
+    if account in (quote.get("chatusr"), quote.get("fromusr")) and local_quote(message.chat_id, quote):
         return "quote"
     if data.get("at_members") and account not in data["at_members"]:
         return None

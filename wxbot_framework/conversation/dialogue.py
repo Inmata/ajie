@@ -7,7 +7,7 @@ import unicodedata
 from .. import diagnostics as diag
 from ..integrations.llm import LLMError, LLMFormatError
 from ..lore import GROUP_LORE
-from ..messaging.mentions import strip_at_labels
+from ..messaging.mentions import local_quote, strip_at_labels
 from ..timeutil import describe_local, format_local
 from .preview import history_preview
 from .summary import summary_attribution
@@ -155,23 +155,23 @@ def _speaker_label(tag, name):
     return f"[{tag}] {name}" if tag and name != f"[{tag}]" else name
 
 
-def resolve_reply_quote(raw, find_context_text):
+def resolve_reply_quote(raw, room, members=None):
     """把微信引用转成模型输入；缺正文时提供给聊天模型的缺失信息。"""
     raw = raw or {}
     name, text = raw.get("name") or "", raw.get("text") or ""
     ref_type, message_id = raw.get("ref_type"), raw.get("svrid", "")
     ref_app_type = raw.get("ref_app_type", "")
     context_id, kind = "", ""
+    saved = None
+    if (ref_type == "34" or ref_type == "49" and ref_app_type != "57") and members is not None and local_quote(room, raw):
+        saved = members.context_text(room, message_id)
     if ref_type == "34":
-        saved = find_context_text(message_id)
         if not saved:
             return None, "我没读到这条语音的转写。"
         context_id, text, kind = message_id, "[语音] " + saved, "voice"
     elif ref_type == "49":
-        if ref_app_type != "57":
-            saved = find_context_text(message_id)
-            if saved:
-                context_id, text, kind = message_id, saved, "forwarded"
+        if saved:
+            context_id, text, kind = message_id, saved, "forwarded"
         if not text:
             if ref_app_type == "19":
                 return None, "我没读到这张卡片的正文。可以把原卡片再发一次。"

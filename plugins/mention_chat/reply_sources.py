@@ -21,7 +21,7 @@ from wxbot_framework.conversation.mention_tools import SEARCH_RETRY_SECONDS
 from wxbot_framework.conversation.reply_review import VOICE_CAPABILITY, correction_evidence, repeated_action
 from wxbot_framework.conversation.turns import turn_intents, turn_key
 from wxbot_framework.integrations.llm import LLMContentBlocked, LLMError
-from wxbot_framework.messaging.mentions import strip_at_labels
+from wxbot_framework.messaging.mentions import local_quote, strip_at_labels
 from wxbot_framework.conversation.utterance import QA
 from wxbot_framework.conversation.authorship import ACCOUNT, BOT, MEMBER, quote_role
 
@@ -80,13 +80,15 @@ class ReplySources:
                     if self.catch_up else plugin.members.conversation_snapshot(message))
         turn.mark("快照")
         self.raw_quote = message.data.get("quote") or {}
+        self.quote_is_local = local_quote(message.chat_id, self.raw_quote)
         self.routing_snapshot = turn.snapshot
         self.origin = (quote_role(plugin.members, message.chat_id, self.raw_quote, turn.snapshot.anchor_id)
-                       if self.raw_quote else MEMBER)
+                       if self.raw_quote and self.quote_is_local else MEMBER)
         self.quote_is_bot = self.origin == BOT
         if trace.enabled():
             diag.emit("front.snapshot", target_ref=trace.row_ref(turn.snapshot.anchor_id),
-                      native_ref=trace.native_ref(self.raw_quote.get("svrid")), revision=turn.revision,
+                      native_ref=trace.native_ref(self.raw_quote.get("svrid")) if self.quote_is_local else None,
+                      revision=turn.revision,
                       version=turn.snapshot.generation, count=len(turn.snapshot.messages),
                       role="bot" if self.quote_is_bot else "account" if self.origin == ACCOUNT else
                       "member" if self.raw_quote else "none",
@@ -253,7 +255,7 @@ class ReplySources:
             # 引用本账号也要先过可见范围；不能因作者未确认绕过去读取已清空语音。
             self.quote, self.missing_quote = None, ""
         else:
-            self.quote, self.missing_quote = resolve_reply_quote(self.raw_quote, lambda mid: plugin.members.context_text(message.chat_id, mid))
+            self.quote, self.missing_quote = resolve_reply_quote(self.raw_quote, message.chat_id, plugin.members)
         if self.quote and self.raw_quote and self.origin != MEMBER:
             self.quote = {**self.quote,"name":self.origin,"角色":self.origin}
         if not self.raw_quote and self.quote is None and self.routing and self.routing.previous_quote:
@@ -286,7 +288,7 @@ class ReplySources:
         if turn.previous and turn.previous.voice_action and not clean_query:
             self.self_facts["同一发言者上一轮的语音结果"] = turn.previous.voice_action
         if "correction" in self.intents and not self.personal:
-            repeat = repeated_action(plugin.members, turn.snapshot, self.raw_quote.get("svrid"))
+            repeat = repeated_action(plugin.members, turn.snapshot, self.raw_quote.get("svrid")) if self.quote_is_local else None
             if repeat:
                 self.self_facts["本群最近的自动接话"] = repeat
             with turn.work("查群聊资料", turn.prepare_until):
@@ -334,7 +336,7 @@ class ReplySources:
         if self.facts:
             preview = strip_at_labels(self.raw_quote.get("text") or "").strip()
             native_id = self.raw_quote.get("svrid") or ""
-            if native_id or preview:
+            if self.quote_is_local and (native_id or preview):
                 chain = plugin.members.reference_chain(self.routing_snapshot, native_id, preview)
             self.quoted_text = "\n".join(history_preview(row["text"], 350) for row in chain) or preview
             self.used = self.corrections.used(turn.snapshot.room, tuple(row["id"] for row in chain))

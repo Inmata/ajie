@@ -175,6 +175,15 @@ class VerifiedCorrectionTests(unittest.TestCase):
         self.assertIn("英伟达高管", self.judge.lookups[-1]["明确引用及原问题"])
         self.assertIn("Colette Kress", self.fixture.backend.texts[-1][1])
 
+    def test_another_rooms_identical_quote_does_not_inherit_the_local_question(self):
+        self.seed()
+        question = self.fixture.message("英伟达的事情什么时候聊？")
+        observed_reply(self.members, ROOM, "下午两点", source_id=self.members.message_id(question))
+        self.send("英伟达这事后来怎么说？", sender="wxid_next",
+                  quote={"ref_type": "1", "fromusr": "334455@chatroom", "text": "下午两点"})
+        self.assertTrue(self.judge.lookups)
+        self.assertEqual(self.judge.lookups[-1]["明确引用及原问题"], "下午两点")
+
     def test_related_fact_used_as_premise_without_turning_into_answer(self):
         self.seed()
         self.fixture.message("英伟达的黄仁勋离开了CEO职位。", sender="wxid_other")

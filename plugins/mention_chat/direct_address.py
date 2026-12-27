@@ -11,7 +11,7 @@ from .features import feature_note
 from wxbot_framework.conversation.turns import turn_key
 from wxbot_framework.integrations.reply_budget import CURRENT
 from wxbot_framework.integrations.reply_measure import emit
-from wxbot_framework.messaging.mentions import strip_at_labels, typed_at, visible_at_labels
+from wxbot_framework.messaging.mentions import local_quote_id, strip_at_labels, typed_at, visible_at_labels
 
 
 @dataclass(frozen=True)
@@ -47,7 +47,7 @@ def address_for(plugin, message, source):
                   action=source if source in ("structural", "typed", "nickname", "quote") else "none",
                   mentioned=members.account in targets, count=len(targets), selected=direct,
                   competing=other_only, quoted=bool(quote), confirmed=bool(bot_message),
-                  native_ref=trace.native_ref(quote.get("svrid")) if isinstance(quote, dict) else None)
+                  native_ref=trace.native_ref(local_quote_id(message)))
     return Address(source, direct, other_only, shared, bot_message)
 
 

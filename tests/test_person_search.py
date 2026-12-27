@@ -130,6 +130,17 @@ class PersonSearchTests(unittest.TestCase):
         self.assertFalse(card.requested_history(card.message.text)[0]['消息'])
         self.assertEqual(card.requested_history('转发者之前说过什么？')[0]['消息'][0]['内容'], '无昵称成员亲口说的')
 
+    def test_other_room_quote_does_not_pick_a_local_speaker_or_forwarder(self):
+        self.say("这条是本群的", "wxid_unnamed", native_message_id="21098")
+        for label in ("引用作者", "转发者"):
+            with self.subTest(label=label):
+                wrong = self.evidence("查下作者", quote={"svrid": "21098", "fromusr": daily.OTHER_ROOM,
+                                                        "chatusr": "wxid_unnamed"})
+                self.assertEqual(wrong.find_people(label)["候选"], [])
+                local = self.evidence("查下作者", quote={"svrid": "21098", "fromusr": daily.ROOM,
+                                                        "chatusr": "wxid_unnamed"})
+                self.assertEqual(local.find_people(label)["状态"], "唯一")
+
     def test_pronoun_follows_same_asker_and_explicit_new_subject_wins(self):
         self.say('我常去看展', sender_wechat_name='确实')
         self.say('我会去徒步', 'wxid_b', sender_wechat_name='小雨')

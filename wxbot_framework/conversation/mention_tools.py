@@ -27,7 +27,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
-from ..messaging.mentions import strip_at_labels
+from ..messaging.mentions import local_quote, strip_at_labels
 from ..recent_images import FAILED, PENDING, READY, SKIPPED
 from ..timeutil import parse_utc
 from .members import SnapshotExpired
@@ -428,6 +428,8 @@ class MentionTools:
         own_candidates = False
         if not self.enabled(VISION):
             explicit_vision = quoted_image = all_images = False
+        elif (quoted_image or quoted_asset is not None) and not local_quote(room, quote):
+            quoted_image = True
         elif quoted_asset is not None:
             # Trust only the exact asset resolved for this reply, including an explicit miss.
             # Do not fall back to a newer upload, matching digest, or a conflicting sender.

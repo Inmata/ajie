@@ -59,7 +59,7 @@ def choose_format(ctx, message, snapshot, text, previous_prompt, stopped, *, jus
                "引用": {"作者": quote.get("name"), "正文": (quote.get("text") or "")[:1000],
                       "是图片": quote.get("ref_type") == "3"}, "与请求人的近期往来": recent[-4:]}
     if quote.get("ref_type") == "34":
-        resolved, _ = resolve_reply_quote(quote, lambda mid: ctx.members.context_text(message.chat_id, mid))
+        resolved, _ = resolve_reply_quote(quote, message.chat_id, ctx.members)
         context["引用"]["正文"] = resolved["text"] if resolved else ""
     previous = ctx.members.turns.continuation(message)
     last_song = previous.text if songs and previous and previous.voice_action == "点歌" and not previous.other_recipient else ""

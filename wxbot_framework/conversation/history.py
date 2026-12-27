@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from .. import diagnostics as diag
 from ..commands import effective_text
 from ..timeutil import iso_utc, parse_utc
+from ..messaging.mentions import local_quote
 from .history_query import received_window
 from .members import (BEIJING, ChatSnapshot, ConversationSnapshot, GroupChatSnapshot, MemberError,
                       SnapshotExpired)
@@ -261,7 +262,7 @@ class ConversationHistory:
                        (now, now, members.account, message.chat_id, message.sender_id))
             kind = message.data.get("context_kind", "")
             parent = None
-            if quote.get("svrid") and quote["svrid"] != "0":
+            if quote.get("svrid") and quote["svrid"] != "0" and local_quote(message.chat_id, quote):
                 parent = db.execute("""SELECT id FROM messages WHERE account=? AND room=? AND context_message_id=?""",
                                     (members.account, message.chat_id, quote["svrid"])).fetchone()
             inserted = self.insert_observed(db, message.chat_id, message.sender_id, message.text,

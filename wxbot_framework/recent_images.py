@@ -272,6 +272,7 @@ class RecentImages:
 
     def resolve_quote(self, members, room, quote, anchor_time, received_at):
         """Prove the native attachment independently of a transcript and of the requested action."""
+        from .messaging.mentions import local_quote
         from .conversation.outbound import native_key
         from .timeutil import parse_utc
 
@@ -286,8 +287,7 @@ class RecentImages:
 
         if str(quote.get("ref_type")) != "3" or not number:
             return resolved("unknown")
-        reported_room = (quote.get("fromusr"), quote.get("chatusr"))
-        if any(isinstance(value, str) and value.endswith("@chatroom") and value != room for value in reported_room):
+        if not local_quote(room, quote):
             return resolved("wrong_room")
         if not members.outbound.enabled(room):
             return resolved("unknown")

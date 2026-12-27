@@ -1100,6 +1100,12 @@ class AddressingTests(unittest.TestCase):
             self.assertEqual(at_source(self.message(f"@{alias} 在吗"), self.members), "typed")
         self.assertIsNone(at_source(self.message("@A姐 在吗", at_members=(OTHER,)), self.members))
 
+    def test_foreign_quote_of_bot_needs_its_own_mention(self):
+        quote = {"fromusr": "334455@chatroom", "chatusr": ROBOT}
+        self.assertIsNone(at_source(self.message("接着说", quote=quote), self.members))
+        self.assertEqual(at_source(self.message("@机器人 接着说", quote=quote), self.members), "typed")
+        self.assertEqual(at_source(self.message("接着说", quote={**quote, "fromusr": ROOM}), self.members), "quote")
+
     def test_structural_at_teaches_the_visible_label(self):
         message = self.message("@有个ai 你看", is_at_self=True, at_members=(ROBOT,))
         self.assertEqual(at_source(message, self.members), "structural")

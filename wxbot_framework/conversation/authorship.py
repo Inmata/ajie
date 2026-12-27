@@ -1,15 +1,12 @@
 """聊天内容属于本账号，不足以证明是机器人自动发送。"""
+from ..messaging.mentions import local_quote
+
 BOT, ACCOUNT, MEMBER = "机器人", "本账号（无法区分手发或机器人）", "群友"
 
 def author_role(row):
     if row.get("bot_generated"):
         return BOT
     return ACCOUNT if row.get("is_self") else MEMBER
-
-def local_quote(room, raw):
-    return not any(isinstance(x, str) and x.endswith("@chatroom") and x != room
-                   for x in (raw.get("fromusr"), raw.get("chatusr")))
-
 
 def bot_quotation(members, room, raw, anchor):
     """Return a verified bot message, never the text embedded by the sender."""

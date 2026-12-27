@@ -17,6 +17,7 @@ from wxbot_framework.integrations.llm import LLMFormatError
 from wxbot_framework.integrations.jev import JevError
 from wxbot_framework.integrations.magpie_tools import MagpieToolsError
 from wxbot_framework.integrations.reply_budget import remaining
+from wxbot_framework.messaging.mentions import local_quote_id
 from wxbot_framework.recent_images import READY, RECENT_IMAGES
 from wxbot_framework.timeutil import parse_utc
 from plugins._shared.availability import room_enabled
@@ -219,8 +220,9 @@ class ImageProfiles:
 
 def image_sources(job, profiles, references, *, numbered_pair):
     quote = job.message.data.get("quote") or {}
+    number = local_quote_id(job.message)
     quoted_id = next((f"I{i}" for i, r in enumerate(references, 1)
-                      if r.native_message_id and r.native_message_id == quote.get("svrid")), "")
+                      if r.native_message_id and r.native_message_id == number), "")
     return {"本次请求": job.prompt, "已收到的补充": list(job.revisions),
             "本轮承接的上次绘图要求": job.previous_prompt,
             "当前引用": (quote.get("text") or "")[:1000], "指定群聊图片": job.quoted_image or job.previous_image,
@@ -346,7 +348,7 @@ def prepare_image(ctx, message, snapshot, sources, references, guard, profiles, 
         evidence = (recall.evidence(snapshot, message) if recall else
                     ConversationEvidence(ctx.members, None, snapshot, message))
         raw_quote = message.data.get("quote") or {}
-        quote, missing_quote = resolve_reply_quote(raw_quote, lambda mid: ctx.members.context_text(snapshot.room, mid))
+        quote, missing_quote = resolve_reply_quote(raw_quote, snapshot.room, ctx.members)
         quoted = evidence.record("本轮引用", quote["text"][:1000], 发言人=quote["name"]) if quote and quote["text"] else missing_quote
         recent = evidence.messages(snapshot.history[-14:])
         recent_ids = {row["消息编号"] for row in recent}

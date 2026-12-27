@@ -10,7 +10,7 @@ from wxbot_framework import diagnostics as diag
 from wxbot_framework.conversation import foreground_trace as trace
 from wxbot_framework.conversation.outbound import native_key
 from wxbot_framework.conversation.preview import history_preview
-from wxbot_framework.conversation.authorship import local_quote
+from wxbot_framework.messaging.mentions import local_quote
 from .direct_address import Address
 from wxbot_framework.recent_images import QuotedImage
 from wxbot_framework.timeutil import parse_utc

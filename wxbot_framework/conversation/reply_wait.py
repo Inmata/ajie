@@ -12,10 +12,12 @@ from ..integrations.llm import LLMContentBlocked, LLMError, LLMFormatError, LLMT
 from ..integrations.reply_budget import CURRENT, ReplyBudget, ReplyCallLimit, ReplyCancelled, ReplyDraft, ReplyExpired
 from ..integrations.reply_measure import emit
 from ..messaging.text_receipts import PendingText, TEXT_RECEIPT_SECONDS, TextNotSubmitted
+from ..messaging.mentions import local_quote_id
 from ..messaging.reply_piece import CURRENT_PIECE, Piece, PreviousPiecePending, piece_scope
 from .. import diagnostics as diag
 from . import foreground_trace as trace
 from .members import SnapshotExpired
+from .outbound import native_key
 from .slow_replies import PUBLIC_WAIT, RESEARCH_WAIT, RESEARCH_WORKERS
 from .turns import CLARIFICATION_SECONDS, FOLLOW_SECONDS, judge_turn, turn_key
 from .utterance import Interjected
@@ -23,6 +25,13 @@ from .utterance import Interjected
 
 BLOCKED_NOTICE = "刚才那条触发了内容过滤，我没法回答。"
 MODEL_ERROR_NOTICE = "刚才没能写出回复，你这条我还没答上。"
+
+
+def _targets(message, original):
+    if not message.data.get("quote"):
+        return True
+    target = native_key(local_quote_id(message))
+    return bool(target and target == native_key(original.data.get("native_message_id")))
 
 
 def timeout_reason(stage):
@@ -138,11 +147,10 @@ class ReplyWait:
         budget.origin = (ctx,snapshot,personality)
         turns = getattr(ctx.members, "turns", None)
         epoch = getattr(turns, "recovery_epoch", None)
-        from .outbound import native_key
         initial = epoch(message.chat_id) if callable(epoch) else None
         current = getattr(turns, "recovery_current", None)
         budget.recovery_sources.update(filter(None,(native_key(message.data.get("native_message_id")),
-            native_key((message.data.get("quote") or {}).get("svrid")))))
+            native_key(local_quote_id(message)))))
         budget.authorization_current = lambda strict=True: (not callable(current) or
             current(message.chat_id,initial,budget.recovery_sources,strict=strict,
                     incomplete=budget.unmapped_evidence))
@@ -336,8 +344,7 @@ class ReplyWait:
             saved=self.saved_texts.get(turn_key(message))
             if not saved or time.monotonic()>=saved.expires:
                 return None, 0
-            quote=message.data.get("quote") or {}
-            if quote and str(quote.get("svrid") or "")!=str(saved.message.data.get("native_message_id") or "unmatched"):
+            if not _targets(message, saved.message):
                 return "wrong_target", 0
             return ("no_new_copy" if saved.used else "pending"), saved.budget.source_id
 
@@ -353,8 +360,7 @@ class ReplyWait:
             saved = self.saved_texts.get(key)
             if not saved or time.monotonic() >= saved.expires or message.received_at <= saved.message.received_at:
                 return "unavailable"
-            quote = message.data.get("quote") or {}
-            if quote and str(quote.get("svrid") or "") != str(saved.message.data.get("native_message_id") or "unmatched"):
+            if not _targets(message, saved.message):
                 return "wrong_target"
         identifier = ctx.members.message_id(message)
         if identifier:
@@ -409,19 +415,18 @@ class ReplyWait:
 
     def cancel_research(self, message):
         """仅同一会话、同一人的停止请求；带引用时只取消指向原问题的那一轮。"""
-        target = (message.data.get("quote") or {}).get("svrid")
         matched = False
         with self.lock:
             for budget, prior, *_ in tuple(self.jobs.values()):
                 if turn_key(prior) != turn_key(message) or message.received_at <= prior.received_at:
                     continue
-                if target and str(prior.data.get("native_message_id")) != str(target):
+                if not _targets(message, prior):
                     continue
                 with budget.lock:
                     matched = True
                     if trace.enabled():
                         diag.emit("reply.cancel", link_ref=getattr(prior, "trace_ref", None),
-                                  quoted=bool(target), selected=budget.deep_research)
+                                  quoted=bool(message.data.get("quote")), selected=budget.deep_research)
                     budget.cancel_research = True
                     if budget.deep_research or budget.reply_state.lookups:
                         self.cancel(budget)

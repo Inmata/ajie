@@ -628,6 +628,17 @@ class MentionToolsTests(unittest.TestCase):
         self.assertNotIn("vision", [kind for kind, _ in jev.calls])
         self.assertTrue(outcome.results[0].ok)
 
+    def test_other_room_visual_quote_cannot_select_local_image_or_sticker(self):
+        for kind in (3, 47):
+            with self.subTest(kind=kind):
+                index = RecentImages(clock=Clock())
+                image(index, message_id=77, md5=MD5, path="C:/images/local.png", wx_type=kind)
+                quote = {"ref_type": str(kind), "fromusr": "334455@chatroom", "svrid": "77", "image_md5": MD5}
+                outcome, magpie = self.run_tools("看一下", index=index, quote=quote)
+                self.assertEqual(magpie.images, [])
+                self.assertTrue(outcome.ask)
+                self.assertEqual(outcome.results, [])
+
     def test_missing_or_failed_quoted_image_is_reported_truthfully(self):
         quote = {"ref_type": "3", "svrid": "1", "image_md5": MD5}
         outcome, magpie = self.run_tools("这是啥", quote=quote)

@@ -293,6 +293,16 @@ class ImageWaitingTests(unittest.TestCase):
         self.assertEqual([], self.f.backend.images)
 
 
+    def test_same_number_from_another_room_does_not_answer_the_pending_drawing(self):
+        self.ask()
+        self.harness.route = "image_delegate"
+        msg = self.msg(CONTINUATION, quoted=True)
+        foreign = {**msg.data["quote"], "fromusr": "334455@chatroom"}
+        self.submit(replace(msg, data={**msg.data, "quote": foreign}))
+        self.assertEqual(self.f.backend.images, [])
+        self.submit(self.msg(CONTINUATION, quoted=True))
+        self.assertEqual(len(self.f.backend.images), 1)
+
     def test_quotation_number_selects_between_two_different_waiting_questions(self):
         self.ask()
         self.format_question(number=OLD_NUMBER)

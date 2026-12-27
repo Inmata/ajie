@@ -5,6 +5,7 @@ from datetime import timedelta
 from difflib import SequenceMatcher
 
 from .. import diagnostics as diag
+from ..messaging.mentions import local_quote
 from . import foreground_trace as trace
 from .context_tools import ContextTool, ContextToolError, ContextTools
 from .history_query import HistoryQuery, calendar_bound, number
@@ -176,6 +177,8 @@ class ConversationEvidence:
             accounts = set(self.message.data.get("at_members", ())) - {self.members.account}
         elif name in ("引用作者", "转发者"):
             quote = self.message.data.get("quote") or {}
+            if not local_quote(self.room, quote):
+                quote = {}
             author = quote.get("chatusr") or quote.get("fromusr")
             accounts = {author} if author else set()
             card = quote.get("ref_app_type") == "19"

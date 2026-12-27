@@ -30,7 +30,7 @@ from wxbot_framework.recent_images import RECENT_IMAGES
 from wxbot_framework.integrations.llm import (LLMConnectionError, LLMContentBlocked, LLMError, LLMFormatError,
                                               LLMTimeoutError)
 from wxbot_framework.conversation.members import BEIJING, ConversationSnapshot, SnapshotExpired
-from wxbot_framework.messaging.mentions import (addressed_elsewhere, at_source, bot_names, strip_at_labels,
+from wxbot_framework.messaging.mentions import (addressed_elsewhere, at_source, bot_names, local_quote_id, strip_at_labels,
                                                 strip_typed_address, typed_at)
 from wxbot_framework.conversation.reply_voice import reply_in_voice, write_reply
 from wxbot_framework.conversation.utterance import QA, speak
@@ -634,7 +634,7 @@ class Plugin:
         yield
         self._ensure_running()
         persona = ctx.personality(message)
-        sources = {number, native_key((message.data.get("quote") or {}).get("svrid"))} - {""}
+        sources = {number, native_key(local_quote_id(message))} - {""}
 
         @contextmanager
         def guard():
@@ -650,7 +650,7 @@ class Plugin:
             with guard(), budget.delivery():
                 yield
 
-        quote, missing = resolve_reply_quote(message.data.get("quote"), lambda _: None)
+        quote, missing = resolve_reply_quote(message.data.get("quote"), message.chat_id)
         name = self.members.at_display_name(message.sender_id, message.chat_id) or "群友"
         snapshot = ConversationSnapshot(message.chat_id, "", 0, name, (), question)
         token = CURRENT.set(budget)

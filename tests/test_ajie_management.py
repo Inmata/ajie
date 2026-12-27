@@ -284,6 +284,19 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(len(self.receiver.messages), 1)
         self.assertIn("六个", self.receiver.messages[0][1])
 
+    def test_current_only_mode_keeps_a_foreign_quote_after_local_withdrawal(self):
+        self.configure()
+        self.start()
+        self.m.runtime.app.members.turns.invalidate_dialogues(ROOM, revoked_number="77")
+        self.receiver.emit(Message("@A姐\u2005她说几点", ROOM, sender_id=FRIEND, is_group=True, sequence=1,
+                                   session_id=self.receiver.session_id,
+                                   data={"is_at_self": True, "at_members": (BOT,), "self_wxid": BOT,
+                                         "native_message_id": "10001", "quote": {"ref_type": "1", "svrid": "77",
+                                         "fromusr": "334455@chatroom", "text": "下午两点"}}))
+        self.assertTrue(self.receiver.sent.wait(5))
+        self.assertIn("下午两点", json.dumps(self.target.inputs, ensure_ascii=False))
+        self.assertIn("六个", self.receiver.messages[0][1])
+
     def test_current_only_text_from_real_plugin_loop_and_restart(self):
         self.configure()
         self.start()

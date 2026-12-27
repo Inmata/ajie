@@ -22,7 +22,7 @@ from wxbot_framework.integrations.magpie_images import (MagpieImageInterruptedEr
                                                        MagpieImages, REQUEST_SECONDS)
 from wxbot_framework.integrations.magpie_tools import MagpieToolsError, MagpieToolsUnavailableError
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget
-from wxbot_framework.messaging.mentions import addressed_elsewhere, strip_at_labels
+from wxbot_framework.messaging.mentions import addressed_elsewhere, local_quote, local_quote_id, strip_at_labels
 from wxbot_framework.messaging.message import IdentifiedSubmission
 from wxbot_framework.messaging.text_receipts import PendingText, TextNotSubmitted
 from wxbot_framework.recent_images import ImageRecord, QuotedImage, RECENT_IMAGES, READY
@@ -489,6 +489,8 @@ class ImageReply:
         candidates.sort(key=lambda item: item[0].sent_at, reverse=True)
         question, _, job, fmt = candidates[0]
         quote = message.data.get("quote") or {}
+        if not local_quote(message.chat_id, quote):
+            return None
         quoted_question = None
         if image_quote is not None:
             if not (directed and image_quote.bindable):
@@ -699,7 +701,8 @@ class ImageReply:
         original, prompt, guard, question = pending
         asked_text = question.confirmed_text
         quote = message.data.get("quote") or {}
-        if quote and (ctx.members.account not in (quote.get("fromusr"), quote.get("chatusr"))
+        if quote and (not local_quote(message.chat_id, quote)
+                      or ctx.members.account not in (quote.get("fromusr"), quote.get("chatusr"))
                       or not question.confirms_quote(native_key(quote.get("svrid")))):
             return None
         if not source and (message.data.get("at_members") or message.text.lstrip().startswith("@")):
@@ -763,6 +766,8 @@ class ImageReply:
         if job is None:
             return False
         quote = message.data.get("quote") or {}
+        if not local_quote(message.chat_id, quote):
+            return False
         try:
             with job.guard():
                 pass
@@ -964,7 +969,7 @@ class ImageReply:
                 and (message.data.get("quote") or {}).get("ref_type") != "3"):
             own_pictures = prior.recent_pictures
         refs = set(filter(None,(native_key(message.data.get("native_message_id")),
-                                native_key((message.data.get("quote") or {}).get("svrid")),
+                                native_key(local_quote_id(message)),
                                 prior.question.native_number if prior and prior.question else "", *recovery_refs)))
         refs.update(r.native_message_id for r in own_pictures)
 
@@ -1037,6 +1042,11 @@ class ImageReply:
             if original_quote.get("ref_type") == "3":
                 quote = original_quote
         quoted = quote.get("ref_type") == "3"
+        if quoted and not local_quote(message.chat_id, quote):
+            target = RECENT_IMAGES.resolve_quote(ctx.members, message.chat_id, quote, snapshot.anchor_time,
+                                                 message.received_at)
+            inform({"引用素材": target.fact})
+            return
         # 换单已确认新图仅需文字。取消旧单的原话交给画图模型，不再据此取旧图。
         reference_text = "" if mode == "replace" else prompt
         text = supplement or reference_text
