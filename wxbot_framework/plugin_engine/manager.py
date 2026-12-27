@@ -537,7 +537,7 @@ class PluginManager:
                     busy = str(problem)
                 states[name] = (busy, bool(record and record.accepting), record.last_error if record else "")
                 if record:
-                    counts[name] = dict(handled=record.handled, dropped=record.dropped, errors=record.errors)
+                    counts[name] = record.counts()
             return (states, self.load_errors), counts
 
     def status(self):
@@ -587,8 +587,7 @@ class PluginManager:
                     "missing_dependencies": missing_dependencies, "provides": sorted(spec.provides) if spec else [],
                     "commands": spec.commands if spec else {}, "admin_commands": spec.admin_commands if spec else {},
                     "options": options, "schema": option_schema(spec) if spec else {},
-                    "handled": record.handled if record else 0, "errors": record.errors if record else 0,
-                    "dropped": record.dropped if record else 0,
+                    **(record.counts() if record else dict(handled=0, errors=0, dropped=0)),
                     "error": error or (record.last_error if record else ""),
                 })
             return rows

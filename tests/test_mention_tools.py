@@ -715,6 +715,7 @@ class ClientTimeoutTests(unittest.TestCase):
                 self.assertEqual(call.call_args.kwargs["timeout"], expected)
         with self.assertRaises(ValueError):
             client.noul({}, question, timeout=0)
+        self.assertEqual(client.request_count, 3)
 
     def test_jev_slow_body_is_cut_at_the_deadline(self):
         class Slow:

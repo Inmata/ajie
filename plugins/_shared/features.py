@@ -28,6 +28,8 @@ class Persistent(WithHistory):
         # 候选 on_load 时旧实例仍在运行。切换成功后才能建任务、更新定时记录。
         self.room = min(rooms)
         self.worker = self.create_worker(rooms, **settings)
+        if settings.get("jev") is not None:
+            self.ctx.track_model(settings["jev"])
         try:
             self.worker.start(run_task=self.run_task)
         except BaseException:

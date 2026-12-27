@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import copy
+from datetime import datetime
+import time
 import queue
 import threading
 from contextlib import nullcontext
@@ -30,6 +32,7 @@ class PluginRecord:
         self.active = True
         self.draining = False
         self.handled = self.errors = self.dropped = 0
+        self.last_callback = None
         self.last_error = ""
         self.unload_error = ""
         self.thread = threading.Thread(target=self._run, name=f"Plugin.{spec.name}", daemon=True)
@@ -76,9 +79,11 @@ class PluginRecord:
                 root = getattr(message, "trace_ref", None)
                 scope = getattr(message, "trace_scope", None) if root else None
                 outcome = "inactive" if root else None
+                started = None
                 try:
                     if not self.active:
                         continue
+                    started = time.monotonic_ns()
                     if root:
                         self._trace("plugin.callback", root, scope, "started")
                         with diag.bound(root, scope=scope):
@@ -94,6 +99,8 @@ class PluginRecord:
                     self.last_error = str(error)
                     self.context.logger.exception("插件处理消息失败；继续处理后续消息")
                 finally:
+                    if started is not None:
+                        self.last_callback = (time.time(), time.monotonic_ns() - started)
                     if outcome is not None:
                         self._trace("plugin.callback", root, scope, outcome)
                     self.queue.task_done()
@@ -132,6 +139,13 @@ class PluginRecord:
             self.context.logger.exception("插件资源释放失败")
         finally:
             release_module(self.module_name)
+
+    def counts(self):
+        last = self.last_callback
+        return dict(handled=self.handled, errors=self.errors, dropped=self.dropped,
+                    messages_pending=self.queue.unfinished_tasks, borrowed=self._service_users,
+                    last_callback_at=datetime.fromtimestamp(last[0]).isoformat(timespec="seconds") if last else None,
+                    last_callback_ms=round(last[1] / 1e6, 3) if last else None, model_requests=self.context.model_requests)
 
     def busy(self):
         # unfinished_tasks 同时覆盖排队、已取出未执行以及执行中的消息。

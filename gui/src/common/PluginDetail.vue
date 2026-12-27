@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ArrowUpCircle, RefreshCw, Trash2 } from '@lucide/vue'
 import { useConsole } from '../console'
 import { fieldGroups, useDraft } from '../draft'
-import { number, pluginLabels, roomName } from '../format'
+import { duration, number, pluginLabels, roomName } from '../format'
 import type { Plugin } from '../api'
 import FieldInput from './FieldInput.vue'
 import SaveBar from './SaveBar.vue'
@@ -159,7 +159,15 @@ async function remove() {
         <dt>已处理</dt><dd>{{ number(plugin.handled) }}</dd>
         <dt>已丢弃</dt><dd>{{ number(plugin.dropped) }}</dd>
         <dt>出错</dt><dd>{{ number(plugin.errors) }}</dd>
+        <template v-if="plugin.messages_pending != null">
+          <dt>未完成消息</dt><dd>{{ number(plugin.messages_pending) }}</dd>
+          <dt>服务借用中</dt><dd>{{ plugin.borrowed }}</dd>
+          <dt>模型请求</dt><dd>{{ plugin.model_requests }}</dd>
+          <dt>上次回调</dt><dd>{{ plugin.last_callback_at ? plugin.last_callback_at.slice(5, 19).replace('-', '/').replace('T', ' ') : '—' }}</dd>
+          <dt>回调耗时</dt><dd>{{ plugin.last_callback_ms != null && plugin.last_callback_ms < 1 ? '不到 1 毫秒' : duration(plugin.last_callback_ms) }}</dd>
+        </template>
       </dl>
+      <small v-if="plugin.messages_pending != null">从本次加载起统计。未完成消息含排队和执行中的回调。模型请求含语言模型和判断器。消息回调结束后，后台任务仍可能在运行。查看完整等待时间请打开「回复追踪」。</small>
       <div v-if="plugin.source === 'local'" class="row wrap between">
         <button :disabled="busy || dirty" @click="upgrade = true"><ArrowUpCircle/>升级插件</button>
         <button class="link negative" :disabled="busy || dirty" @click="remove"><Trash2/>移除插件</button>

@@ -70,6 +70,7 @@ class JevClient:
     """独立可复用的 Jev 客户端；配置缺省时复用主模型的 base_url 与 api_key。"""
 
     def __init__(self, options, *, fallback=None):
+        self.request_count = 0
         if not isinstance(options, dict):
             raise ValueError("Jev 配置必须是 JSON 对象")
         fallback = fallback if isinstance(fallback, dict) else {}
@@ -193,6 +194,7 @@ class JevClient:
                           headers={"Authorization": "Bearer " + self._api_key,
                                    "Content-Type": "application/json"}, method="POST")
         try:
+            self.request_count += 1
             with urlopen(request, timeout=timeout) as response:
                 raw = _read_within(response, deadline)
         except HTTPError as error:

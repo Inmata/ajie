@@ -266,7 +266,13 @@ class ManagementTest(unittest.TestCase):
         while record.busy():
             self.assertLess(time.monotonic(), deadline, "首答已发出，艾特任务未收尾")
             time.sleep(.005)
+        counters = next(item for item in self.m.state()["plugins"] if item["name"] == "mention_chat")
+        self.assertEqual((counters["messages_pending"], counters["borrowed"]), (0, 0))
+        self.assertEqual(counters["model_requests"], len(self.target.inputs))
+        self.assertGreaterEqual(counters["last_callback_ms"], 0)
+        self.assertTrue(counters["last_callback_at"])
         self.save({"persona.name":"兔子","llm.chat_max_tokens":617})
+        self.assertEqual(self.m.runtime.app.plugins.records["mention_chat"].counts()["model_requests"], 0)
         self.assertTrue(self.m.runtime.connected)
         self.assertEqual(1,self.receiver.starts)
         self.receiver.receive("@A姐\u2005还有几个", sequence=3)

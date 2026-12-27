@@ -257,6 +257,7 @@ class OfficialPlugins(TestCase):
 
         def inspect():
             with chat.context.service("tools.vision", ROOM) as vision:
+                self.assertEqual(self.rows()["vision"]["borrowed"], 1)
                 return vision.analyze_image("synthetic.png", "上面有啥", room=ROOM, md5="1" * 32,
                                             max_chars=200, timeout=1).text
 

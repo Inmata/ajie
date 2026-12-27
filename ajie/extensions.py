@@ -97,6 +97,9 @@ def present_plugins(manager):
                     missing=row["missing_capabilities"] + [TITLES.get(n, n) for n in row["missing_dependencies"]],
                     fields=fields, settings=saved,
                     include_rooms=options.get("include_rooms", []), exclude_rooms=options.get("exclude_rooms", []))
+        if "messages_pending" in row:
+            item.update({k: row[k] for k in ("messages_pending", "borrowed", "model_requests",
+                                             "last_callback_at", "last_callback_ms")})
         if any(f.get("per_room") for f in fields):
             item["room_overrides"] = options.get("room_overrides", {})
         if item["state"] == "enabled":

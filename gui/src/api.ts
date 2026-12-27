@@ -19,7 +19,18 @@ export type Field = {
 
 export type RoomOverrides = Record<string, Record<string, number | null>>
 
-export type Plugin = {
+export type PluginCounts = {
+  handled: number
+  dropped: number
+  errors: number
+  messages_pending?: number
+  borrowed?: number
+  model_requests?: number
+  last_callback_at?: string | null
+  last_callback_ms?: number | null
+}
+
+export type Plugin = PluginCounts & {
   name: string
   title: string
   description: string
@@ -36,9 +47,6 @@ export type Plugin = {
   effective_rooms?: string[]
   scope_note?: string
   provides: string[]
-  handled: number
-  dropped: number
-  errors: number
   fields: Field[]
   settings: Values
   room_overrides?: RoomOverrides
@@ -200,7 +208,7 @@ export type State = {
 
 export type LiveView = 'status' | 'home' | 'tasks' | 'logs' | 'rooms' | 'memory' | 'plugins' | 'backups' | 'media'
 export type LiveState = Partial<State> & {
-  plugin_counts?: Record<string, Pick<Plugin, 'handled' | 'errors' | 'dropped'>>
+  plugin_counts?: Record<string, PluginCounts>
 }
 
 export type ChatLine = {role: 'user' | 'assistant'; content: string}

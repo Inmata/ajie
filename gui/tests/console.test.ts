@@ -162,13 +162,17 @@ it('任务与日志分开读取，迟到的旧页面响应不会覆盖新页面�
 
 it('插件计数和忙碌状态轮询保留当前参数草稿', async () => {
   const plugin = state.plugins[0]!
-  live = () => ({plugin_counts: {[plugin.name]: {handled: 81, errors: 2, dropped: 1}}})
+  live = () => ({plugin_counts: {[plugin.name]: {
+    handled: 81, errors: 2, dropped: 1, messages_pending: 3, borrowed: 1, model_requests: 7,
+    last_callback_at: '2026-12-20T08:45:03', last_callback_ms: 0.451,
+  }}})
   await mount()
   await click('插件中心')
   element('.plugin-link').click()
   await settle(5000)
   expect(requests.at(-1)?.url).toBe('/api/live?view=plugins')
-  expect(element('dialog .facts').textContent).toContain('已处理81')
+  const facts = element('dialog .facts').textContent
+  for (const part of ['已处理81', '未完成消息3', '服务借用中1', '模型请求7', '12/20 08:45:03', '不到 1 毫秒']) expect(facts).toContain(part)
   await click('插件参数')
   await enter('[name="count"]', '4')
   live = () => ({plugins: [{...plugin, state: 'busy', active: true}], plugin_version: 2})

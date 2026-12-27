@@ -30,6 +30,7 @@ class PluginContext:
         self._llm = None
         self._jev = None
         self._magpie = None
+        self._extra_models = []
         self._members = member_store
         from ..messaging.delivery import ServiceFacade
         from ..conversation.members import MemberStore
@@ -150,6 +151,15 @@ class PluginContext:
         if self._knowledge is None:
             raise CapabilityError("尚未配置知识库；知识库由应用启动时装配")
         return self._knowledge
+
+    def track_model(self, client):
+        """把本插件另建的模型客户端计入当前实例的请求统计。"""
+        self._extra_models.append(client)
+        return client
+
+    @property
+    def model_requests(self):
+        return sum(getattr(client, "request_count", 0) for client in (self._llm, self._jev, *self._extra_models))
 
     @property
     def llm(self):

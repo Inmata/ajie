@@ -57,6 +57,7 @@ class LLMFormatError(LLMError):
 class LLMClient:
     def __init__(self, options, *, legacy_thinking=True):
         self._legacy_thinking = legacy_thinking
+        self.request_count = 0
         if not isinstance(options, dict):
             raise ValueError("大模型配置必须是 JSON 对象")
         base_url = options.get("base_url", DEFAULT_BASE_URL)
@@ -161,6 +162,7 @@ class LLMClient:
             request.add_header("X-Magpie-Session", session)
         until = None if timeout is None else time.monotonic() + timeout
         try:
+            self.request_count += 1
             with urlopen(request, timeout=timeout) as response:
                 raw = response.read(1024 * 1024 + 1)
         except HTTPError as error:

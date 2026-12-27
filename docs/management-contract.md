@@ -14,7 +14,7 @@
 
 首次打开、手动刷新和保存成功后读取完整的 `GET /api/state`。日常每 5 秒取 `GET /api/live?view=status`，与完整请求共用会话凭据。用 `X-Ajie-Profile`、`X-Ajie-Plugins`、`X-Ajie-Logs` 分别传上次取得的 `profile`、`plugin_version`、`log_version` 十进制值。三个值只用于刷新，保存冲突检测仍用 `revision`。
 
-所有视图均返回当前运行、连接、错误、主题、重启提示及配置版本。未提供或已过期的 `profile` 会拿到完整状态，包括配置、头像、插件和日志。其余情况将返回的字段合并进上一次状态，未返回的字段保持不变。插件忙碌、错误等状态变化时返回完整插件列表。仅计数变化时，插件页按 `plugin_counts[插件名]` 合并 `handled`、`dropped` 和 `errors`。
+所有视图均返回当前运行、连接、错误、主题、重启提示及配置版本。未提供或已过期的 `profile` 会拿到完整状态，包括配置、头像、插件和日志。其余情况将返回的字段合并进上一次状态，未返回的字段保持不变。插件忙碌、错误等状态变化时返回完整插件列表。仅计数变化时，插件页按 `plugin_counts[插件名]` 合并 `handled`、`dropped`、`errors`、`messages_pending`、`borrowed`、`model_requests`、`last_callback_at` 和 `last_callback_ms`。未加载时省略运行中读数。最后一次消息回调的本机时刻和耗时在出现回调前为空，未完成消息含排队和执行中回调。
 
 | view | 额外数据 |
 | --- | --- |
