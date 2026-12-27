@@ -7,7 +7,7 @@ import time
 from zoneinfo import ZoneInfo
 
 from wxbot_framework.diagnostics.dashboard import (
-    DASHBOARD_BUDGET, STEPS, SUMMARY_EVENTS, access_notice, authorized_dashboard, summarize, summary_rows,
+    DASHBOARD_BUDGET, STEPS, SUMMARY_EVENTS, access_notice, authorized_dashboard, page_notice, summarize, summary_rows,
 )
 from wxbot_framework.diagnostics.reader import DB, query
 from wxbot_framework.diagnostics.recorder import LIVE
@@ -105,8 +105,8 @@ def _live(store, directory, data, room, scope, root, zone, names, reveal, fallba
                      account=data["wechat_account"], room=room, policy_file=store.path,
                      require_policy=True, budget=DASHBOARD_BUDGET)
         if not page["rows"]:
-            if page["status"] in {"busy", "unavailable", "partial", "pending_write"}:
-                raise ValueError("任务记录暂时无法读取，请稍后刷新")
+            if problem := page_notice(page):
+                raise ValueError(problem)
             if fallback:
                 return fallback
             raise ValueError("这条回复已过期或不在当前群的记录中")

@@ -68,13 +68,29 @@ SUMMARY_EVENTS = (*FIRST_EVENTS, "model.attempt", "front.stop",
 EVENT_FACTS = CODE_FIELDS | set(TOKENS) | {"usage_reported", "attempt", "ordinal", "count", "returned", "cached"}
 
 
+READ_BUSY = "任务记录正忙，暂时无法读取，请稍后刷新"
+READ_TIMEOUT = "查询任务记录超时，请稍后刷新"
+
+
 def access_notice(error, fallback):
     code = getattr(error, "sqlite_errorcode", None)
     if isinstance(error, BlockingIOError) or code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
-        return "任务记录正忙，暂时无法读取，请稍后刷新"
-    if isinstance(error, TimeoutError) or code == sqlite3.SQLITE_INTERRUPT:
-        return "查询任务记录超时，请稍后刷新"
+        return READ_BUSY
+    if isinstance(error, TimeoutError):
+        return READ_TIMEOUT
+    if code == sqlite3.SQLITE_INTERRUPT:
+        return "已达到任务记录查询上限，请稍后刷新"
     return fallback
+
+
+def page_notice(page):
+    if page.get("timed_out"):
+        return READ_TIMEOUT
+    if page["status"] == "busy":
+        return READ_BUSY
+    if page["status"] in {"partial", "pending_write", "unavailable"}:
+        return "任务记录暂时无法读取，请稍后刷新"
+    return ""
 
 
 @contextmanager
@@ -338,8 +354,8 @@ def task_detail(store, data, task):
                  account=data["wechat_account"], room=task["room"], policy_file=store.path, require_policy=True,
                  budget=DASHBOARD_BUDGET)
     if not page["rows"]:
-        if page["status"] in {"busy", "partial", "pending_write", "unavailable"}:
-            raise ValueError("任务记录暂时无法读取，请稍后刷新")
+        if problem := page_notice(page):
+            raise ValueError(problem)
         raise ValueError("任务不存在、已过期或所属群已停用")
     rows = page["rows"]
     names = model_names(read_key(store.path.parent / ".runtime/local-trace"), data)

@@ -177,6 +177,9 @@ class ReplyTraceTest(TestCase):
             self.assertIn("超时", state["metrics"]["notice"])
             with self.assertRaisesRegex(ValueError, "超时"):
                 self.act("mark", op="issue")
+        with patch("wxbot_framework.diagnostics.reader.authorization", side_effect=TimeoutError):
+            with self.assertRaisesRegex(ValueError, "超时"):
+                self.act("mark", op="issue")
         self.assertIsNone(self.act()["record"]["label"])
 
     def test_another_instance_reading_does_not_hide_or_block_marking_a_reply(self):

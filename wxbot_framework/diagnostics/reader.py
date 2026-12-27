@@ -256,7 +256,7 @@ def query(directory, *, view="find", root=None, scope=None, subject=None, parent
                 if management:
                     owner = management_owner(key, policy_file)
                     if time.monotonic() >= deadline:
-                        return _blank("busy", now)
+                        raise TimeoutError
                 elif policy_file is not None:
                     scope, base = _permitted_scope(key, policy_file, scope, account, room, deadline, path)
                     filters["scope"] = scope
@@ -332,7 +332,7 @@ def query(directory, *, view="find", root=None, scope=None, subject=None, parent
                 if not compare_digest(owner, management_owner(key, policy_file)):
                     return _blank("forbidden", now)
                 if time.monotonic() >= deadline:
-                    return _blank("busy", now)
+                    raise TimeoutError
             elif policy_file is not None:
                 _permitted_scope(key, policy_file, scope, account, room, deadline, path)
             if live is not None and any(r["scope"] in live.revoked for r in result["rows"]):
@@ -370,9 +370,12 @@ def query(directory, *, view="find", root=None, scope=None, subject=None, parent
     except sqlite3.Error as exc:
         code = getattr(exc, "sqlite_errorcode", None)
         status = {5: "busy", 6: "busy", 9: "partial", 14: "forbidden"}.get(code, "unavailable")
-        return _blank(status, now)
+        page = _blank(status, now)
+        if code == sqlite3.SQLITE_INTERRUPT and time.monotonic() >= started + budget:
+            page["timed_out"] = True
+        return page
     except TimeoutError:
-        return _blank("busy", now)
+        return {**_blank("busy", now), "timed_out": True}
     except (PermissionError, OSError):
         return _blank("forbidden", now)
     except (KeyError, TypeError, ValueError, RecursionError):
