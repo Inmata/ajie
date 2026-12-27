@@ -50,7 +50,8 @@ def route_audit(events_by_side, route):
         missing = sorted({e["case_id"] for e in calls if e.get("route_mismatch")
                           or e.get("status") != "ok" or not route.verified(e) or not e.get("provider_account_key")})
         accounts.update(e["provider_account_key"] for e in confirmed if e.get("provider_account_key"))
-        effective.update((e.get("reasoning_effort"), e.get("tier_sent")) for e in confirmed)
+        effective.update((e.get("reasoning_effort"), e.get("tier_sent"), e.get("tier_served") or None)
+                         for e in confirmed)
         judge_models.update(e["served_model"] for e in events if e["kind"] == "model" and not e.get("pinned_route")
                             and e.get("status") == "ok" and e.get("served_model"))
         summaries[side] = dict(successful=len(success), verified=len(confirmed), unverified_cases=missing,

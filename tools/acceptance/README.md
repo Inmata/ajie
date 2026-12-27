@@ -23,7 +23,7 @@ python -B -X utf8 -m tools.acceptance.run `
   --cohort synthetic --batch-size 3 --gateway-config $gatewayConfig --helium-low
 ```
 
-- `--helium-low` 固定直连 `agy-tui/gemini-helium`，使用 low 推理。判断器使用离线替身。根据网关记录核对实际响应、账号、路由和重试次数。遇到可定位的异常时，纯合成题可按[整段双侧补测](../../eval/README.md#交叉盲评)复核。
+- `--helium-low` 固定直连 `agy-tui/gemini-helium`，使用 low 推理。判断器使用离线替身。根据网关记录核对实际响应、账号、路由和重试次数。请求档与实际服务档分开记录。明确指定服务档后，回传档位冲突就排除该次调用。两侧返回不同档位或仅一侧有记录时，不比较速度。两侧均未回传时标为未知。遇到可定位的异常时，纯合成题可按[整段双侧补测](../../eval/README.md#交叉盲评)复核。
 - 以批次边界切分用例，前半先跑基线，后半先跑候选。少于两批时按基线、候选的顺序运行。`sample` 和 `history` 各自运行并出表。
 - 使用 `--recorded-response` 可做无网关调用的回放诊断。使用 `--song-catalog` 指向现有点歌曲库，可验证历史点歌的实际歌曲音频路径。
 - `--local-voice` 使用两版各自的星瞳资源，后跟绝对目录可共用同一份隔离模型。旧版会在资源目录写缓存，请指定独立副本。合成耗时计入请求，预热另计。

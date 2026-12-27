@@ -44,6 +44,16 @@ class AcceptanceRunTest(unittest.TestCase):
                 self.assertFalse(route_audit(dict(baseline=[call], candidate=candidate), route)["valid"])
         self.assertFalse(route_audit(dict(baseline=[], candidate=[]), HELIUM_LOW)["valid"])
 
+    def test_reported_service_tier_must_match_the_pin_and_the_other_leg(self):
+        call = dict(case_id="case", kind="model", status="ok", pinned_route=True, model=HELIUM_LOW.model,
+                    served_model=HELIUM_LOW.model, provider="agy-tui", reasoning_effort="low", tier_sent="flex",
+                    tier_served="flex", gateway_tries="1", provider_account_key="a")
+        changed = dict(call, tier_served="priority")
+        pinned = FixedRoute(HELIUM_LOW.model, "low", "flex")
+        self.assertTrue(pinned.verified(call))
+        self.assertFalse(pinned.verified(changed))
+        self.assertFalse(route_audit(dict(baseline=[call], candidate=[changed]), HELIUM_LOW)["valid"])
+
     def test_one_command_runs_both_versions_and_separates_case_cohorts(self):
         with RecyclableTemporaryDirectory() as directory:
             workspace = Path(directory)

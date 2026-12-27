@@ -41,7 +41,8 @@ class FixedRoute:
         return (event.get("pinned_route") is True and event.get("model") == self.model
                 and event.get("provider") == self.model.split("/", 1)[0] and self.serves(event.get("served_model"))
                 and (self.effort is None or event.get("reasoning_effort") == self.effort)
-                and (self.tier is None or event.get("tier_sent") == self.tier)
+                and (self.tier is None or (event.get("tier_sent") == self.tier
+                    and (not event.get("tier_served") or event["tier_served"] == self.tier)))
                 and event.get("gateway_tries") in ("", "1"))
 
 
