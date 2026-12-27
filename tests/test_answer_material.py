@@ -88,49 +88,6 @@ class ChatEvidenceTests(unittest.TestCase):
             self._reply(message, message.text)
         self.assertEqual(self.fixture.backend.texts, [])
 
-    def test_slow_public_search_keeps_time_to_finish_the_original_reply(self):
-        self.plugin.tools = read_tool_options({})
-        message = self.fixture.message("公开公司的 CEO 已经卸任？")
-        now = [0]
-        budget = ReplyBudget(0, clock=lambda: now[0])
-
-        class Model:
-            def complete_json(self, system, user, **options):
-                remaining(45, kind="llm")
-                trace = json.loads(user)["取材记录"]
-                if not trace:
-                    now[0] = 18
-                    return images_test.lookup("search_public", query="公开公司 CEO 卸任公告")
-                source = trace[0][0]["结果"]["资料"]["来源编号"]
-                return {"依据": [source]}
-
-            def complete_text(self, system, user, **options):
-                remaining(60, kind="llm")
-                return "公告确认他已卸任。"
-
-        class Judge:
-            def noul(self, state, questions, **options):
-                return [0.98 if "本轮公开资料" in state else 0.02] * len(questions)
-
-        def search_response(request_id):
-            now[0] += 120
-            response = {"jsonrpc": "2.0", "id": request_id,
-                        "result": {"content": [{"type": "text", "text": "公司公告确认 CEO 已卸任。"}]}}
-            return [(f"data: {json.dumps(response)}\n\n", 1.1)]
-
-        self.ctx._llm, self.ctx._jev = Model(), Judge()
-        with slow_mcp_server(search_response) as base_url:
-            self.ctx._magpie = MagpieTools({"base_url": base_url, "timeout_seconds": 1})
-            token = CURRENT.set(budget)
-            try:
-                with patch("plugins.mention_chat.reply_sources.material_needs", return_value=MaterialIntent(True, "按需")):
-                    self._reply(message, message.text)
-            finally:
-                CURRENT.reset(token)
-        self.assertIn("已卸任", "\n".join(text for _, text in self.fixture.backend.texts))
-        self.assertEqual(budget.clock(), 18)
-        self.assertEqual(budget.calls["search"], 1)
-
     def test_stopping_the_plugin_interrupts_the_search_connection(self):
         stopped, finished = threading.Event(), threading.Event()
 

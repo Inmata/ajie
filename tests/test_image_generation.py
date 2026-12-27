@@ -178,6 +178,16 @@ def lookup(tool_name, **arguments):
     return {"工具调用": [{"名称": tool_name, "参数": arguments}]}
 
 
+def delayed_watercolor_plan(model, started, release):
+    def plan(system, user, **options):
+        if not started.is_set():
+            started.set()
+            release.wait(4)
+        return {"绘图指令": "水彩肖像", "群聊参考图数": 1}
+
+    return patch.object(model, "complete_json", side_effect=plan)
+
+
 class ImageGenerationTests(unittest.TestCase):
     def setUp(self):
         self.resources = ExitStack()
@@ -1734,12 +1744,7 @@ class ImageGenerationTests(unittest.TestCase):
         path, _ = self.reference_fixture("original-picture", sender="wxid_other")
         started, release = threading.Event(), threading.Event()
         prompt = "/生图 把这张脸画成水彩"
-        def plan(system, user, **options):
-            if not started.is_set():
-                started.set()
-                release.wait(4)
-            return {"绘图指令": "水彩肖像", "群聊参考图数": 1}
-        with patch.object(self.ctx._llm, "complete_json", side_effect=plan):
+        with delayed_watercolor_plan(self.ctx._llm, started, release):
             self.plugin.on_message(self.message(prompt), self.ctx)
             self.assertTrue(started.wait(3))
             try:
@@ -1764,13 +1769,7 @@ class ImageGenerationTests(unittest.TestCase):
                                 for name in ("first", "second")}
                     command = "/生图 把这张脸画成水彩"
 
-                    def plan(system, user, **options):
-                        if not started.is_set():
-                            started.set()
-                            release.wait(4)
-                        return {"绘图指令": "水彩肖像", "群聊参考图数": 1}
-
-                    with patch.object(scene.ctx._llm, "complete_json", side_effect=plan):
+                    with delayed_watercolor_plan(scene.ctx._llm, started, release):
                         scene.plugin.on_message(scene.message(command, sender=sender), scene.ctx)
                         self.assertTrue(started.wait(3))
                         scene.plugin.on_message(scene.message(command, sender=sender), scene.ctx)

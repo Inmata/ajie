@@ -131,7 +131,7 @@ class ResearchTimingProperties(unittest.TestCase):
         from wxbot_framework.integrations.magpie_tools import MagpieTools
         from wxbot_framework.integrations.reply_budget import CURRENT, ReplyBudget, remaining
 
-        for elapsed in (110, 140):
+        for elapsed in (110, 120, 140):
             with self.subTest(elapsed=elapsed):
                 scene = fixture.ChatEvidenceTests()
                 scene.setUp()

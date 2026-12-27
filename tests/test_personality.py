@@ -903,12 +903,7 @@ class FixedPersonalityTests(unittest.TestCase):
         self.assertTrue(all(len(row[1].encode("utf-8")) <= 1023 for row in self.backend.sent))
         self.assertTrue(all(row[2] == (CAT,) for row in self.backend.sent))
 
-    def test_long_reply_is_split_and_reassembled_without_loss(self):
-        body = "中" * 1200 + "[TAIL]"
-        provider = Mock(return_value=body)
-        plugin = self.setup_chat(provider)
-        plugin.on_message(self.chat(), self.ctx)
-        provider.assert_called_once()
+    def check_segments(self, body, name):
         self.assertGreater(len(self.backend.sent), 2)
         bodies = []
         for room, text, ids in self.backend.sent:
@@ -916,10 +911,18 @@ class FixedPersonalityTests(unittest.TestCase):
             self.assertEqual(ids, (CAT,))
             self.assertLessEqual(len(text.encode("utf-8")), 1023)
             prefix, part = text.split("\n", 1)
-            self.assertEqual(prefix, "@测试成员 ")
+            self.assertEqual(prefix, f"@{name} ")
             bodies.append(part)
         self.assertEqual("".join(bodies), body)
         self.assertTrue(bodies[-1].endswith("[TAIL]"))
+
+    def test_long_reply_is_split_and_reassembled_without_loss(self):
+        body = "中" * 1200 + "[TAIL]"
+        provider = Mock(return_value=body)
+        plugin = self.setup_chat(provider)
+        plugin.on_message(self.chat(), self.ctx)
+        provider.assert_called_once()
+        self.check_segments(body, "测试成员")
 
     def test_multibyte_multiline_reply_round_trips_with_long_display_name(self):
         long_name = "很长的成员昵称" * 5
@@ -927,16 +930,7 @@ class FixedPersonalityTests(unittest.TestCase):
         body = "第一段中文🌸\n第二段 emoji 😀🎉\n" + "长" * 500 + "\n[TAIL]"
         plugin = self.setup_chat(Mock(return_value=body))
         plugin.on_message(self.chat(), self.ctx)
-        self.assertGreater(len(self.backend.sent), 2)
-        bodies = []
-        for room, text, ids in self.backend.sent:
-            self.assertEqual(room, ROOM)
-            self.assertEqual(ids, (CAT,))
-            self.assertLessEqual(len(text.encode("utf-8")), 1023)
-            prefix, part = text.split("\n", 1)
-            self.assertEqual(prefix, "@" + long_name + " ")
-            bodies.append(part)
-        self.assertEqual("".join(bodies), body)
+        self.check_segments(body, long_name)
 
     def test_middle_send_failure_stops_without_resending_earlier_parts(self):
         body = "".join(chr(0x4E00 + index) for index in range(1200))

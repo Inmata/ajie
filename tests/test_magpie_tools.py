@@ -52,20 +52,18 @@ def handshake_and_call(text, session=None):
     return [init_body(session=session), Response(status=202), call_body(text)]
 
 
-class RequestShapeTests(unittest.TestCase):
+class ImageToolTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls._directory = TemporaryDirectory()
-        cls.image = Path(cls._directory.name) / "sample.png"
+        folder = cls.enterClassContext(TemporaryDirectory())
+        cls.image = Path(folder) / "sample.png"
         cls.image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._directory.cleanup()
 
     def setUp(self):
         self.tools = MagpieTools()
 
+
+class RequestShapeTests(ImageToolTestCase):
     def test_vision_handshake_and_arguments(self):
         with patch("wxbot_framework.integrations.magpie_tools.urlopen",
                    side_effect=handshake_and_call("一只蓝色的猫")) as call:
@@ -142,20 +140,7 @@ class RequestShapeTests(unittest.TestCase):
         self.assertEqual(call.call_count, 6)
 
 
-class FailureTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls._directory = TemporaryDirectory()
-        cls.image = Path(cls._directory.name) / "sample.png"
-        cls.image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._directory.cleanup()
-
-    def setUp(self):
-        self.tools = MagpieTools()
-
+class FailureTests(ImageToolTestCase):
     def test_tool_isError_is_distinguishable(self):
         with patch("wxbot_framework.integrations.magpie_tools.urlopen", side_effect=[
                 init_body(), Response(status=202), call_body("图片读不出来", is_error=True)]):

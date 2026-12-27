@@ -46,7 +46,7 @@ class ReplySegmentTests(TestCase):
                 self.assertNotEqual(scope, "original")
                 self.assertEqual(result, new)
 
-    def test_concurrent_turn_takes_the_previous_packet_at_most_once(self):
+    def followup(self):
         turns = ConversationTurns()
         first = Message("第一个问题", ROOM, sender_id="wxid_sender", session_id="fixture")
         initial = turns.open(first, first.text, 0)
@@ -56,6 +56,10 @@ class ReplySegmentTests(TestCase):
 
         next_message = replace(first, received_at=monotonic())
         prior = turns.continuation(next_message)
+        return turns, next_message, prior
+
+    def test_concurrent_turn_takes_the_previous_packet_at_most_once(self):
+        turns, next_message, prior = self.followup()
         owner = turns.open(next_message, "先到的追问", 0, previous=prior)
         competing = turns.open(replace(next_message, received_at=monotonic()), "同时到的追问", 0, previous=prior)
         self.assertEqual(owner.previous_dialogue, ("scope", "packet"))
@@ -63,15 +67,7 @@ class ReplySegmentTests(TestCase):
         self.assertIsNone(competing.previous_dialogue)
 
     def test_native_recall_invalidates_cached_and_active_packets_before_dispatch(self):
-        turns = ConversationTurns()
-        first = Message("第一个问题", ROOM, sender_id="wxid_sender", session_id="fixture")
-        initial = turns.open(first, first.text, 0)
-        turns.sent(initial, "答案")
-        turns.complete_dialogue(initial, ("scope", "packet"))
-        turns.close(initial)
-
-        next_message = replace(first, received_at=monotonic())
-        prior = turns.continuation(next_message)
+        turns, next_message, prior = self.followup()
         active = turns.open(next_message, "正在写的追问", 0, previous=prior)
         self.assertIsNotNone(turns.dialogue_for(active))
         write = SegmentWrite(lambda: (turns.dialogue_for(active) or (None, None))[1])
@@ -91,5 +87,5 @@ class ReplySegmentTests(TestCase):
         self.assertEqual(outgoing, original)
         turns.sent(active, "撤回期间生成的答案")
         turns.complete_dialogue(active, ("scope", "packet"))
-        later = replace(first, received_at=monotonic())
+        later = replace(next_message, received_at=monotonic())
         self.assertIsNone(turns.continuation(later).dialogue)

@@ -67,64 +67,42 @@ class LifecycleTests(unittest.TestCase):
         self.path.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
         self.app = BotApplication(self.root, ConfigStore(self.path))
 
+    def allow_plugin_exit(self):
+        (self.blocker / "release").write_text("", encoding="utf-8")
+        deadline = time.monotonic() + 5
+        while blocker_thread_alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+
     def tearDown(self):
         logging.disable(logging.NOTSET)
         if blocker_thread_alive():
-            (self.blocker / "release").write_text("", encoding="utf-8")
-            deadline = time.monotonic() + 5
-            while blocker_thread_alive() and time.monotonic() < deadline:
-                time.sleep(0.05)
+            self.allow_plugin_exit()
         self.app.members.close()
         self.temporary.cleanup()
 
-    def test_blocking_plugin_is_reported_and_database_stays_open_until_it_exits(self):
+    def check_blocked_stop(self, attempts):
         app = self.app
         app.members.initialize()
         app.plugins.reload()
         self.assertTrue(blocker_thread_alive())
         app._disconnect = lambda: True
-        reports = []
-        try:
-            release(app)
-        except RuntimeError as report:
-            reports.append(str(report))
-        self.assertFalse(app.members.database.closed)
-        self.assertTrue(blocker_thread_alive())
-        self.assertIn("blocker", "".join(reports))
-        # 放行插件退出后，再次停止才关闭数据库，且卸载只执行一次。
-        (self.blocker / "release").write_text("", encoding="utf-8")
-        deadline = time.monotonic() + 5
-        while blocker_thread_alive() and time.monotonic() < deadline:
-            time.sleep(0.05)
+        for attempt in range(1, attempts + 1):
+            with self.subTest(attempt=attempt):
+                with self.assertRaisesRegex(RuntimeError, "blocker"):
+                    release(app)
+                self.assertFalse(app.members.database.closed)
+                self.assertTrue(blocker_thread_alive())
+        self.allow_plugin_exit()
         self.assertFalse(blocker_thread_alive())
         release(app)
         self.assertTrue(app.members.database.closed)
         self.assertEqual((self.blocker / "unloads.txt").read_text(encoding="utf-8"), "1")
 
+    def test_blocking_plugin_is_reported_and_database_stays_open_until_it_exits(self):
+        self.check_blocked_stop(1)
+
     def test_second_stop_still_reports_pending_plugin_and_keeps_database_open(self):
-        app = self.app
-        app.members.initialize()
-        app.plugins.reload()
-        self.assertTrue(blocker_thread_alive())
-        app._disconnect = lambda: True
-        for attempt in (1, 2):
-            with self.subTest(attempt=attempt):
-                reports = []
-                try:
-                    release(app)
-                except RuntimeError as report:
-                    reports.append(str(report))
-                self.assertFalse(app.members.database.closed)
-                self.assertTrue(blocker_thread_alive())
-                self.assertIn("blocker", "".join(reports))
-        (self.blocker / "release").write_text("", encoding="utf-8")
-        deadline = time.monotonic() + 5
-        while blocker_thread_alive() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        self.assertFalse(blocker_thread_alive())
-        release(app)
-        self.assertTrue(app.members.database.closed)
-        self.assertEqual((self.blocker / "unloads.txt").read_text(encoding="utf-8"), "1")
+        self.check_blocked_stop(2)
 
     def test_native_cleanup_failure_keeps_database_open(self):
         app = self.app
