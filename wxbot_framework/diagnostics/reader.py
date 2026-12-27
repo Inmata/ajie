@@ -244,7 +244,7 @@ def query(directory, *, view="find", root=None, scope=None, subject=None, parent
                 return _blank("forbidden", now)
             if not path.is_file():
                 return _blank("pending_write" if live and live.active else "missing", now)
-            deadline = started + (0.020 if management else budget)
+            deadline = started + budget
             native_refs = None
             owner = None
             if view != "health":

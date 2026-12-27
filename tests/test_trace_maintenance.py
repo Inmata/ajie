@@ -1,5 +1,7 @@
 """Management privacy and final return proof through the real ingress and router."""
+from contextlib import contextmanager
 import json
+import time
 from pathlib import Path
 import subprocess
 import sys
@@ -105,6 +107,25 @@ class ManagementTraceTests(unittest.TestCase):
         raw = json.dumps(page, ensure_ascii=False)
         for value in (OWNER, ACCOUNT, PRIVATE_TEXT, "帮助", "fixture_session"):
             self.assertNotIn(value, raw)
+
+    def test_archived_management_uses_the_same_read_budget_and_rechecks_authority(self):
+        self.submit("/管理 帮助")
+        self.process_one()
+        events = self.management()["rows"]
+        diag.uninstall()
+        original = reader.diagnostic_reader
+
+        @contextmanager
+        def cold_open(path):
+            with original(path) as db:
+                time.sleep(0.032)
+                yield db
+
+        with patch.object(reader, "diagnostic_reader", cold_open):
+            result = query(self.directory, policy_file=self.policy, management=True,
+                           view="trace", root=events[0]["root"], budget=0.4)
+        self.assertEqual("ok", result["status"])
+        self.assertEqual(events, result["rows"])
 
     def test_an_ordinary_private_message_and_untrusted_return_do_not_claim_sends(self):
         self.submit("普通聊天")
