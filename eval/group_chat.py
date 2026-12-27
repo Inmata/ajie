@@ -127,7 +127,7 @@ def check_sources(directory, split="development"):
         for row, rewrite in zip(rows, case["turns"], strict=True):
             original = body(row["body"])
             if profile([original]) != profile([rewrite]):
-                raise ValueError(f'{case["id"]} 空艾特、短句、标点或字母特征与原轮不符')
+                raise ValueError(f'{case["id"]} 空艾特、短句、标点、字母、换行、表情或列表特征与原轮不符')
             if row["source_id"] in used or (rewrite and original == rewrite):
                 raise ValueError(f'{case["id"]} 来源复用或未经改写')
             used.add(row["source_id"])

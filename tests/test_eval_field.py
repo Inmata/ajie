@@ -48,6 +48,7 @@ class FieldTests(unittest.TestCase):
         self.assertNotIn("当时交付的正文", str(first[0]["snapshot"]))
         self.assertEqual(summarize([first, second]), {
             "条数": 4, "空艾特": 1, "不超过八字": 4, "无常用标点": 4, "含英文字母": 1, "重复原句": 0,
+            "换行": 0, "方括号表情": 0, "项目符号": 0, "加号": 0,
             "片段": 2, "多人交错": 1, "有后续": 1, "有提示": 1, "未见正文": 1})
         self.assertEqual([c["source_id"] for c in replay_groups([first, second])], [5])
         self.assertEqual(body("@机器人"), "")
@@ -292,6 +293,19 @@ class GroupReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "特征与原轮不符"):
             check_sources(base)
 
+    def test_local_profile_keeps_multipart_messages_and_wechat_faces(self):
+        from eval.field import profile
+        from eval.group_chat import requests
+
+        turns = {q["case_id"]: q["body"] for q in requests()}
+        long_message = turns["GRP107-1"]
+        self.assertEqual(len(long_message.splitlines()), 5)
+        self.assertEqual(profile([long_message])["项目符号"], 5)
+        self.assertGreater(len(long_message), 500)
+        self.assertNotEqual(profile([long_message]), profile([long_message.replace("\n", " ")]))
+        self.assertEqual(profile([turns["GRP48-1"]])["方括号表情"], 8)
+        self.assertEqual(profile([turns["GRP105-1"]])["加号"], 18)
+
     def test_reserved_group_sample_is_separate_and_retains_the_frozen_turn_mix(self):
         from eval.field import profile
         from eval.group_chat import cases, requests, sequence
@@ -310,7 +324,8 @@ class GroupReplayTests(unittest.TestCase):
         self.assertEqual(sum(bool(r.get("reply_to")) for r in messages), 4)
         self.assertEqual(sum(len(c["between"]) for c in cards), 8)
         self.assertEqual(profile([r["body"] for r in messages]), {
-            "条数": 35, "空艾特": 2, "不超过八字": 14, "无常用标点": 28, "含英文字母": 7, "重复原句": 1})
+            "条数": 35, "空艾特": 2, "不超过八字": 14, "无常用标点": 28, "含英文字母": 7, "重复原句": 1,
+            "换行": 0, "方括号表情": 6, "项目符号": 0, "加号": 0})
         for c in cards:
             if c["id"] in media:
                 continue

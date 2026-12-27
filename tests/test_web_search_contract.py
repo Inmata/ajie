@@ -444,6 +444,15 @@ class SearchContracts(TestCase):
         self.assertEqual([], self.web.queries)
         self.answer(excludes=("查到", "已联网"))
 
+    def test_no_web_in_colloquial_question_blocks_public_plan_and_progress(self):
+        from eval.group_chat import cases
+        original = next(c for c in cases() if c["id"] == "GRP12")
+        self.public_turn("近期人工智能新闻", "与本轮无关")
+        self.say(original["turns"][1])
+        self.assertEqual(self.web.queries, [])
+        self.assertEqual(self.received("progress"), [])
+        self.answer(excludes=("查到", "已联网"))
+
     def test_public_egress_does_not_leak_group_only_context_or_private_identifier(self):
         self.seed(PRIVATE_NICK + "：“" + PRIVATE_TOKEN + "，说好只留群里”。")
         self.public_turn("查 nanobanana3 公开能力 " + PRIVATE_NICK + " " + PRIVATE_TOKEN,

@@ -17,6 +17,7 @@ from .run import HERE, read, submitted
 # 用来切分评测段落，不改变机器人的接话窗口。
 GAP = timedelta(minutes=2)
 PUNCTUATION = re.compile(r"[，。？！；、,.!?]")
+FACE = re.compile(r"\[[a-zA-Z!\u3400-\u9fff]+\]")
 
 
 def body(text):
@@ -30,6 +31,10 @@ def profile(lines):
     return {"条数": n, "空艾特": lines.count(""), "不超过八字": sum(len(s) <= 8 for s in lines),
             "无常用标点": sum(not PUNCTUATION.search(s) for s in lines),
             "含英文字母": sum(bool(re.search("[a-zA-Z]", s)) for s in lines),
+            "换行": sum(s.count("\n") for s in lines),
+            "方括号表情": sum(len(FACE.findall(s)) for s in lines),
+            "项目符号": sum(s.count("•") for s in lines),
+            "加号": sum(s.count("+") for s in lines),
             "重复原句": n - len(set(lines))}
 
 
