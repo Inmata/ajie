@@ -39,6 +39,7 @@ _TITLES = {
     "status.candidate": "拟定状态说明", "status.review": "复核状态说明", "status.discard": "放弃状态说明",
 }
 _WORDS = {
+    "speaker_label": "候选答复带有内部发言编号", "fabrication_claim": "缺少指责他人编造的依据",
     **LABELS, "plugins": "分发到插件", "cold_plugins": "分发到冷处理插件", "maintenance_group": "维护群处理",
     "no_plugin_dispatch": "未分发给插件", "history_inserted": "已记入历史", "history_failed": "历史写入失败",
     "history_not_inserted": "未写入历史", "learn_notified": "已通知学习", "revoke": "撤回消息",

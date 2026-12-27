@@ -109,7 +109,7 @@ image_new image_replace delegate provide confirm other_option row extra booked e
 following name nickname no_calls quote shape structural typed windows
 member unknown unavailable bot author self sender human
 answer await_photo base blocked cancel catalog check clarify_choice command connection
-current duplicate empty encoded extracted format identified interrupted invalid_length
+current duplicate empty encoded extracted format identified interrupted invalid_length speaker_label fabrication_claim
 invalid_style invent_appearance known last missing_required new no_candidate no_draft
 no_solo not_current not_grounded obtained picture portrait portrait_fiction progress
 question_changed quote_changed random read reference replace replace_blocked review

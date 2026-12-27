@@ -41,6 +41,30 @@ class DialogueToneTests(unittest.TestCase):
         self.assertEqual(body.count("未绑定成员"), 1)
         self.assertNotIn("[P1] [P1]", body)
 
+    def test_speaker_labels_stay_in_context_but_literal_tags_survive(self):
+        self.store.record(self.message("还是紫色吧", "wxid_first", 1))
+        question = self.message("你说谁选的紫色？", fixtures.SMALL, 2)
+        self.store.record(question)
+        snapshot = self.store.conversation_snapshot(question)
+        client = Mock()
+        client.complete_text.side_effect = ["我回 [P1] 那句话呢。", "刚才说还是紫色那位。"]
+        self.assertEqual(Dialogue(client).reply(snapshot), "刚才说还是紫色那位。")
+        self.assertIn("内部编号", client.complete_text.call_args.args[0])
+        for options in (dict(question="原样说 [P1]"), dict(quote={"text": "紧急程度 [P1]"})):
+            client.complete_text.side_effect = ["[P1]"]
+            self.assertEqual(Dialogue(client).reply(snapshot, **options), "[P1]")
+
+    def test_two_drafts_with_internal_speaker_labels_are_never_delivered(self):
+        from wxbot_framework.integrations.llm import LLMError
+
+        question = self.message("咋又来那一套了", fixtures.SMALL, 1)
+        self.store.record(question)
+        client = Mock()
+        client.complete_text.return_value = "回[P1]那句的。"
+        with self.assertRaises(LLMError):
+            Dialogue(client).reply(self.store.conversation_snapshot(question))
+        self.assertEqual(client.complete_text.call_count, 2)
+
     def test_new_binding_restores_the_real_name_without_renumbering_history(self):
         self.store.record(self.message("我来画草图"))
         question = self.message("谁画的？", fixtures.SMALL, 2)

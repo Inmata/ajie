@@ -117,6 +117,21 @@ def _profile_text(profile):
     return "；".join(parts)
 
 
+def _mentions_internal_tag(reply, snapshot, payload, rows):
+    # 原话中的同名标记可能是题目或代码的一部分，保留原样。
+    tags = set(re.findall(r"\[(P[0-9]+)\]", reply))
+    visible = {snapshot.speaker_tag, *(row.get("speaker") for row in rows),
+               *(row["speaker"] for row in snapshot.group_messages),
+               *(tag for tag, _, _ in payload["participants"])}
+    for tag in tags & visible:
+        label = f"[{tag}]"
+        if label in payload["current"] or label in payload.get("quote", {}).get("text", ""):
+            continue
+        if not any(label in row["text"] for row in (*rows, *snapshot.group_messages, *snapshot.messages)):
+            return True
+    return False
+
+
 def _speaker_label(tag, name):
     return f"[{tag}] {name}" if tag and name != f"[{tag}]" else name
 
@@ -339,13 +354,23 @@ class Dialogue:
             payload["uncertain_authorship"] = True
         if avoid:
             prompt += "\n" + AVOID_REPEAT.format(text=str(avoid)[:40])
-        reply = self._reply_text(self._complete_reply(prompt, payload, options, knowledge))
-        if _FABRICATION_CLAIM.search(reply):
-            reply = self._reply_text(self._complete_reply(prompt +
-                "\n刚才的候选答复无依据地指责别人编造。撤掉这类指责，按现有资料重新回应当前问题；"
-                "信息缺口说具体，不用固定的审核或免责声明。", payload, options, knowledge))
+        for attempt in range(2):
+            reply = self._reply_text(self._complete_reply(prompt, payload, options, knowledge))
             if _FABRICATION_CLAIM.search(reply):
-                raise LLMError("回复仍含无依据的编造指控")
+                issue = "fabrication_claim"
+                instruction = ("刚才的候选答复无依据地指责别人编造。撤掉这类指责，按现有资料重新回应当前问题；"
+                               "信息缺口说具体，不用固定的审核或免责声明。")
+            elif speaker_tag and "[P" in reply and _mentions_internal_tag(reply, snapshot, payload, rows):
+                issue = "speaker_label"
+                instruction = "刚才把区分发言人的内部编号说出来了。重新接对方的话，需要指人就提他刚说的那句。"
+            else:
+                break
+            if diag.active():
+                from .foreground_trace import ACTION
+                diag.emit("writer.rejection", parent=ACTION.get(), reason=issue, attempt_no=attempt + 1)
+            if attempt:
+                raise LLMError("重写后仍未通过答复检查")
+            prompt += "\n" + instruction
         reason = _fragment_reason(reply)
         if reason:  # 只记录原因和长度，不含回复原文与身份；输出原样返回。
             logger.warning("艾特回复疑似残句（%s，长度 %d），仅记录不改写", reason, len(reply))

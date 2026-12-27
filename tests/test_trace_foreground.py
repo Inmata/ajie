@@ -41,6 +41,17 @@ class ForegroundTrace(unittest.TestCase):
     def fields(events, kind):
         return [r["fields"] for r in events if r["kind"] == kind]
 
+    def test_internal_label_rejection_is_visible_but_only_corrected_answer_is_sent(self):
+        h = self.replay()
+        replies = iter(("刚才我是回 [P1] 的。", "我刚刚说顺嘴了。"))
+        h.model.complete_text = lambda *args, **kwargs: next(replies)
+        h.say("你咋又提这事了", data={"is_at_self": True})
+        self.assertEqual(h.answers(), ["我刚刚说顺嘴了。"])
+        rows = self.events()
+        refused, = self.fields(rows, "writer.rejection")
+        self.assertEqual((refused["reason"], refused["attempt_no"]), ("speaker_label", 1))
+        self.assertEqual(len(self.fields(rows, "writer.draft")), 1)
+
     def test_explicit_silence_is_not_a_lost_answer(self):
         h = self.replay()
         h.say("先不用回了", data={"is_at_self": True})
