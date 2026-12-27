@@ -54,6 +54,41 @@ class DialogueToneTests(unittest.TestCase):
             client.complete_text.side_effect = ["[P1]"]
             self.assertEqual(Dialogue(client).reply(snapshot, **options), "[P1]")
 
+    def test_spoken_number_without_brackets_and_an_unrelated_priority_are_not_names(self):
+        self.store.record(self.message("工单优先级 [P1]", "wxid_first", 1))
+        self.store.record(self.message("他半夜喊人打铁拳", "wxid_second", 2))
+        question = self.message("你们说的谁？", fixtures.SMALL, 3)
+        self.store.record(question)
+        snapshot = self.store.conversation_snapshot(question)
+        for text in ("P1刚说阿灰天天喊看机甲番，P2紧跟着补他半夜摇人打铁拳。",
+                     "刚才是 P2 叫我的。", "我回 [P1] 那句话呢。"):
+            with self.subTest(text=text):
+                client = Mock()
+                client.complete_text.side_effect = [text, "刚才说半夜打铁拳的那位。"]
+                self.assertEqual(Dialogue(client).reply(snapshot), "刚才说半夜打铁拳的那位。")
+        for text in ("工单优先级 [P1]", "先看 CPU 的 AP1 和 P2S。", "编号 P200"):
+            client = Mock()
+            client.complete_text.side_effect = [text]
+            self.assertEqual(Dialogue(client).reply(snapshot), text)
+
+    def test_literal_priority_in_supplied_material_survives_but_a_failed_tool_cannot_authorize_it(self):
+        question = self.message("把那行原话发我", fixtures.SMALL, 1)
+        self.store.record(question)
+        snapshot = self.store.conversation_snapshot(question)
+        for options, text in (
+                (dict(question="代码里的 P1 怎么读"), "P1"),
+                (dict(person_messages=[{"name": "小齐", "text": "工单优先级 [P1]"}]), "工单优先级 [P1]"),
+                (dict(tool_results=[{"tool": "vision", "ok": True, "text": "工单 [P1]"}]), "工单 [P1]")):
+            with self.subTest(source=list(options)):
+                client = Mock()
+                client.complete_text.side_effect = [text]
+                self.assertEqual(Dialogue(client).reply(snapshot, **options), text)
+        for ok, text in ((False, "工单 [P1]"), (True, "字" * 800 + "[P1]")):
+            client = Mock()
+            client.complete_text.side_effect = ["我回 [P1] 那句。", "图上看不清。"]
+            result = Dialogue(client).reply(snapshot, tool_results=[{"tool": "vision", "ok": ok, "text": text}])
+            self.assertEqual(result, "图上看不清。")
+
     def test_two_drafts_with_internal_speaker_labels_are_never_delivered(self):
         from wxbot_framework.integrations.llm import LLMError
 

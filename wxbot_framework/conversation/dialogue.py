@@ -117,19 +117,29 @@ def _profile_text(profile):
     return "；".join(parts)
 
 
+_SPEAKER_TAG = re.compile(r"(?<![A-Za-z0-9_])P[0-9]+(?![A-Za-z0-9_])")
+
+
 def _mentions_internal_tag(reply, snapshot, payload, rows):
-    # 原话中的同名标记可能是题目或代码的一部分，保留原样。
-    tags = set(re.findall(r"\[(P[0-9]+)\]", reply))
+    tags = set(_SPEAKER_TAG.findall(reply))
+    if not tags:
+        return False
     visible = {snapshot.speaker_tag, *(row.get("speaker") for row in rows),
                *(row["speaker"] for row in snapshot.group_messages),
                *(tag for tag, _, _ in payload["participants"])}
-    for tag in tags & visible:
-        label = f"[{tag}]"
-        if label in payload["current"] or label in payload.get("quote", {}).get("text", ""):
-            continue
-        if not any(label in row["text"] for row in (*rows, *snapshot.group_messages, *snapshot.messages)):
-            return True
-    return False
+    # 只认模型确实看到的原文，不把工具错误、截掉的尾部或发言人栏当成取材。
+    material = [payload["current"], payload.get("quote", {}).get("text", "")]
+    material.extend(row.get("text", "") for row in payload.get("相关成员原话", ()))
+    for item in payload.get("tools", ()):
+        if item.get("ok") and item.get("tool") in TOOL_SECTIONS:
+            material.append(str(item.get("text") or "")[:TOOL_SECTIONS[item["tool"]][1]])
+    # 近期无关发言中的同名工单号不能放行拿编号称呼群友的草稿。
+    for row in (*rows, *snapshot.group_messages, *snapshot.messages):
+        text = row["text"].strip()
+        if text and (text in reply or reply in text):
+            material.append(text)
+    literals = set(_SPEAKER_TAG.findall("\n".join(material)))
+    return bool((tags & visible) - literals)
 
 
 def _speaker_label(tag, name):
@@ -360,7 +370,7 @@ class Dialogue:
                 issue = "fabrication_claim"
                 instruction = ("刚才的候选答复无依据地指责别人编造。撤掉这类指责，按现有资料重新回应当前问题；"
                                "信息缺口说具体，不用固定的审核或免责声明。")
-            elif speaker_tag and "[P" in reply and _mentions_internal_tag(reply, snapshot, payload, rows):
+            elif speaker_tag and "P" in reply and _mentions_internal_tag(reply, snapshot, payload, rows):
                 issue = "speaker_label"
                 instruction = "刚才把区分发言人的内部编号说出来了。重新接对方的话，需要指人就提他刚说的那句。"
             else:
