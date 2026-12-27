@@ -82,7 +82,7 @@ ASK_WHICH_STICKER = "表情状态：近期有多张表情，尚未指定目标�
 NO_IMAGE_SUPPORT = "图片状态：当前连接不支持收取图片。根据对方的问题自然说明这一限制，可请对方描述关键内容。"
 TOO_MANY_IMAGES = "图片状态：本轮超过三张图片的处理容量。请对方分批提供或先选最重要的图片。"
 ASK_SEARCH_TARGET = "搜索状态：没有保存这位发言者上次的搜索目标。请结合当前对话自然地问清这次要查什么。"
-ASK_PUBLIC_SEARCH_TARGET = "搜索状态：当前请求没有明确的查询对象，近期对话也未定位到公开主题。请简短问清目标。"
+ASK_PUBLIC_SEARCH_TARGET = "搜索状态：还没有明确的公开查询对象，尚未搜索。接着眼前的话问一个能定位的线索，比如地名、标题或原帖。"
 
 _STATUS_NOTE = {FAILED: "图片没下载成功", SKIPPED: "图片没有下载", PENDING: "图片还在下载，没等到"}
 _ERROR_NOTE = {"MagpieToolsUnavailableError": "工具服务连不上或超时", "MagpieToolsAuthError": "工具服务鉴权失败",

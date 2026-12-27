@@ -123,7 +123,8 @@ class ReplySources:
         if same_web:
             self.prior_question = saved_subject
         self.refined = bool(same_web and is_refinement(clean_query))
-        follow_public = bool(is_open_lookup(clean_query) and not is_topic_change(self.prior_question)
+        lookup_only = is_open_lookup(clean_query)
+        follow_public = bool(lookup_only and not is_topic_change(self.prior_question)
                              and (can_anchor_public(self.prior_question) or same_web))
         self.web = PublicTurn(clean_query, prior=self.prior_question if self.refined or follow_public else "",
                          notify=lambda: self.notices.running(self.web.subject or clean_query, public=True))
@@ -142,6 +143,9 @@ class ReplySources:
         if not self.inventory:
             with turn.work("理解问题", turn.prepare_until):
                 self.routing = material_needs(self.judge, clean_query, turn.snapshot, self.quote_hint, turn.previous)
+            if lookup_only and self.search and not self.routing.history:
+                # 纯追问交给直接查找路径。只有发起人给出过的公开主题可以外发，缺主题就问清。
+                self.routing = MaterialIntent(route="按需")
             self.small_talk = self.routing.small_talk and not (self.raw_quote or self.refined or follow_public or web_slots)
             if self.routing.source_ready:
                 web_slots = ()

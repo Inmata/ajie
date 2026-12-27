@@ -103,6 +103,8 @@ with series.fixture(d, require_previous=False) as (config, name):
                      and e["case_id"] == pair[0]["case_id"] and e["purpose"] == "answer"][-1]
         followup = [e["http_request"]["messages"] for e in events if e.get("write_attempt")
                     and e["case_id"] == pair[1]["case_id"]][-1]
+        self.assertFalse(any(e.get("stage") == "模拟搜索未返回内容" for e in events))
+        self.assertIn("尚未搜索", str(followup))
         self.assertIn("引用 A 姐上一轮", review_context(case)["turns"][1])
         self.assertTrue(any(f"【引用】机器人：{delivered}" in row["content"] for row in followup))
 

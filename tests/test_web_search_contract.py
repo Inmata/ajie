@@ -381,6 +381,40 @@ class SearchContracts(TestCase):
         self.assertTrue(all(NANO in q for q in self.web.queries))
         self.assertTrue(all("吃完一个多小时了" not in q for q in self.web.queries))
 
+    def test_colloquial_search_follows_the_question_instead_of_sending_the_verb(self):
+        question = "AI能不能跟人一起玩桌游"
+        self.say(question)
+        self.seed("我刚发的那张表别转出去", sender=B)
+        for followup in ("那你咋不去搜", "搜搜看", "你去搜一下呗", "查查看", "你为什么不去查", "上网搜搜看"):
+            self.model.public = followup in ("搜搜看", "查查看")
+            with self.subTest(followup=followup):
+                self.web.queries.clear()
+                self.say(followup)
+                self.assertEqual(self.web.queries, [question])
+
+    def test_quote_without_a_public_subject_asks_for_a_clue_without_sending_group_text(self):
+        self.seed("江边那只水鸟是不是闯进便利店了")
+        self.seed("说是今早那张图")
+        self.say("细说下这事")
+        number, _, reply, _ = self.sent[-1]
+        self.sent.clear()
+        self.web.queries.clear()
+        self.public_turn("水鸟", "")
+        self.say("搜搜看", data={"quote": {"svrid": number, "fromusr": BOT, "chatusr": BOT,
+                                           "text": reply, "ref_type": "1"}})
+        self.assertEqual([], self.web.queries)
+        self.assertEqual([], self.received("progress"))
+        self.answer(matches=("查.{0,10}哪个|查.{0,10}什么|查询对象",))
+
+    def test_colloquial_search_with_its_own_subject_does_not_reopen_the_old_one(self):
+        self.say("新发布的篮球联赛赛程有消息吗")
+        self.web.queries.clear()
+        self.say("帮我搜搜新版本夏活的规则")
+        self.assertTrue(self.web.queries)
+        for query in self.web.queries:
+            self.assertIn("夏活", query)
+            self.assertNotIn("篮球", query)
+
     def test_other_speaker_cannot_borrow_first_speakers_subject(self):
         self.say(NANO + "什么水平")
         self.say("今天吃啥", sender=B, at=False)
