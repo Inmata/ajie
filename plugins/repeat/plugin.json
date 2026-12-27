@@ -1,7 +1,7 @@
 {
   "name": "repeat",
   "api": "v1",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "author": "Inmata",
   "description": "不同群友连续发送相同文字时，允许跟一句。与主动接话共用间隔与预算。",
   "default_enabled": false,

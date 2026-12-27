@@ -1,7 +1,7 @@
 {
   "name": "song_request",
   "api": "v1",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "author": "Inmata",
   "description": "播放已配置本地曲库的片段，支持清唱、伴奏和待补录清单。",
   "default_enabled": false,

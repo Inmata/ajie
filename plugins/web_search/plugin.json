@@ -1,7 +1,7 @@
 {
   "name": "web_search",
   "api": "v1",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "author": "Inmata",
   "description": "搜索公开资料并保留来源。按需要求核实或说明未查到。",
   "default_enabled": false,

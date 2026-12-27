@@ -1,7 +1,7 @@
 {
   "name": "voice_reply",
   "api": "v1",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "author": "Inmata",
   "description": "朗读指定文字、切换群音色，并按成员设置发送语音。",
   "default_enabled": false,
