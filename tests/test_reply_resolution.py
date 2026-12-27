@@ -117,9 +117,9 @@ class CurrentMessageTests(DeliveryFixture):
 
             def write(system, user, **options):
                 requests.append(user)
-                if len(requests) == 1:
+                if len(requests) <= 2:
                     self.timeout()
-                if len(requests) == 2:
+                if len(requests) == 3:
                     begun.set()
                     release.wait(5)
                     return "刚才那条等超时了。"
@@ -135,6 +135,8 @@ class CurrentMessageTests(DeliveryFixture):
                 self.plugin.on_message(second, self.ctx)
                 wait_for(lambda: bool(self.calls))
                 self.assertEqual(self.calls, [("answer", "周六上午。")])
+                self.assertEqual(len(requests), 4)
+                self.assertIn("那周末呢", requests[-1])
             finally:
                 release.set()
             wait_for(lambda: not self.plugin.has_pending_callbacks())
