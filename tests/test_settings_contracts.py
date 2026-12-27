@@ -131,6 +131,7 @@ class SettingsContracts(unittest.TestCase):
                         checked(key, field["min"] + 0.5)
 
         self.start()
+        self.assertEqual(self.m.runtime.app.plugins.records["mention_chat"].context.llm.chat_timeout, 75)
         self.save({"llm.jev.timeout_seconds": 119.5, "llm.chat_timeout_seconds": 60.25,
                    "llm.magpie_tools.max_result_chars": 200, "memory.flush_seconds": 1.125,
                    "hourly_chat.end_hour": 24, "text_send_delay.characters_per_group": 10000})

@@ -352,6 +352,7 @@ class LegacyTransferTests(unittest.TestCase):
         self.assertEqual(self.store.load()["plugins"]["local_extra"], {"enabled": False, "count": 6})
         original = LLMClient.from_file(self.source / "llm_config.json")
         imported = LLMClient.from_file(self.store.path)
+        self.assertEqual(original.chat_timeout, imported.chat_timeout)
         self.assertEqual((original.base_url, original.model, original.chat_reasoning_effort),
                          (imported.base_url, imported.model, imported.chat_reasoning_effort))
         restore(self.store, result["rollback"])

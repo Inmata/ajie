@@ -35,13 +35,14 @@ field("微信", "maintenance.announcements", "待发送公告", [], kind="json",
 field("模型", "llm.base_url", "模型接口地址", "", apply="reload", help="兼容 OpenAI 的接口根地址。切换地址时请同步更新密钥。")
 field("模型", "llm.api_key", "接口密钥", "", kind="secret", apply="reload")
 field("模型", "llm.model", "主模型", "agy-tui/gemini-helium", apply="reload")
+field("模型", "llm.timeout_seconds", "请求超时（秒）", 20, apply="reload", low=1, high=60, decimal=True)
+field("模型", "llm.chat_timeout_seconds", "对话超时（秒）", 75, apply="reload", low=1, high=180, decimal=True,
+      help="普通对话每次等模型回复的上限。调长可等到网关重试的结果，也会延后超时提示。整轮剩余时间仍有限制。")
 for key, label, default, low, high in (
-        ("timeout_seconds", "请求超时（秒）", 20, 1, 60),
-        ("chat_timeout_seconds", "对话超时（秒）", 60, 1, 180),
         ("max_tokens", "基础回复上限（令牌）", 512, 128, 4096),
         ("chat_max_tokens", "聊天回复上限（令牌）", 1024, 128, 4096),
         ("detail_max_tokens", "详细回复上限（令牌）", 3072, 128, 4096)):
-    field("模型", "llm." + key, label, default, apply="reload", low=low, high=high, decimal=key.endswith("_seconds"))
+    field("模型", "llm." + key, label, default, apply="reload", low=low, high=high)
 for name, label, default in (("reasoning_effort", "推理档位", "low"),
                              ("chat_reasoning_effort", "对话推理档位", "默认"),
                              ("learning.reasoning_effort", "学习推理档位", "默认")):
