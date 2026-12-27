@@ -20,7 +20,7 @@ from wxbot_framework.messaging.text_receipts import PendingText
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.conversation import mention_tools
 from wxbot_framework.diagnostics import reader
-from wxbot_framework.diagnostics.dashboard import summarize, task_detail
+from wxbot_framework.diagnostics.dashboard import DASHBOARD_BUDGET, summarize, task_detail
 from wxbot_framework.diagnostics.slots import read_slot
 from wxbot_framework.diagnostics.reader import query, read_key
 from wxbot_framework.diagnostics.store import Store
@@ -122,7 +122,8 @@ class TraceProducers(TestCase):
 
     def details(self):
         self.assertTrue(self.rec.sync())
-        page = query(self.temp, view="trace", root=self.root)
+        page = query(self.temp, view="trace", root=self.root, budget=DASHBOARD_BUDGET)
+        self.assertEqual(page["status"], "ok")
         self.assertFalse(page["gaps"])
         for private in (fixture.SECRET, fixture.PRIVATE, fixture.BOT, fixture.ROOM):
             self.assertNotIn(private, json.dumps(page["rows"], ensure_ascii=False))
