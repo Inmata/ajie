@@ -1,7 +1,7 @@
 """集中的表结构与既有迁移；保持原表、主键、来源与升级次序不变。"""
 from __future__ import annotations
 
-from .database import backup_before_migration, backup_database
+from .database import backup_database
 
 BASE_SCHEMA = """
     CREATE TABLE IF NOT EXISTS song_wishes (
@@ -105,6 +105,13 @@ CREATE TABLE IF NOT EXISTS verified_corrections (
     object_key TEXT NOT NULL DEFAULT '',
     UNIQUE(account,room,scope,subject_key,relation,object_key,effective_on))"""
 
+ITEM_COLUMNS = """(
+    id INTEGER PRIMARY KEY, account TEXT NOT NULL, room TEXT NOT NULL, entity_id INTEGER NOT NULL,
+    slot TEXT NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'active', manual INTEGER NOT NULL DEFAULT 0,
+    revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(account,room,entity_id,epoch,slot))"""
+
 MEMORY_SCHEMA = CORRECTIONS_SCHEMA + ";" + """
 CREATE INDEX IF NOT EXISTS verified_corrections_room
     ON verified_corrections(account,room,status,subject_key,relation);
@@ -118,12 +125,7 @@ CREATE TABLE IF NOT EXISTS knowledge_entities (
     aliases_manual INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
     UNIQUE(account,room,entity_key));
 CREATE UNIQUE INDEX IF NOT EXISTS knowledge_member ON knowledge_entities(account,room,wxid) WHERE wxid IS NOT NULL;
-CREATE TABLE IF NOT EXISTS knowledge_items (
-    id INTEGER PRIMARY KEY, account TEXT NOT NULL, room TEXT NOT NULL, entity_id INTEGER NOT NULL,
-    slot TEXT NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '[]',
-    status TEXT NOT NULL DEFAULT 'active', manual INTEGER NOT NULL DEFAULT 0,
-    revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 0,
-    UNIQUE(account,room,entity_id,epoch,slot));
+CREATE TABLE IF NOT EXISTS knowledge_items """ + ITEM_COLUMNS + """;
 CREATE TABLE IF NOT EXISTS knowledge_sources (
     item_id INTEGER NOT NULL, origin TEXT NOT NULL, message_id INTEGER, speaker_id TEXT,
     source_time TEXT NOT NULL, PRIMARY KEY(item_id,origin));
@@ -183,7 +185,12 @@ CREATE INDEX IF NOT EXISTS proactive_candidates_by_status
 
 def initialize_base_schema(db):
     """成员目录、聊天原文与群状态的公共表；可重复执行。"""
-    db.executescript(BASE_SCHEMA)
+    with db:
+        db.executescript("BEGIN;\n" + BASE_SCHEMA)
+        _upgrade_base_schema(db)
+
+
+def _upgrade_base_schema(db):
     if "bridge_seen" not in {row["name"] for row in db.execute("PRAGMA table_info(observed_events)")}:
         db.execute("ALTER TABLE observed_events ADD COLUMN bridge_seen INTEGER")
     if "seen_after_id" not in {row["name"] for row in db.execute("PRAGMA table_info(room_wechat_names)")}:
@@ -221,15 +228,14 @@ def initialize_base_schema(db):
                   WHERE context_message_id IS NOT NULL""")
     if db.execute("PRAGMA user_version").fetchone()[0] < 1:
         # 旧微信连接的会话号使用 uuid4().hex；只有这类本账号文本回显曾按正文猜测归属。
-        with db:
-            db.execute("""UPDATE messages AS m SET bot_generated=0
-                WHERE m.bot_generated=1 AND m.is_self=1 AND m.sender_id=m.account AND m.context_kind=''
-                AND length(m.session_id)=32 AND m.session_id NOT GLOB '*[^0-9a-f]*'
-                AND substr(m.session_id,13,1)='4' AND substr(m.session_id,17,1) IN ('8','9','a','b')
-                AND NOT EXISTS (SELECT 1 FROM outbound_attempts a WHERE a.account=m.account AND a.room=m.room
-                    AND a.provider_id=m.context_message_id AND a.provider_id<>'' AND a.native_id=a.provider_id
-                    AND a.state='observed' AND a.kind='text')""")
-            db.execute("PRAGMA user_version=1")
+        db.execute("""UPDATE messages AS m SET bot_generated=0
+            WHERE m.bot_generated=1 AND m.is_self=1 AND m.sender_id=m.account AND m.context_kind=''
+            AND length(m.session_id)=32 AND m.session_id NOT GLOB '*[^0-9a-f]*'
+            AND substr(m.session_id,13,1)='4' AND substr(m.session_id,17,1) IN ('8','9','a','b')
+            AND NOT EXISTS (SELECT 1 FROM outbound_attempts a WHERE a.account=m.account AND a.room=m.room
+                AND a.provider_id=m.context_message_id AND a.provider_id<>'' AND a.native_id=a.provider_id
+                AND a.state='observed' AND a.kind='text')""")
+        db.execute("PRAGMA user_version=1")
     if "context_floor" not in {row["name"] for row in db.execute("PRAGMA table_info(chat_buffers)")}:
         db.execute("ALTER TABLE chat_buffers ADD COLUMN context_floor INTEGER NOT NULL DEFAULT 0")
     db.execute("CREATE INDEX IF NOT EXISTS chat_buffers_by_floor ON chat_buffers(context_floor)")
@@ -244,25 +250,19 @@ def initialize_base_schema(db):
 def initialize_memory_schema(db, path):
     """旧条目编号与来源不变；一次性升级条目的唯一键以支持清空后重新学习。"""
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if tables:
-        # 新表可增量创建；原公告表与整点记录保留，供旧数据和回滚兼容。
-        db.executescript(MEMORY_SCHEMA)
+    with db:
+        db.executescript("BEGIN;\n" + MEMORY_SCHEMA)
     if "knowledge_items" in tables and "epoch" not in {r[1] for r in db.execute("PRAGMA table_info(knowledge_items)")}:
         backup_database(db, path, "before-maintenance")
         with db:
+            db.execute("BEGIN IMMEDIATE")
             for column in ("epoch", "learning_floor", "aliases_manual"):
                 if column not in {r[1] for r in db.execute("PRAGMA table_info(knowledge_entities)")}:
                     db.execute(f"ALTER TABLE knowledge_entities ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
-            db.execute("""CREATE TABLE knowledge_items_v2 (
-                id INTEGER PRIMARY KEY, account TEXT NOT NULL, room TEXT NOT NULL, entity_id INTEGER NOT NULL,
-                slot TEXT NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '[]',
-                status TEXT NOT NULL DEFAULT 'active', manual INTEGER NOT NULL DEFAULT 0,
-                revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 0,
-                UNIQUE(account,room,entity_id,epoch,slot))""")
+            db.execute("CREATE TABLE knowledge_items_v2 " + ITEM_COLUMNS)
             db.execute("INSERT INTO knowledge_items_v2 SELECT *,0 FROM knowledge_items")
             db.execute("DROP TABLE knowledge_items")
             db.execute("ALTER TABLE knowledge_items_v2 RENAME TO knowledge_items")
-    db.executescript(MEMORY_SCHEMA)
     if "object_key" not in {row[1] for row in db.execute("PRAGMA table_info(verified_corrections)")}:
         backup_database(db, path, "before-correction-values")
         with db:
@@ -281,12 +281,6 @@ def initialize_memory_schema(db, path):
             with db:
                 db.execute("ALTER TABLE knowledge_entities ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
         _adopt_group_entity(db)
-
-
-def initialize_database(db, path):
-    """完整建库：基础表加记忆表，按原次序执行既有迁移。"""
-    initialize_base_schema(db)
-    initialize_memory_schema(db, path)
 
 
 def _adopt_group_entity(db):

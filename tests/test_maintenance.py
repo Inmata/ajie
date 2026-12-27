@@ -443,6 +443,31 @@ class MaintenanceTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 InstanceLock(path).acquire()
 
+    def test_full_disk_rolls_back_each_schema_and_allows_retry(self):
+        import sqlite3
+        from contextlib import closing
+        from wxbot_framework.storage.database import Database
+        from wxbot_framework.storage.migrations import initialize_base_schema, initialize_memory_schema
+
+        path = self.root / "partial.sqlite3"
+        with closing(Database(path)) as database:
+            db = database.connection()
+            for build, args in ((initialize_base_schema, (db,)), (initialize_memory_schema, (db, path))):
+                with self.subTest(schema=build.__name__):
+                    before = dict(db.execute("SELECT name,sql FROM sqlite_master"))
+                    limit = db.execute("PRAGMA max_page_count").fetchone()[0]
+                    pages = db.execute("PRAGMA page_count").fetchone()[0]
+                    db.execute(f"PRAGMA max_page_count={pages + 7}")
+                    with self.assertRaises(sqlite3.OperationalError) as error:
+                        build(*args)
+                    self.assertEqual(error.exception.sqlite_errorcode, sqlite3.SQLITE_FULL)
+                    self.assertFalse(db.in_transaction)
+                    self.assertEqual(dict(db.execute("SELECT name,sql FROM sqlite_master")), before)
+                    db.execute(f"PRAGMA max_page_count={limit}")
+                    build(*args)
+                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                    self.assertGreater(db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0], len(before))
+
     def test_v1_schema_migration_keeps_item_number_and_source(self):
         # 真实旧结构没有 epoch；该编号已被使用者记住，升级后必须仍能查询。
         config_path = self.root / "v1-members.json"

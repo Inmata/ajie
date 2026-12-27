@@ -11,7 +11,7 @@ from string import whitespace
 from ..authorization import editor_label
 from ..commands import effective_text
 from ..conversation.members import GROUP_KEY, GROUP_NAME, MemberError, name_key, parse_aliases, parse_json_list
-from ..storage.migrations import initialize_database
+from ..storage.migrations import initialize_memory_schema
 from ..timeutil import iso_utc
 from .admin import KnowledgeAdminMixin
 from ..conversation.correction_lookup import NICKNAME_DENIAL
@@ -97,7 +97,7 @@ class KnowledgeStore(KnowledgeAdminMixin):
     def initialize(self, seed_file=None):
         """建表与自愈；迁移文件、种子和启动公告由装配方按次序调用。"""
         with self.lock:
-            initialize_database(self.members.connection(), self.members.path)
+            initialize_memory_schema(self.connection(), self.members.path)
             self.members.prepare_directory(self.connection())
             self._heal_json_columns()
             with self.members.transaction() as db:
