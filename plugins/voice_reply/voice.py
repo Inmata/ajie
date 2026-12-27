@@ -10,7 +10,7 @@ from wxbot_framework.conversation.personality import DEFAULT_VOICE, VOICE_FEATUR
 from wxbot_framework.conversation.members import MemberError
 from wxbot_framework.conversation.reply_voice import reply_in_voice
 from wxbot_framework.integrations.voice_synth import synthesize_voice
-from wxbot_framework.integrations.voice_local import INITIALISM, LocalVoice
+from wxbot_framework.integrations.voice_local import LocalVoice, abbreviations
 from wxbot_framework.integrations.voice_trace import parent_trace, trace_context, voice_event, voice_phase
 from wxbot_framework.integrations.jev import JevError
 from wxbot_framework.integrations.reply_budget import CURRENT, ReplyExpired
@@ -46,7 +46,7 @@ def voice_parts(reply):
         end = max(remaining.rfind(mark, 0, _MAX_REQUEST_CHARS) for mark in "。！？!?；;，,、 ")
         end = end + 1 if end >= 0 else _MAX_REQUEST_CHARS
         if end == _MAX_REQUEST_CHARS:
-            for abbreviation in INITIALISM.finditer(remaining):
+            for abbreviation in abbreviations(remaining):
                 if abbreviation.start() >= end:
                     break
                 if abbreviation.end() > end:

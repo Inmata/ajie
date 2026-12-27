@@ -12,7 +12,7 @@ import wave
 
 from tools import voice_check
 from wxbot_framework.integrations import voice_synth
-from wxbot_framework.integrations.voice_local import _spoken_text, speech_units
+from wxbot_framework.integrations.voice_local import _speech_plan, _spoken_text, speech_units
 
 
 def wav(pcm):
@@ -33,6 +33,23 @@ class VoiceCheckTests(unittest.TestCase):
     def system_speech(self):
         self.enterContext(patch.object(voice_synth.subprocess, "CREATE_NO_WINDOW", 0, create=True))
         return self.enterContext(patch.object(voice_synth.subprocess, "run"))
+
+    def test_spoken_forms_for_short_mixed_requests_and_letter_runs(self):
+        def passages(text):
+            return _speech_plan(text, "星瞳")[2]
+
+        for text in ("这是 AI", "这是 ai", "这是ai", "这是Ai。", "这是a.i."):
+            with self.subTest(text=text):
+                self.assertEqual(passages(text), [("zh", "这是"), ("en", "ay. eye.")])
+        for text in ("甲 a 乙 b 丙 c", "甲 A 乙 b 丙 C", "甲a乙B丙c"):
+            self.assertEqual([(k, t.replace(" ", "")) for k, t in passages(text)], [("auto", "甲，ay乙B丙C")])
+        self.assertEqual(passages("这里是 a，那里是 b。"), [("auto", "这里是，ay，那里是 B。")])
+        self.assertEqual(passages("这是 b"), [("auto", "这是 B")])
+        for text in ("abcdefg", "ABCDEFG"):
+            self.assertEqual(passages(text), [("en", "ay B C D E F G")])
+        self.assertEqual(_spoken_text("试试gpu和Cpu"), "试试G P U和C P U")
+        for text in ("Alice has a cat.", "Alex and Aiko", "看看OpenAI和Aiko", "APPLE", "请念 a cup of tea"):
+            self.assertEqual(_spoken_text(text), text)
 
     def test_dotted_initials_are_not_full_stops_inside_chinese(self):
         text = "Aiko 在第 4 页标了 A.I. 和 G.P.U. 的例子。"

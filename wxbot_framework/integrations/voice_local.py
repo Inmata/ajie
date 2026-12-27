@@ -9,7 +9,7 @@ import struct
 import subprocess
 import sys
 from threading import Event, Lock, Thread
-from time import monotonic
+from time import monotonic, monotonic_ns
 
 _LENGTH = struct.Struct("<I")
 _READY = b"READY\n"
@@ -120,10 +120,17 @@ class LocalVoice:
         # No transcript, paths, stack frames, model error or arbitrary worker labels.
         from .. import diagnostics as diag
 
-        _, scope, root, request = binding
+        _, scope, root, request, readings = binding
         event = record.get("event")
+        if event == "结束" and record.get("stage") == "子进程合成":
+            readings.clear()
         if event in ("片段音频", "重试片段", "片段合成失败", "成品超长"):
-            diag.emit("voice.sample", scope=scope, root=root, subject=request, ordinal=record.get("segment"),
+            ordinal = record.get("segment")
+            reading = readings.pop(ordinal, None)
+            diag.emit("voice.sample", scope=scope, root=root, subject=request, ordinal=ordinal,
+                      mode=record.get("language"), chars=record.get("chars"),
+                      start_ns=record.get("start_ns"), duration_ns=record.get("duration_ns"),
+                      scene=(("合成读法", reading),) if reading else None,
                       position=record.get("seed"), count=record.get("raw_samples", record.get("samples")),
                       kept=record.get("audible_samples"), limit=record.get("limit_samples"),
                       status="candidate" if event == "片段音频" else "retry" if event == "重试片段" else
@@ -161,22 +168,30 @@ class LocalVoice:
                 if request:
                     diag.emit("voice.worker", subject=request, stage="warmup", ready=self.ready,
                               timeout_ms=_WARMUP_TIMEOUT * 1000)
+                waiting = monotonic_ns()
                 with trace.phase("子进程预热等待"):
                     self.wait_ready()
+                warmup_ms = round((monotonic_ns() - waiting) / 1e6)
                 if self._response_deadline is not None:
                     # 管道按顺序返回，先取走已回退请求的迟到音频。
                     with trace.phase("回收上次音频", previous_request=self._pending_request):
                         if request:
                             diag.emit("voice.reclaim", subject=request, parent=diag.ref(self._pending_request))
                         self._receive(trace)
-                self._diagnostic_binding = ((trace.request_id, diag.current_scope(), diag.current_root(), request)
+                readings = {}
+                if request and diag.capturing():
+                    # 合成文本只留在本机，并按实际尝试的段号送入受保护的现场，子进程日志不含读法。
+                    source, _, passages = _speech_plan(text.strip(), voice)
+                    readings = {n: fragment for n, (_, fragment) in enumerate(passages, 1)}
+                    readings[0] = _spoken_text(source, joined=True)
+                self._diagnostic_binding = ((trace.request_id, diag.current_scope(), diag.current_root(), request, readings)
                                             if request else None)
                 self._process.stdin.write(f"{voice}|{trace.request_id}\t{text}\n".encode("utf-8"))
                 self._process.stdin.flush()
                 self._pending_request = trace.request_id
                 self._response_deadline = monotonic() + _SYNTHESIS_TIMEOUT
                 if request:
-                    diag.emit("voice.worker", subject=request, stage="sent", chars=len(text),
+                    diag.emit("voice.worker", subject=request, stage="sent", chars=len(text), delay_ms=warmup_ms,
                               target_ref=diag.ref(voice), timeout_ms=_SYNTHESIS_TIMEOUT * 1000)
                 with trace.phase("等待合成进程返回"):
                     audio = self._receive(trace)
@@ -193,7 +208,7 @@ class LocalVoice:
             audio = self._responses.get(timeout=wait)
         except Empty:
             if self._diagnostic_binding:
-                _, scope, root, request = self._diagnostic_binding
+                _, scope, root, request, _ = self._diagnostic_binding
                 from .. import diagnostics as diag
                 diag.emit("voice.worker", subject=request, root=root, scope=scope, stage="timeout",
                           reason="budget" if wait < synthesis_left else "worker", timeout_ms=wait * 1000)
@@ -222,18 +237,30 @@ _KANA = re.compile(r"[ぁ-ゖァ-ヺーｦ-ﾟ]")
 _SCRIPT = re.compile(r"(?P<english>[A-Za-z]+)|[㐀-鿿々ぁ-ヺーｦ-ﾟ]+")
 _EN_PUNCTUATION = str.maketrans("，。！？；：、’", ",.!?;:,'")
 # 点分缩写后紧接中文时，末点属于缩写。单独留下它会让合成器在句中停满一句。
-INITIALISM = re.compile(
-    r"(?<![A-Za-z])(?:[A-Z]{2,3}|[BCDFGHJKLMNPQRSTVWXYZ]{4,8}"
-    r"|[A-Z](?:\.[A-Z]){1,7}(?:\.(?=[ \t]*[㐀-鿿]))?)(?![A-Za-z])")
+_ABBREVIATION = re.compile(
+    r"(?<![A-Za-z])(?:[A-Z](?:\.[A-Z]){1,7}(?:\.(?=[ \t]*[㐀-鿿]))?"
+    r"|(?i:a\.i)(?:\.(?=[ \t]*[㐀-鿿]))?|[A-Za-z]{2,26})(?![A-Za-z])")
+_COMMON = {"AI", "API", "CPU", "GPU", "UI", "USB", "PC", "IP", "PDF", "SDK", "ID", "URL", "SQL", "GPT", "LLM"}
+
+
+def abbreviations(text):
+    mixed = not _KANA.search(text) and re.search("[㐀-鿿]", text)
+    for match in _ABBREVIATION.finditer(text):
+        token = match.group()
+        letters = token.replace(".", "").upper()
+        if (token.isupper() and ("." in token or len(token) <= 3 or re.fullmatch("[BCDFGHJKLMNPQRSTVWXYZ]{4,8}", token))
+                or len(letters) >= 4 and letters in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                or letters in _COMMON and (mixed or token == text.strip(" 。.！!？?"))):
+            yield match
 
 
 def speech_units(text):
-    """只在发音层拆出独立的大写缩写，原始回复和微信回执仍使用原文。"""
+    """只在合成时拼读独立缩写和连续字母，不改变原文、英文人名和普通单词。"""
     start = 0
-    for match in INITIALISM.finditer(text):
+    for match in abbreviations(text):
         if start < match.start():
             yield {"text": text[start:match.start()], "spell": False}
-        yield {"text": match.group().replace(".", ""), "spell": True}
+        yield {"text": match.group().replace(".", "").upper(), "spell": True}
         start = match.end()
     if start < len(text):
         yield {"text": text[start:], "spell": False}
@@ -290,26 +317,41 @@ class _DecodeLimitReached(Exception):
     pass
 
 
-def _voice_samples(model, text, trace, *, voice=None):
-    import numpy as np
-
+def _speech_plan(text, voice):
     original = _spoken_numbers(text)
-    text = _spoken_text(original)
-    max_samples = int((2 + len(text) / 4) * model.sampling_rate)
-    chunks = []
-    alternatives = []
-    passages = _language_passages(text)
-    # 单独合成一个字母时会重复或带出额外语气词。交给整句读，保留相邻中文。
+    spoken = _spoken_text(original)
     words = re.findall("[A-Za-z]+", original)
-    if (words and all(len(w) == 1 and w.isupper() for w in words)
-            and not INITIALISM.search(original) and not _KANA.search(original) and re.search("[㐀-鿿]", original)):
-        passages = [("auto", original.translate(str.maketrans({"A": "诶", "I": "艾"})))]
-    for segment, (language, fragment) in enumerate(passages, 1):
+    # 中文里的单字母交给整句读，避免孤立字母被当成冠词，或单独合成时重复。
+    if (words and all(len(w) == 1 for w in words) and not _KANA.search(original)
+            and re.search("[㐀-鿿]", original) and spoken == original):
+        joined = re.sub("[A-Za-z]", lambda m: m[0].upper(), original)
+        # 连续切换语种时，首个元音字母容易与前面的汉字连成一个音。词内的 A 区等保留原读法。
+        if voice == "星瞳" and len(words) > 1:
+            joined = re.sub(r"(?<=[㐀-鿿])\s*([AI])(?=\s*(?:[，,、]|[㐀-鿿]\s*[A-Z]))",
+                            lambda m: "，ay" if m[1] == "A" else "，eye", joined, count=1)
+        joined = joined.translate(str.maketrans({"A": "诶", "I": "艾"}))
+        return original, spoken, [("auto", joined)]
+
+    passages = []
+    for language, fragment in _language_passages(spoken):
         fragment = fragment.strip()
         if language == "en":
             fragment = fragment.translate(_EN_PUNCTUATION)
-        if not fragment:
-            continue
+            if voice == "星瞳" and fragment.strip(" .!?,;:") == "ay eye":
+                fragment = "ay. eye."
+        if fragment:
+            passages.append((language, fragment))
+    return original, spoken, passages
+
+
+def _voice_samples(model, text, trace, *, voice=None):
+    import numpy as np
+
+    original, text, passages = _speech_plan(text, voice)
+    max_samples = int((2 + len(text) / 4) * model.sampling_rate)
+    chunks = []
+    alternatives = []
+    for segment, (language, fragment) in enumerate(passages, 1):
         candidates = _passage_candidates(model, fragment, language, segment, trace, voice=voice)
         audio = next(candidates, None)
         if audio is None:
@@ -345,9 +387,21 @@ def _passage_candidates(model, text, language, segment, trace, *, voice=None):
     seeds = (16, 7) if voice == "星瞳" and language == "zh" and segment == 1 else (7, 11)
     if language == "auto":
         seeds = (11, 7)
+        if voice == "星瞳":
+            if re.search(r"(?:ay|eye|[A-Z])\s*[㐀-鿿]\s*[A-Z]", text):
+                seeds = (14, 25)
+            elif re.search(r"，(?:ay|eye)\s*[，,、]", text):
+                seeds = (25, 21)
+            elif re.search(r"[A-Z诶艾][。？！.!?]?$", text):
+                seeds = (21, 11)
     elif language == "en":
         # 单个英文词容易在词首重复。连续字母和英文短句使用另一组已听验的采样。
         seeds = (1, 42) if text.strip(".,?!;:").isalpha() else (11, 42)
+        if voice == "星瞳":
+            if text == "ay. eye.":
+                seeds = (64, 11)
+            elif re.fullmatch(r"(?:ay|eye|[A-Z])(?: (?:ay|eye|[A-Z])){3,}[.,?!;:]*", text):
+                seeds = (7, 11)
     seconds = 2 + len(text) / 4
     longer = []
     for seed in seeds:
@@ -366,17 +420,20 @@ def _passage_candidates(model, text, language, segment, trace, *, voice=None):
 def _synthesize_passage(model, text, language, segment, seed, seconds, trace):
     import torch
 
-    details = dict(segment=segment, language=language, chars=len(text), seed=seed, token_limit=int(seconds * 25))
+    started = monotonic_ns()
+    details = dict(segment=segment, language=language, chars=len(text), seed=seed, token_limit=int(seconds * 25),
+                   start_ns=started)
     try:
         with trace.phase("语音片段尝试", **details):
             torch.manual_seed(seed)
             model.t2s_max_sec = seconds / 2
             audio = model.predict(text, text_language=language, top_k=5)
             trimmed = _trim_silence(audio, model.sampling_rate)
-            trace.event("片段音频", raw_samples=len(audio), audible_samples=len(trimmed), **details)
+            trace.event("片段音频", raw_samples=len(audio), audible_samples=len(trimmed),
+                        duration_ns=monotonic_ns() - started, **details)
             return trimmed, False
     except _DecodeLimitReached:
-        trace.event("重试片段", reason="没有自然结束", **details)
+        trace.event("重试片段", reason="没有自然结束", duration_ns=monotonic_ns() - started, **details)
         return None, True
 
 

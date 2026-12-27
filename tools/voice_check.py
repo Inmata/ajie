@@ -20,6 +20,16 @@ from wxbot_framework.integrations.voice_synth import SAMPLE_RATE, synthesize_voi
 
 
 SENTENCES = {
+    "lower-space": "这是 ai",
+    "lower-adjacent": "这是ai",
+    "upper-end": "这是 AI",
+    "alphabet": "ABCDEFG",
+    "alternating": "甲 a 乙 b 丙 c",
+    "mixed-case": "甲 A 乙 b 丙 C",
+    "alternating-adjacent": "甲a乙b丙c",
+    "across-clauses": "这里是 a，那里是 b。",
+    "sentence": "Alice has a cat.",
+    "common": "看看 cpu 和 GPU。",
     "opening": "AI 看第 8 页。",
     "between": "今天 AI 课有 7 人，下午 3 点集合。",
     "closing": "第 12 页写的是 AI。",
