@@ -10,7 +10,7 @@ from wxbot_framework import diagnostics as diag
 from wxbot_framework.conversation import foreground_trace as trace
 from wxbot_framework.conversation.outbound import native_key
 from wxbot_framework.conversation.preview import history_preview
-from wxbot_framework.messaging.mentions import local_quote
+from wxbot_framework.messaging.mentions import local_quote_id
 from .direct_address import Address
 from wxbot_framework.recent_images import QuotedImage
 from wxbot_framework.timeutil import parse_utc
@@ -97,10 +97,10 @@ def build_scene(members, message, snapshot, text, source, aliases=(), *, quoted_
         now=parse_utc(snapshot.anchor_time)
         bounded=[r for r in bounded if 0<=(now-parse_utc(r["received_at"])).total_seconds()<=1800]
     except (ValueError,TypeError,KeyError):return None
-    quote=message.data.get("quote") or {}; native=str(quote.get("svrid") or "")
+    quote=message.data.get("quote") or {}; native=native_key(local_quote_id(message))
     referenced = native_reply(message)
     target=None
-    if local_quote(message.chat_id, quote) and quoted_image is None and referenced:
+    if native and quoted_image is None:
         if address.bot_message and address.bot_message.get("context_kind") == "voice":
             target = address.bot_message
         target=target or next((r for r in bounded if str(r.get("context_message_id") or "")==native),None)

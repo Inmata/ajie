@@ -30,7 +30,8 @@ from wxbot_framework.recent_images import RECENT_IMAGES
 from wxbot_framework.integrations.llm import (LLMConnectionError, LLMContentBlocked, LLMError, LLMFormatError,
                                               LLMTimeoutError)
 from wxbot_framework.conversation.members import BEIJING, ConversationSnapshot, SnapshotExpired
-from wxbot_framework.messaging.mentions import (addressed_elsewhere, at_source, bot_names, local_quote_id, strip_at_labels,
+from wxbot_framework.messaging.mentions import (addressed_elsewhere, at_source, bot_names, local_quote, local_quote_id,
+                                                strip_at_labels,
                                                 strip_typed_address, typed_at)
 from wxbot_framework.conversation.reply_voice import reply_in_voice, write_reply
 from wxbot_framework.conversation.utterance import QA, speak
@@ -263,7 +264,8 @@ class Plugin:
             choices = _tool_followup(self._image_choices, key, arrived, IMAGE_WINDOW_SECONDS) or ()
             last_search, last_subject = _tool_followup(self._last_searches, key, arrived, SEARCH_RETRY_SECONDS) or ("", "")
         raw_quote = message.data.get("quote") or {}
-        bot_quote = self.members.account in (raw_quote.get("fromusr"), raw_quote.get("chatusr"))
+        bot_quote = local_quote(message.chat_id, raw_quote) and self.members.account in (
+            raw_quote.get("fromusr"), raw_quote.get("chatusr"))
         focus = TurnFocus(question or context_question)
         linked=message.data.get("_contextual_frame")
         if linked and snapshot is not None and linked.generation==snapshot.generation:

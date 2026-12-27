@@ -282,7 +282,8 @@ class RecentImages:
             if diag.active() and diag.current_scope():
                 diag.emit("image.quote", status=status, has_number=bool(number), version=generation,
                           target_ref=locator(record.path) if record else None,
-                          native_ref=diag.ref(f"native:{diag.current_scope()}:{number}") if number else None)
+                          native_ref=diag.ref(f"native:{diag.current_scope()}:{number}")
+                          if number and status != "wrong_room" else None)
             return QuotedImage(number, status, generation, record)
 
         if str(quote.get("ref_type")) != "3" or not number:

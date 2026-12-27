@@ -84,7 +84,11 @@ class ReplyRoute:
             # 没验明引用的来源时，明确点名的消息仍可作答，不能据此执行操作。
             if source not in ("structural", "typed", "nickname"):
                 return
-            message = replace(message, data={**message.data, "quote": {}})
+            # 未定位的图片或表情仍是指定素材，去掉整个引用会让看图工具回退到本群最近文件。
+            kind = message.data["quote"].get("ref_type")
+            if kind != "47":  # 表情由看图工具按来源群及编号或指纹定位。
+                missing = {"ref_type": kind} if kind == "3" else {}
+                message = replace(message, data={**message.data, "quote": missing})
             if not turns.claimed(message):
                 turns.claim(message)
             return self.plugin._resume_chat(message, ctx, turns, clean_query, self.game, source, 0)

@@ -9,6 +9,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import test_image_subject_scope as fixtures
+from wxbot_framework.conversation.mention_tools import read_tool_options
 from wxbot_framework.recent_images import RECENT_IMAGES
 from wxbot_framework.sdk import Message
 
@@ -92,17 +93,17 @@ class QuotedImageContracts(TestCase):
         self.sequence += 1
         return self.sequence
 
-    def picture(self, number=BASE, *, sender=B, status="ready", digest=DIGEST, room=ROOM, publish=True):
+    def picture(self, number=BASE, *, sender=B, status="ready", digest=DIGEST, room=ROOM, publish=True, wx_type=3):
         # Bytes are the suite's synthetic PNG; no files from any chat or archive.
         path = self.f.root / f"fixture-{number}-{sender}.png"
         path.write_bytes(fixtures.images.PNG)
-        details = {"chat_id": room, "sender_id": sender, "native_message_id": number,
+        details = {"chat_id": room, "sender_id": sender, "native_message_id": number, "wx_type": wx_type,
                    "image_status": status, "image_path": str(path) if status == "ready" else "",
                    "image_metadata": {"md5": digest}, "dispatch_to_plugins": False,
                    "sequence": self.sequence_next()}
         RECENT_IMAGES.note(details)
         if publish:
-            self.case.ingress.submit(Message("", room, sender_id=sender, is_group=True, type=3,
+            self.case.ingress.submit(Message("", room, sender_id=sender, is_group=True, type=wx_type,
                                              session_id=self.f.backend.session_id, sequence=details["sequence"], data=details))
         return path
 
@@ -626,6 +627,31 @@ class QuotedImageContracts(TestCase):
         self.ask("把这张图的背景换成蓝色", quoted_room="different-room@chatroom")
         self.assertEqual([], self.assets())
         self.assertRegex(self.reply_text(), r"本群|引用|底图|原图")
+
+    def test_unnumbered_external_sticker_cannot_be_replaced_by_the_recent_local_one(self):
+        self.route = "text"
+        self.f.plugin.tools = read_tool_options({})
+        self.own_materials("all")
+        original = self.f.ctx._jev.choices
+
+        def choose(state, questions, **options):
+            answers = original(state, questions, **options)
+            if "available_source" in questions:
+                for kind, select in (("scope", "other"), ("public", "no"), ("correction", "no"),
+                                     ("available_source", "other")):
+                    answers[kind] = {key: float(key == select) for key in answers[kind]}
+            return answers
+
+        self.f.ctx._jev.choices = choose
+        self.f.ctx._jev.noul = lambda state, questions, **options: [.01] * len(questions)
+        sticker = self.picture(sender=A, wx_type=47)
+        self.ask("这个表情什么意思", number="", ref_type="47", quoted_room="another@chatroom")
+        self.assertEqual(self.inspected, [])
+        self.assertTrue(self.reply_text())
+        self.ask("看看表情", with_quote=False)
+        self.assertEqual(self.inspected, [str(sticker)])
+        self.ask("引用的这个表情呢", number="", ref_type="47", owner=A)
+        self.assertEqual(self.inspected, [str(sticker), str(sticker)])
 
     def test_wrong_number_does_not_fall_back_to_the_same_fingerprint(self):
         self.picture()
