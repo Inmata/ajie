@@ -131,7 +131,8 @@ class Runtime:
                 self.error = "上次停止还没完成，微信连接或后台任务仍在退出。请稍后点「重试停止」。"
             LOG.error(self.error)
         finally:
-            diag.uninstall()
+            # stop 统一限制界面等待时间。最后一批记录落盘前仍由此线程持有账号。
+            diag.uninstall(timeout=None)
             if not self.cleanup_pending:
                 self._release_account()
             self.started_at = None

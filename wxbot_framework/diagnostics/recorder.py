@@ -382,7 +382,7 @@ class Recorder:
         self.active = False
         self._stopping = True
         if self._thread is not None and self._thread.is_alive():
-            self._thread.join(max(0.0, min(1.0, timeout)))
+            self._thread.join(timeout)
         if (hasattr(self, "directory") and LIVE.get(self.directory) is self
                 and not self.problem and not self._thread.is_alive()):
             LIVE.pop(self.directory, None)

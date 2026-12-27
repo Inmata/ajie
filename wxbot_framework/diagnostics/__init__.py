@@ -30,11 +30,11 @@ def install(directory, **options):
     return recorder
 
 
-def uninstall():
+def uninstall(*, timeout=1):
     global _session
     old, _session = _session, None
     if old is not None:
-        old.close()
+        old.close(timeout=timeout)
 
 
 def active():

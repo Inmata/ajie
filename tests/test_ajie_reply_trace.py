@@ -182,6 +182,38 @@ class ReplyTraceTest(TestCase):
                 self.act("mark", op="issue")
         self.assertIsNone(self.act()["record"]["label"])
 
+    def test_stop_keeps_ownership_until_final_archive_write_allows_marking(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from wxbot_framework.diagnostics import recorder
+
+        self.start()
+        self.host.receiver.receive(fixture.PRIVATE, sequence=56)
+        self.assertTrue(self.host.receiver.sent.wait(5))
+        session = diag._session
+        self.assertTrue(session.sync())
+        writing, release = threading.Event(), threading.Event()
+        clear = recorder.clear_scopes
+
+        def hold_final_write(*args, **kwargs):
+            if session._stopping:
+                with reply_archive.archive(self.folder, exclusive=True):
+                    writing.set()
+                    release.wait(6)
+            return clear(*args, **kwargs)
+
+        with patch.object(recorder, "clear_scopes", hold_final_write), ThreadPoolExecutor(1) as pool:
+            stopped = pool.submit(self.api, {"action": "stop"})
+            try:
+                self.assertTrue(writing.wait(6))
+                with self.assertRaises(TimeoutError):
+                    stopped.result(timeout=1.2)
+            finally:
+                release.set()
+            stopped.result(timeout=6)
+        self.root = self.host.m.state()["tasks"][0]["id"]
+        self.act("mark", op="issue")
+        self.assertEqual(self.act()["record"]["label"], "issue")
+
     def test_another_instance_reading_does_not_hide_or_block_marking_a_reply(self):
         self.recorded()
         other = self.host.temp / "second" / ".runtime" / "local-trace"
