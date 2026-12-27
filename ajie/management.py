@@ -42,6 +42,7 @@ class Management:
         self.runtime = Runtime(self.store, **runtime_options)
         data = self.store.load()
         self.log = Logbook(self.directory, data["logs"]["retention_days"], data["log_level"])
+        self.store.settings_written = self.log.settings_written
         self.log.write(f"管理台已就绪 · {VERSION}")
         self._last_connection = False
         self._trial_target = None
@@ -231,6 +232,8 @@ class Management:
             getattr(rt, action)()
             return {"message": {"start": "已启动，正在连接微信", "stop": "机器人已停止",
                                 "restart": "机器人已重新启动", "reconnect": "已请求重连"}[action]}
+        if action == "settings_history":
+            return {"records": self.log.settings_history()}
         if action == "save":
             saved = rt.save(body.get("revision"), body.get("changes", {}), body.get("groups"))
             self.log.configure(saved)

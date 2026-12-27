@@ -22,6 +22,46 @@ class SettingsContracts(unittest.TestCase):
     def row(self, name):
         return next(item for item in self.m.state()["plugins"] if item["name"] == name)
 
+    def test_settings_history_only_records_commits_and_omits_private_values(self):
+        history = lambda: self.api({"action": "settings_history"})["records"]
+        original = history()
+        self.save({"logs.level": "ERROR", "persona.prompt": fixture.PRIVATE,
+                   "system.plugin_queue_size": 137, "llm.api_key": "private-key-update"})
+        first = history()
+        self.assertEqual(first[1:], original)
+        changes = {entry["key"]: entry for entry in first[0]["items"]}
+        self.assertEqual(changes["persona.prompt"], {"key": "persona.prompt"})
+        self.assertEqual(changes["llm.api_key"], {"key": "llm.api_key"})
+        self.assertEqual(changes["system.plugin_queue_size"]["before"], 128)
+        self.assertEqual(changes["system.plugin_queue_size"]["after"], 137)
+        self.assertEqual(changes["logs.level"]["after"], "ERROR")
+        self.save({"system.plugin_queue_size": 137})
+        with self.assertRaises(ValueError):
+            self.save({"system.plugin_queue_size": -1})
+        self.assertEqual(history(), first)
+        self.plugin("proactive_chat", "save", settings={"limit": 4}, include_rooms=[fixture.ROOM])
+        changed = history()[0]["items"]
+        self.assertIn({"plugin": "proactive_chat", "key": "include_rooms"}, changed)
+        entry, = [item for item in changed if item["key"] == "limit"]
+        self.assertEqual((entry["plugin"], entry["after"]), ("proactive_chat", 4))
+        from ajie.logbook import Logbook
+        opened = Logbook(self.m.directory, 14, "ERROR")
+        self.assertEqual(opened.settings_history(), history())
+        stored = "".join(p.read_text(encoding="utf8") for p in opened.directory.glob("settings-*.jsonl"))
+        for secret in (fixture.PRIVATE, fixture.ROOM, fixture.BOT, fixture.OWNER, "private-key-update", fixture.SECRET):
+            self.assertNotIn(secret, stored)
+
+    def test_setting_entries_follow_log_retention_and_limit_reads_to_a_hundred(self):
+        log = self.m.log
+        old = log.directory / "settings-2000-01-01.jsonl"
+        old.write_text("{}\n", encoding="utf8")
+        self.save({"logs.retention_days": 1})
+        self.assertFalse(old.exists())
+        for n in range(101):
+            self.save({"system.plugin_queue_size": n + 1})
+        rows = self.api({"action": "settings_history"})["records"]
+        self.assertEqual([row["items"][0]["after"] for row in rows], list(range(101, 1, -1)))
+
     def test_plugin_save_while_model_configuration_is_open(self):
         store = self.m.store
         before = store.load()

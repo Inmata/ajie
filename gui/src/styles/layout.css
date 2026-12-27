@@ -99,6 +99,7 @@ fieldset + fieldset, .owner, .sublinks { padding-top: 18px; border-top: 1px soli
 .field-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; align-content: start; }
 .field label { font-size: 14px; }
+.field small button.default-action { min-height: 22px; font: inherit; padding-block: 0; vertical-align: baseline; }
 .field .apply { flex: none; font-size: 13px; }
 .field.bool { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; }
 .field.bool > small { grid-column: 1 / -1; }

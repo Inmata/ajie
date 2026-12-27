@@ -158,6 +158,9 @@ def draft_check(page, app, receiver, picture):
     button(page, "系统设置").click()
     button(page, "微信").click()
     owner = page.get_by_label("维护者微信 ID", exact=True)
+    button(page, "维护者微信 ID恢复默认值").click()
+    expect(owner).to_have_value("")
+    assert app.state()["config"]["wechat.owner"] == "wxid_example_owner"
     owner.fill("wxid_example_editor")
     save = button(page, "保存修改")
     expect(save).to_be_disabled()
@@ -179,6 +182,12 @@ def draft_check(page, app, receiver, picture):
     expect(save).to_be_disabled()
     expect(page.get_by_text("有未保存的修改", exact=True)).to_have_count(0)
     assert app.state()["config"]["wechat.owner"] == "wxid_example_editor"
+    button(page, "修改记录").click()
+    expect(page.get_by_text("维护者微信 ID", exact=True).first).to_be_visible()
+    assert "wxid_example_editor" not in page.locator("main").inner_text()
+    picture("setting-history")
+    page.get_by_label("查找设置项或插件").fill("维护者")
+    expect(page.get_by_text("维护者微信 ID", exact=True).first).to_be_visible()
     start()
     button(page, "群与成员").click()
     page.get_by_text("周末一起去看展", exact=True).first.click()

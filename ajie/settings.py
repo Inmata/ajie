@@ -159,6 +159,8 @@ def require_account(data):
 
 
 class Settings(ConfigStore):
+    settings_written = None
+
     def __init__(self, directory):
         directory = Path(directory).resolve()
         directory.mkdir(parents=True, exist_ok=True)
@@ -200,7 +202,11 @@ class Settings(ConfigStore):
         with self._write_lock:
             for plugin, section in BACKGROUND.items():
                 data["plugins"].setdefault(plugin, {})["enabled"] = data[section]["enabled"]
-            return super().save({**data, "revision": uuid.uuid4().hex})
+            previous = self.load() if self.settings_written else None
+            saved = super().save({**data, "revision": uuid.uuid4().hex})
+            if previous is not None:
+                self.settings_written(previous, saved)
+            return saved
 
     def change_preset(self, revision, op, label, persona):
         if not isinstance(label, str) or not 1 <= len(label.strip()) <= 64:

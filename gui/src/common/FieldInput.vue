@@ -2,10 +2,18 @@
 import { Eye, EyeOff, Trash2, Undo2 } from '@lucide/vue'
 import { computed, ref, useId } from 'vue'
 import type { Field } from '../api'
-import { applyLabels, type Display } from '../draft'
+import { applyLabels, display, type Display } from '../draft'
 
 const props = defineProps<{field: Field; saved?: unknown; error?: string; hidePolicy?: boolean; placeholder?: string}>()
 const value = defineModel<Display>()
+const initial = computed(() => display(props.field, props.field.default))
+const resetLabel = computed(() => {
+  if (props.placeholder != null || props.field.default === undefined || props.field.type === 'secret' ||
+    value.value === initial.value) return ''
+  const text = initial.value
+  if (typeof text === 'boolean') return text ? '开启' : '关闭'
+  return String(text || (text === 0 ? '0' : '留空'))
+})
 const multiline = computed({
   get: () => String(value.value ?? ''),
   set: (text: string) => value.value = text,
@@ -26,7 +34,7 @@ const help = computed(() => {
   }
   return parts.filter(Boolean).join(' ')
 })
-const describedBy = () => [help.value ? hint : '', props.error ? invalid : ''].join(' ').trim()
+const describedBy = () => [help.value || resetLabel.value ? hint : '', props.error ? invalid : ''].join(' ').trim()
 </script>
 
 <template>
@@ -62,7 +70,13 @@ const describedBy = () => [help.value ? hint : '', props.error ? invalid : ''].j
       :aria-invalid="!!error" :aria-describedby="describedBy()" spellcheck="false"/>
     <input v-else :id="id" v-model="value" :name="field.key" type="text"
       :aria-describedby="describedBy()" autocomplete="off" spellcheck="false">
-    <small v-if="help" :id="hint">{{ help }}</small>
+    <small v-if="help || resetLabel" :id="hint">
+      {{ help }}
+      <button v-if="resetLabel" type="button" class="link default-action"
+        :aria-label="field.label + '恢复默认值'" :title="'默认值为 ' + resetLabel" @click="value = initial">
+        恢复默认值{{ resetLabel.length <= 16 && !resetLabel.includes('\n') ? ' · ' + resetLabel : '' }}
+      </button>
+    </small>
     <small v-if="error" :id="invalid" role="alert" class="negative">{{ error }}</small>
   </div>
 </template>

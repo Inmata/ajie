@@ -263,6 +263,46 @@ it('测试连接期间保存了另一个地址，旧接口的回包不能给新�
   expect(page()).toContain('模型已响应')
 })
 
+it('单项恢复默认值先放到草稿，保存时只应用当前设置', async () => {
+  state.fields.find(f => f.key === 'test.extra')!.default = 0
+  await mount()
+  await click('系统设置')
+  await click('测试扩展')
+  const select = '[aria-label="未知扩展字段恢复默认值"]'
+  const input = () => element<HTMLInputElement>('[name="test.extra"]').value
+  element(select).click()
+  await settle()
+  expect(input()).toBe('0')
+  expect(calls('save')).toHaveLength(0)
+  await click('撤销修改')
+  await click('放弃修改', 'dialog')
+  expect(input()).toBe('3')
+  element(select).click()
+  await settle()
+  await click('保存修改')
+  expect(calls('save')[0]?.changes).toEqual({'test.extra': 0})
+})
+
+it('修改记录关联配置名和插件字段，隐藏文本值，支持检索', async () => {
+  respond = () => ({records: [{time: fixtureTime, items: [
+    {key: 'test.extra', before: 2, after: 4},
+    {key: 'persona.prompt'},
+    {plugin: state.plugins[0]!.name, key: 'count'},
+  ]}]})
+  await mount()
+  await click('系统设置')
+  expect(calls('settings_history')).toHaveLength(0)
+  await click('修改记录')
+  expect(page()).toContain('2 → 4')
+  expect(page()).toContain('人格设定')
+  expect(page()).toContain('数量')
+  await enter('[aria-label="查找设置项或插件"]', '未知扩展')
+  expect(page()).toContain('未知扩展字段')
+  expect(page()).not.toContain('人格设定')
+  expect(page()).not.toContain('数量')
+  expect(calls('settings_history')).toHaveLength(1)
+})
+
 it('无法保存时保留草稿并支持取消离开页面', async () => {
   respond = () => Response.json({error: '输入值不合适'}, {status: 400})
   await mount()

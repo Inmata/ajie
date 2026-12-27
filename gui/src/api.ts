@@ -288,7 +288,11 @@ type Inputs = {
   change_preset: {revision: string; label: string} & ({op: 'save'; persona: Persona} | {op: 'delete'})
 }
 
+export type SettingChange = {plugin?: string; key: string; before?: string | number | boolean | null; after?: string | number | boolean | null}
+export type SettingRecord = {time: string; items: SettingChange[]}
+
 type Outputs = {
+  settings_history: {records: SettingRecord[]}
   test_model: ModelCall
   chat: ModelCall & {reply: string}
   memories: {items: Memory[]}
@@ -316,7 +320,7 @@ type Outputs = {
 }
 
 export type Action = keyof Inputs | 'start' | 'stop' | 'restart' | 'reconnect' | 'test_model' |
-  'media' | 'learn' | 'backup' | 'export_diagnostics' | 'persona_export'
+  'media' | 'learn' | 'backup' | 'export_diagnostics' | 'persona_export' | 'settings_history'
 export type Input<A extends Action> = A extends keyof Inputs ? Inputs[A] : Record<string, never>
 export type Output<A extends Action> = {message?: string} & (A extends keyof Outputs ? Outputs[A] : unknown)
 

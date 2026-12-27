@@ -4,13 +4,14 @@ import { ArrowUpRight, Archive, RotateCcw } from '@lucide/vue'
 import { themes, useConsole, type Route } from '../console'
 import { size, stamp } from '../format'
 import ConfigForm from '../common/ConfigForm.vue'
+import SettingHistory from '../common/SettingHistory.vue'
 import Migrate from '../common/Migrate.vue'
 import Empty from '../common/Empty.vue'
 
 const {state, section, go, theme, pending, ask, run} = useConsole()
 const destinations: Record<string, Route> = {模型: 'models', 人格: 'persona', 媒体: 'media'}
 const categories = computed(() => [...new Set(state.value.fields.map(f => f.group || '系统'))])
-const tabs = computed(() => ['外观', ...categories.value.filter(k => !destinations[k]), '备份与迁移'])
+const tabs = computed(() => ['外观', ...categories.value.filter(k => !destinations[k]), '修改记录', '备份与迁移'])
 const tab = computed(() => tabs.value.includes(section.value) ? section.value : '外观')
 
 async function restore(id: string) {
@@ -51,6 +52,7 @@ async function restore(id: string) {
           <dt>数据目录</dt><dd><code>{{ state.data_dir }}</code></dd>
         </dl>
       </template>
+      <SettingHistory v-else-if="tab === '修改记录'"/>
       <template v-else-if="tab === '备份与迁移'">
         <h2>{{ tab }}</h2>
         <p>备份包含配置、数据库、头像、插件及其数据和迁移历史。模型、曲库等外部媒体只保留原路径。</p>
