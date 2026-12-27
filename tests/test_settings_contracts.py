@@ -107,6 +107,28 @@ class SettingsContracts(unittest.TestCase):
         self.assertFalse(records["mention_chat"].instance._quoted_image_command(command))
         self.assertEqual(self.target.inputs, [])
 
+    def test_contextual_quote_is_counted_by_the_plugin_owning_the_judge(self):
+        from test_framework import wait_for
+
+        self.target.picks = {}
+        self.plugin("mention_chat", "save", settings={"contextual_routing": True,
+                    "contextual_rooms": [fixture.ROOM], "contextual_model": "local/quote-judge"})
+        self.start()
+        record = self.m.runtime.app.plugins.records["mention_chat"]
+        self.receiver.emit(Message("前天的那一张", fixture.ROOM, sender_id=fixture.FRIEND, is_group=True,
+                                   session_id=self.receiver.session_id, sequence=1,
+                                   data={"native_message_id": "8071", "self_wxid": fixture.BOT}))
+        self.receiver.emit(Message("@A姐\u2005她说的啥", fixture.ROOM, sender_id=fixture.FRIEND, is_group=True,
+                                   session_id=self.receiver.session_id, sequence=2,
+                                   data={"native_message_id": "8072", "self_wxid": fixture.BOT,
+                                         "is_at_self": True, "at_members": (fixture.BOT,),
+                                         "quote": {"svrid": "8071", "ref_type": "1", "fromusr": fixture.FRIEND,
+                                                   "text": "前天的那一张"}}))
+        wait_for(lambda: any(row["model"] == "local/quote-judge" for row in self.target.inputs), seconds=5)
+        wait_for(lambda: not record.busy(), seconds=5)
+        self.assertEqual(self.row("mention_chat")["model_requests"], len(self.target.inputs))
+        self.assertNotEqual(record.context.jev.model, "local/quote-judge")
+
     def test_empty_existing_selection_has_an_actionable_status_and_can_be_turned_off(self):
         data = self.m.store.load()
         data["plugins"]["mention_chat"].update(contextual_routing=True, contextual_rooms=[])

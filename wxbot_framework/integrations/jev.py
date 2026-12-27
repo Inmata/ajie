@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from collections import Counter
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -70,7 +71,8 @@ class JevClient:
     """独立可复用的 Jev 客户端；配置缺省时复用主模型的 base_url 与 api_key。"""
 
     def __init__(self, options, *, fallback=None):
-        self.request_count = 0
+        # 上下文路由浅拷贝客户端并替换模型，实际请求仍归原插件。
+        self._requests = Counter()
         if not isinstance(options, dict):
             raise ValueError("Jev 配置必须是 JSON 对象")
         fallback = fallback if isinstance(fallback, dict) else {}
@@ -102,6 +104,10 @@ class JevClient:
             raise ValueError("大模型配置必须是 JSON 对象")
         section = options.get("jev", {})
         return cls(section if isinstance(section, dict) else {}, fallback=options)
+
+    @property
+    def request_count(self):
+        return self._requests.total()
 
     def noul(self, state, questions, *, timeout=None):
         """questions 为 [{"instructions", "true", "false"}]；按顺序返回每题为真的概率。
@@ -194,7 +200,7 @@ class JevClient:
                           headers={"Authorization": "Bearer " + self._api_key,
                                    "Content-Type": "application/json"}, method="POST")
         try:
-            self.request_count += 1
+            self._requests[self.model] += 1
             with urlopen(request, timeout=timeout) as response:
                 raw = _read_within(response, deadline)
         except HTTPError as error:
