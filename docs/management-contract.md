@@ -36,18 +36,28 @@
 - 独立指令插件在 `fields` 中增加 `sender_scope` 和 `sender_ids`。将它们放到 `plugin` 保存请求的 `settings` 内。仅选「指定成员」时名单生效，维护者也要显式在名单内。名单包含本机账号资料，诊断包和修改记录均不包含账号值。
 - `plugin` 启停、重载、保存参数或移除本地插件。允许群与排除群独立于 `room_overrides`，分群参数清空后继承全局值。`enabled` 表示配置，`active` 表示当前运行情况。`install` 需要本机路径及 `trusted: true`，只用于用户已审查并明确选择的代码。
 
+## 初次设置和群公告
+
+- `guide` 接受 `step`，可取 `welcome`、`profile`、`model`、`chat`、`wechat`、`ready`、`home`。进度按实例单独保存，完整状态的 `guide` 返回进入点。进入管理台用 `home`。设置保存和启动服务分别调用 `save`、`start`。
+- `inspect_accounts` 仅在用户主动检测时取本机微信账号，返回 `accounts` 和 `message`。离线实例返回空列表。检测不绑定账号、不启停服务。
+- `discover_models` 通过已保存的主接口和密钥请求模型列表，返回 `models` 字符串数组。结果只包含模型 ID。获取列表和试聊是独立操作。
+- `notices` 按当前账号与启用群返回 `items` 和归档数量 `archived`。未绑定账号时只返回当前配置。用 `queued` 区分是否仍在启动配置中，再看 `status`。只有待发和明确未提交的记录会自动尝试。后台提交确认与群友实收分开记录。
+- `notice_credits` 返回插件名到署名文字的映射 `credits`。保存草稿用 `save` 写 `notice_draft`、`notice_draft_room`、`notice_draft_plugins`，不会加入待发。停止服务后用 `maintenance.announcements` 数组设置启动公告，条目包含唯一的 `id`、`room`、`text` 和可选的有序 `plugins`。启动问候用 `maintenance.startup_greeting`，关闭传空对象。
+
 ## 试聊和群人格
 
 - `test_model` 测试已保存的模型连接。`chat` 接收 `text`、`history` 和可选的 `persona`。带草稿时使用该草稿，否则读取已保存的全局人格。只带最近 30 条试聊上下文，不写入群聊。页面切换人格后开启新的试聊。
 - `persona_import` 在页面上用 `preview: true` 校验并装入草稿。`persona_export` 只返回已生效的全局昵称、设定和默认音色。`change_preset` 保存或删除本机预设，载入预设后还要保存才会启用。
 - `room_persona` 读取群补充和历史版本。`preview_room_persona` 由学习模型生成草稿。`change_room_persona` 保存、启用历史版本或回退。`room_voice` 和 `change_room_voice` 管理群音色，传 `null` 恢复全局值。
 
-## 记录、任务与迁移
+- `voice_choices` 返回本机已安装音色 `choices`。`people` 的 `fixed_voice` 表示管理员是否为该绑定成员指定语音。`change_member_voice` 接收 `room`、成员 `id`、`wxid` 和 `enabled`。变更时核对绑定，仅调整当前群的固定名单，保留个人偏好。
+
+## 记录、任务与备份
 
 - `people` 查询群成员。`person` 处理绑定、解绑、改名、别名和关系。别名前用 `+` 或 `-` 指定添加或移除。`memories` 可查看生效或停用的记忆，`memory_detail` 分页返回证据和修订。修改、停用、恢复分别用 `edit_memory`、`forget_memory`、`restore_memory`。`learn` 让已启动的学习插件处理积压。
 - `task` 返回事件、分段用时、模型、工具和用量。群筛选按 `room` 的 ID 区分同名群。检查 `incomplete`、`pending_write` 和 `truncated` 确认证据完整程度。仅 `cancellable` 的任务可以尝试 `cancel`。`export_diagnostics` 返回本机导出位置。
 - `media` 检查本机资源。`avatar` 接收内联图片，传空串清除。素材所在目录由 `save` 修改。
-- `backup` 创建实例备份。`restore` 需要备份编号。`migrate` 需要旧目录 `path` 和布尔值 `preview`。预览会核对账号和数据库快照，并可能返回原曲库所在的 `song_folder`。用户勾选后才把它传给应用请求。恢复和应用导入都要先停止机器人。应用时重新核对来源，结果显示本次的 `details` 和迁移前备份编号 `rollback`。
+- `backup` 创建实例备份。`restore` 需要备份编号。恢复前必须停止服务。恢复会先保留一份当前资料的备份。
 
 ## 回复追踪
 
@@ -93,6 +103,6 @@ type TraceScene = {
 
 ## 存储与权限
 
-- `logs.trace` 依赖持久聊天记录和关闭每日清空。任务详情预算 `logs.trace_budget_mib` 默认 192 MiB，其中约三分之一分给数据库，其余留作事务、回滚及文件系统余量。按保留期和容量轮换，实际可查范围以现存记录为准。设置时不能小于现有库需要的空间，导入或恢复较小的旧预算时按目标机库的实际需要提高。
+- `logs.trace` 依赖持久聊天记录和关闭每日清空。任务详情预算 `logs.trace_budget_mib` 默认 192 MiB，其中约三分之一分给数据库，其余留作事务、回滚及文件系统余量。按保留期和容量轮换，实际可查范围以现存记录为准。设置时不能小于现有库需要的空间，恢复较小的旧预算时按目标机库的实际需要提高。
 - `logs.capture_scene` 默认关闭，授权后只在诊断写线程压缩和加密，再单独写入 `reply-scenes.sqlite3`。保留 64 个待写事件，每事件最多 48 Ki 字，查看单条原文上限 512 Ki 字。该库含本机收藏和标注，上限 32 MiB，另留事务空间。只保存允许的文本与已观察的结果，不记录请求头、密钥、隐藏推理或附件原件。
-- 停止记录现场会清掉片段及冻结原文，保留手工标注、备注和收件登记。撤销历史或任务详情权限、停用群会清理对应范围。冻结沿用该条原记录的最早过期时间，不随重新标记续期。备份不含此库，恢复和迁移清除旧实例的现场和标注。
+- 停止记录现场会清掉片段及冻结原文，保留手工标注、备注和收件登记。撤销历史或任务详情权限、停用群会清理对应范围。冻结沿用该条原记录的最早过期时间，不随重新标记续期。备份不含此库，恢复时清除旧实例的现场和标注。
