@@ -11,6 +11,7 @@ import Sheet from './Sheet.vue'
 import PluginInstall from './PluginInstall.vue'
 import RoomOptions from './RoomOptions.vue'
 import Empty from './Empty.vue'
+import MemberPicker from './MemberPicker.vue'
 
 const props = defineProps<{plugin: Plugin}>()
 const emit = defineEmits<{close: []; toggle: []}>()
@@ -51,7 +52,12 @@ const {fields, values, saved, dirty, validation, conflict, prepare, reset} = use
 )
 const roomFields = computed(() => fields.value.filter(field => field.per_room))
 const tabs = computed(() => ['运行状态', '适用群聊', '插件参数', ...(roomFields.value.length ? ['分群参数'] : [])])
-const sections = computed(() => fieldGroups(fields.value, field => field.group || '插件参数'))
+const mode = computed(() => fields.value.find(field => field.key === 'sender_scope'))
+const memberList = computed(() => fields.value.find(field => field.key === 'sender_ids'))
+const memberMissing = computed(() => values.value.sender_scope === '指定成员' &&
+  !String(values.value.sender_ids || '').trim())
+const parameters = computed(() => fields.value.filter(field => field !== mode.value && field !== memberList.value))
+const sections = computed(() => fieldGroups(parameters.value, field => field.group || '插件参数'))
 const draining = computed(() => props.plugin.state === 'draining')
 const busy = computed(() => draining.value || pending.has('plugin') || pending.has('install') || !!offline.value)
 watch(() => state.value.revision, () => { if (!dirty.value) resetScope() })
@@ -92,7 +98,7 @@ async function close() {
   if (!dirty.value || await discard()) emit('close')
 }
 async function submit() {
-  if (!dirty.value || scopeError.value || contextualError.value || overrides.value?.error) return
+  if (!dirty.value || scopeError.value || memberMissing.value || contextualError.value || overrides.value?.error) return
   const data = await prepare()
   if (!data) return
   const scope = scopeDirty.value ? {
@@ -148,6 +154,7 @@ async function remove() {
         <template v-if="plugin.enabled && plugin.effective_rooms">
           <dt>生效群聊</dt><dd>{{ effective.join('、') || '无' }}</dd>
         </template>
+        <template v-if="mode"><dt>可用成员</dt><dd>{{ saved.sender_scope || mode.default }}</dd></template>
         <dt>提供能力</dt><dd>{{ plugin.provides.join('、') || '无' }}</dd>
         <dt>已处理</dt><dd>{{ number(plugin.handled) }}</dd>
         <dt>已丢弃</dt><dd>{{ number(plugin.dropped) }}</dd>
@@ -184,6 +191,16 @@ async function remove() {
       </div>
       <Empty v-else title="还没有添加群聊"/>
       <p v-if="scopeError" role="alert" class="negative">仅指定群聊时，请至少选择一个群。</p>
+      <fieldset v-if="mode && memberList" class="stack" :disabled="busy">
+        <FieldInput v-model="values.sender_scope" :field="mode"/>
+        <small v-if="values.sender_scope === '仅维护者' && !state.config['wechat.owner']" class="negative">
+          尚未设置维护者。仅维护者模式下将无人可以使用此插件。
+        </small>
+        <template v-if="values.sender_scope === '指定成员'">
+          <FieldInput v-model="values.sender_ids" :field="memberList" :error="memberMissing ? '请至少指定一位可用成员。' : ''"/>
+          <MemberPicker v-model="values.sender_ids" :rooms="selected"/>
+        </template>
+      </fieldset>
     </div>
     <form v-show="tab === '插件参数'" id="plugin-draft" class="stack form-area" @submit.prevent="submit">
       <small v-if="roomFields.length">这里是全局默认值。需要单独调整时，请打开「分群参数」。</small>
@@ -206,16 +223,17 @@ async function remove() {
             :hide-policy="common" :saved="saved[field.key]" :error="validation.errors[field.key]"/>
         </template>
       </fieldset>
-      <Empty v-if="!fields.length" title="此插件没有附加参数"/>
+      <Empty v-if="!parameters.length" title="此插件没有附加参数"/>
     </form>
     <RoomOptions v-if="roomFields.length" v-show="tab === '分群参数'" ref="overrides"
       :fields="roomFields" :defaults="values" :selected="selected" :busy="busy" :saved="plugin.room_overrides || {}"/>
     <p v-if="overrides?.error" class="negative" role="alert">{{ overrides.error }}</p>
     <p v-if="!validation.valid && tab !== '插件参数'" class="negative">请先修正插件参数。</p>
+    <p v-if="memberMissing && tab !== '适用群聊'" class="negative">请在「适用群聊」指定可用成员。</p>
     <p v-if="scopeError && tab !== '适用群聊'" class="negative">请先选择适用群聊。</p>
     <template #actions>
       <SaveBar v-if="dirty || conflict" :dirty="dirty" :conflict="conflict" form="plugin-draft"
-        :disabled="busy || !validation.valid || scopeError || !!contextualError || !!overrides?.error" @reset="resetAll"/>
+        :disabled="busy || !validation.valid || scopeError || memberMissing || !!contextualError || !!overrides?.error" @reset="resetAll"/>
       <button v-else @click="close">完成</button>
     </template>
     <PluginInstall v-if="upgrade" :plugin="plugin" @close="upgrade = false"/>

@@ -665,7 +665,7 @@ class MaintenanceRouter:
                 text = members.personality(message.chat_id).name
             else:
                 control = self.service.control
-                catalog = control.active_commands(message.chat_id) if control else None
+                catalog = control.active_commands(message.chat_id, message.sender_id) if control else None
                 text = help_text(members.is_admin(message.sender_id), catalog=catalog)
             for part in split_text(text):
                 self.facade.send_text(message.chat_id, part, expected_session=message.session_id)

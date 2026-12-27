@@ -165,6 +165,29 @@ class OfficialPlugins(TestCase):
                     wait_for(lambda: not instance._thread.is_alive())
                     consider.assert_called_once()
 
+    def test_command_scope_follows_member_and_room_without_expanding_authority(self):
+        self.start()
+        self.plugin("knowledge", "enable")
+        self.plugin("chat_summary", "enable")
+        self.assertIn("/总结", self.send("/help"))
+        self.plugin("chat_summary", "save", include_rooms=[ROOM], settings={"sender_scope": "仅维护者"})
+        self.assertNotIn("/总结", self.send("/help"))
+        self.assertIn("/总结", self.send("/help", sender=OWNER))
+        self.assertNotIn("/总结", self.send("/help", sender=OWNER, room=OFF))
+        self.assertFalse(self.send("/总结群聊 20"))
+        self.assertIn("sender_scope", {f["key"] for f in self.rows()["chat_summary"]["fields"]})
+        self.assertNotIn("sender_scope", {f["key"] for f in self.rows()["image_generation"]["fields"]})
+        for ids in ([], [ROOM], ["filehelper"]):
+            with self.subTest(members=ids), self.assertRaises(ValueError):
+                self.plugin("chat_summary", "save", settings={"sender_scope": "指定成员", "sender_ids": ids})
+        self.assertNotIn("/总结", self.send("/help"))
+        self.plugin("chat_summary", "save", settings={"sender_scope": "指定成员", "sender_ids": [FRIEND]})
+        self.assertIn("/总结", self.send("/help"))
+        self.assertNotIn("/总结", self.send("/help", sender=OWNER))
+        self.assertNotIn("/总结", self.send("/help", room=OFF))
+        with self.assertRaisesRegex(ValueError, "指令发送人"):
+            self.plugin("image_generation", "save", settings={"sender_scope": "仅维护者"})
+
     def test_command_corrections_follow_the_live_menu_and_local_extensions(self):
         self.start()
         self.plugin("knowledge", "enable")
@@ -193,6 +216,12 @@ class OfficialPlugins(TestCase):
         self.assertIn("/下班提醒", self.send("/下班提醒啦"))
         self.assertIn("/help", self.send("/清除排班啦"))
         self.assertIn("/清除排班", self.send("/清除排班啦", sender=OWNER))
+        self.plugin("local_demo", "save", settings={"sender_scope": "仅维护者"})
+        self.assertNotIn("/下班提醒", self.send("/help"))
+        self.assertNotIn("/下班提醒", self.send("/下班提醒啦"))
+        self.assertNotIn("本地插件已接收", self.send("/下班提醒"))
+        self.assertEqual(self.send("/下班提醒", sender=OWNER), "本地插件已接收")
+        self.plugin("local_demo", "save", settings={"sender_scope": "全部成员"})
         installed = self.host.m.directory / "local_plugins" / "local_demo"
         manifest.update(commands={"/未装入的命令": "新版本"})
         (installed / "plugin.json").write_text(json.dumps(manifest), encoding="utf8")

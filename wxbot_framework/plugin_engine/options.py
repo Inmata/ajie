@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 from copy import deepcopy
 
+from ..account import validate_account
 from ..messaging.text import validate_target
 
 
@@ -17,6 +18,12 @@ _COMMON = {
                       "description": "留空时不限制会话，填写后不接收私聊。", "default": []},
     "exclude_rooms": {"type": "array", "title": "排除这些群", "items": {"type": "string"},
                       "description": "排除名单优先。", "default": []},
+}
+_SENDERS = {
+    "sender_scope": {"type": "string", "title": "可用成员", "enum": ["全部成员", "仅维护者", "指定成员"],
+                     "default": "全部成员", "description": "先匹配适用群聊，再按发消息的微信账号筛选。"},
+    "sender_ids": {"type": "array", "items": {"type": "string"}, "title": "成员微信 ID", "default": [],
+                   "description": "同一名单适用于上面选中的所有群。输入微信 ID，不能用昵称。"},
 }
 _ORDER = {"at_most": "不能大于", "less_than": "必须小于"}
 
@@ -75,7 +82,7 @@ def read_options(manifest):
     if not isinstance(options, dict):
         raise ValueError("plugin.json 的 options 应为对象")
     for key, field in options.items():
-        if not key or key in _COMMON or key == "room_overrides":
+        if not key or key in _COMMON or key in _SENDERS or key == "room_overrides":
             raise ValueError(f"plugin.json 的 options 参数名不可用：{key!r}")
         _declaration(f"options.{key}", field)
         if "per_room" in field and (type(field["per_room"]) is not bool or field["type"] not in ("integer", "number")):
@@ -91,6 +98,9 @@ def read_options(manifest):
 
 def option_schema(spec):
     fields = deepcopy({**_COMMON, **spec.options})
+    # 共享服务、定时器和多人游戏还会收到别的入口发来的任务，不能承诺只按指令发送人过滤。
+    if spec.api == "v1" and (spec.commands or spec.admin_commands) and not spec.provides:
+        fields.update(deepcopy(_SENDERS))
     fields["enabled"]["default"] = spec.default_enabled
     return fields
 
@@ -126,7 +136,14 @@ def validate_options(spec, options):
         raise ValueError(f"{path} 应为对象")
     values = deepcopy(options)
     overrides = values.pop("room_overrides", {})
-    _fill(path, option_schema(spec), values, strict=spec.declares_options)
+    fields = option_schema(spec)
+    if "sender_scope" not in fields and _SENDERS.keys() & values.keys():
+        raise ValueError("此插件不能按指令发送人限制成员")
+    _fill(path, fields, values, strict=spec.declares_options)
+    if values.get("sender_scope") == "指定成员" and not values["sender_ids"]:
+        raise ValueError("请至少指定一位可用成员")
+    for sender in values.get("sender_ids", []):
+        validate_account(sender)
     _check_order(path, spec.options, values)
     if not isinstance(overrides, dict):
         raise ValueError(f"{path}.room_overrides 需要按群填写")

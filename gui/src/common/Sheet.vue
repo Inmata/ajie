@@ -11,6 +11,7 @@ const element = ref<HTMLDialogElement>()
 const heading = useId()
 let depth: number
 onMounted(() => {
+  if (notice.value && !notice.value.error) notice.value = undefined
   depth = ++modalCount.value
   element.value!.showModal()
 })

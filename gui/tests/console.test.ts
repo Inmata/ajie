@@ -333,6 +333,35 @@ it('停用中展示收尾状态，完成前不允许再启用或修改群聊', a
   expect(element<HTMLSelectElement>('dialog #scope').disabled).toBe(true)
 })
 
+it('指令插件按发言人限制，名单可从已启用群的本机档案勾选', async () => {
+  state.plugins[0]!.fields.push(
+    {key: 'sender_scope', type: 'select', label: '可用成员', options: ['全部成员', '仅维护者', '指定成员'], default: '全部成员', apply: 'reload'},
+    {key: 'sender_ids', type: 'list', label: '成员微信 ID', default: [], apply: 'reload'},
+  )
+  respond = data => data.action === 'people' ? {items: [
+    {name: '测试成员', id: 10, wxid: 'wxid_example_test'},
+    {name: '未绑定', id: 11, wxid: ''},
+  ]} : {}
+  await mount()
+  await click('插件中心')
+  element('.plugin-link').click()
+  await settle()
+  await click('适用群聊')
+  await enter('[name="sender_scope"]', '仅维护者')
+  expect(page()).toContain('尚未设置维护者')
+  await enter('[name="sender_scope"]', '指定成员')
+  expect(button('保存修改').disabled).toBe(true)
+  expect(calls('people')).toHaveLength(0)
+  await enter('#picker-room', roomId)
+  expect(calls('people')[0]?.room).toBe(roomId)
+  expect(document.querySelectorAll('.bound-people input')).toHaveLength(1)
+  element('.bound-people input').click()
+  await settle()
+  expect(element<HTMLTextAreaElement>('[name="sender_ids"]').value).toBe('wxid_example_test')
+  await click('保存修改')
+  expect(calls('plugin')[0]?.settings).toEqual({sender_scope: '指定成员', sender_ids: ['wxid_example_test']})
+})
+
 it('插件详情合并群选择与动态字段，只提交本次变更项', async () => {
   await mount()
   await click('插件中心')
@@ -353,6 +382,11 @@ it('插件详情合并群选择与动态字段，只提交本次变更项', asyn
     settings: {count: 4, aliases: ['甲', '乙'], rules: {one: true}},
     include_rooms: [], exclude_rooms: [otherId],
   })
+  expect(page()).toContain('插件设置已保存')
+  await click('完成', 'dialog')
+  element('.plugin-link').click()
+  await settle()
+  expect(element('dialog').textContent).not.toContain('插件设置已保存')
 })
 
 async function openRouting(enabled = false, rooms: string[] = []) {

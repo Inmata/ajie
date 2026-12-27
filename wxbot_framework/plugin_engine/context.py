@@ -52,6 +52,8 @@ class PluginContext:
         self._resources = ExitStack()
         self._include_rooms = frozenset(options.get("include_rooms", ()))
         self._exclude_rooms = frozenset(options.get("exclude_rooms", ()))
+        self._sender_scope = options.get("sender_scope", "全部成员")
+        self._sender_ids = frozenset(options.get("sender_ids", ()))
 
     @property
     def data_dir(self):
@@ -68,6 +70,13 @@ class PluginContext:
 
     def allows_room(self, room):
         return room not in self._exclude_rooms and (not self._include_rooms or room in self._include_rooms)
+
+    def allows_sender(self, sender):
+        if self._sender_scope == "仅维护者":
+            return self._members is not None and self._members.is_admin(sender)
+        if self._sender_scope == "指定成员":
+            return sender in self._sender_ids
+        return True
 
     def config_for(self, room):
         """仅给适用群叠加单独设置。未覆盖的字段随全局配置更新。"""
@@ -93,10 +102,10 @@ class PluginContext:
             return nullcontext(None)
         return self._borrow_service(feature, room_id)
 
-    def active_commands(self, room):
+    def active_commands(self, room, sender=None):
         """本群已加载的公开命令与维护命令。独立回放没有插件目录时返回 None。"""
         if self._active_commands:
-            public, admin, _ = self._active_commands(room)
+            public, admin, _ = self._active_commands(room, sender)
             return frozenset(public), frozenset(admin)
         return None
 

@@ -146,6 +146,29 @@ def room_options_check(page, app, picture):
     print("分群参数数字覆盖、跨群草稿与停用限制、清空恢复全局继承通过")
 
 
+def member_scope_check(page, app, picture):
+    page.get_by_text("群聊总结", exact=True).first.click()
+    detail = page.get_by_role("dialog")
+    button(detail, "适用群聊").click()
+    detail.get_by_label("可用成员", exact=True).select_option(label="指定成员")
+    expect(button(detail, "保存修改")).to_be_disabled()
+    detail.get_by_label("从本机群档案选人").select_option(ROOM)
+    user = detail.locator(".bound-people label", has_text="小岚").get_by_role("checkbox")
+    user.check()
+    expect(detail.get_by_label("成员微信 ID", exact=True)).to_have_value("wxid_example_lan")
+    page.set_viewport_size(PHONE)
+    user.scroll_into_view_if_needed()
+    expect(detail.locator(".notice")).to_have_count(0)
+    picture("plugin-members")
+    button(detail, "保存修改").click()
+    expect(button(detail, "完成")).to_be_visible()
+    settings = app.store.load()["plugins"]["chat_summary"]
+    assert (settings["sender_scope"], settings["sender_ids"]) == ("指定成员", ["wxid_example_lan"])
+    button(detail, "完成").click()
+    page.set_viewport_size(DESKTOP)
+    print("成员选择、名单写入和小屏显示通过")
+
+
 def draft_check(page, app, receiver, picture):
     def start():
         button(page, "运行概览").click()
@@ -413,6 +436,7 @@ def check(label="screens", review=None, photo=None):
                         preset_check(page, app, picture)
                     elif name == "plugins":
                         room_options_check(page, app, picture)
+                        member_scope_check(page, app, picture)
                 draft_check(page, app, receiver, picture)
                 if review:
                     page.get_by_text("匿名评审", exact=True).first.click()

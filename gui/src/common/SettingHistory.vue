@@ -12,6 +12,7 @@ const {result, busy, error, load} = useResult<SettingRecord[]>()
 const query = ref('')
 const labels: Record<string, string> = {
   groups: '群聊设置', persona_presets: '人格预设', enabled: '启用状态',
+  sender_scope: '可用成员', sender_ids: '成员名单',
   include_rooms: '限定群聊', exclude_rooms: '排除群聊', room_overrides: '分群参数',
 }
 

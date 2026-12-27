@@ -87,7 +87,7 @@ seed segment sensevoice_int8 sent silk sound system_failed text_tail tool unsupp
 warmup worker worker_failed original standard thumbnail free absent wrong_room old await_input member_busy
 started returned failed ready queued available created cancelled error pending unknown
 other ended missing closed dropped invalid skipped stopped active enqueued exhausted
-inactive unconsumed full queue_full ok returned false true accepted expired
+inactive sender_excluded unconsumed full queue_full ok returned false true accepted expired
 cold_plugins conflict connect connected disconnect framework_ready history_deleted
 history_failed history_inserted history_not_inserted learn_notified linked
 maintenance_group maintenance_private no_plugin_dispatch not_allowed not_observable

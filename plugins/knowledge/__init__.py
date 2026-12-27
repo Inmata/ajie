@@ -70,7 +70,7 @@ class Plugin(WithHistory):
             return
         if command.startswith("/") and not message.is_self:
             suggestion = suggest_command(command, is_admin=self.members.is_admin(message.sender_id),
-                                         active=ctx.active_commands(message.chat_id))
+                                         active=ctx.active_commands(message.chat_id, message.sender_id))
             if suggestion:
                 facts = {"未识别的命令": command, "可尝试的准确命令": suggestion,
                          "需保留原描述和原引用": suggestion != "/help"}

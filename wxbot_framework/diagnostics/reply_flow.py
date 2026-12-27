@@ -39,6 +39,7 @@ _TITLES = {
     "status.candidate": "拟定状态说明", "status.review": "复核状态说明", "status.discard": "放弃状态说明",
 }
 _WORDS = {
+    "sender_excluded": "发言人不在插件可用范围内",
     "speaker_label": "候选答复带有内部发言编号", "fabrication_claim": "缺少指责他人编造的依据",
     **LABELS, "plugins": "分发到插件", "cold_plugins": "分发到冷处理插件", "maintenance_group": "维护群处理",
     "no_plugin_dispatch": "未分发给插件", "history_inserted": "已记入历史", "history_failed": "历史写入失败",
@@ -105,7 +106,7 @@ _CANCEL = CANCELLED | {"snapshot", "new_input", "withdrawn", "requested_cancel",
 _FAIL = FAILED | {"failed", "error", "full", "queue_full", "interrupted", "shutdown", "queue_stopped",
                   "queue_expired", "expired_at_accept", "call_budget", "judge_error", "invalid_result",
                   "invalid", "no_answer", "no_result", "no_material", "empty", "history_failed", "connection"}
-_SKIP = {"silent", "duplicate", "claimed", "requested_silence", "inactive", "skipped", "not_projected",
+_SKIP = {"sender_excluded", "silent", "duplicate", "claimed", "requested_silence", "inactive", "skipped", "not_projected",
          "no_plugin_dispatch", "no_calls", "interval", "rejected", "disabled", "discarded"}
 _WAIT = {"enqueued", "queued", "pending", "confirmation_pending", "unconfirmed", "sending", "waiting"}
 _UNCERTAIN = {"unknown", "submit_unknown", "unverified", "delivery_unknown", "unavailable"}

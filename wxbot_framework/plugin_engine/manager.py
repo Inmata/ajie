@@ -98,12 +98,12 @@ class PluginManager:
         with self._lock:
             return self.has_feature("chat.cold", room=room) and self.has_feature("chat.mention", room=room)
 
-    def active_commands(self, room):
+    def active_commands(self, room, sender=None):
         """仅取当前已加载的清单。重载失败时，可用命令仍属于旧实例。"""
         with self._lock:
             rows = (dict(active=True, provides=r.spec.provides, commands=r.spec.commands,
                          admin_commands=r.spec.admin_commands) for r in self.records.values()
-                    if r.accepting and r.context.allows_room(room))
+                    if r.accepting and r.context.allows_room(room) and r.context.allows_sender(sender))
             return command_catalog(rows, room)
 
     def discover(self):

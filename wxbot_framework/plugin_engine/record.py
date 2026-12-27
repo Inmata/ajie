@@ -49,6 +49,9 @@ class PluginRecord:
             return
         root = getattr(message, "trace_ref", None)
         scope = getattr(message, "trace_scope", None) if root else None
+        if isinstance(self.context, PluginContext) and not self.context.allows_sender(message.sender_id):
+            self._trace("plugin.queue", root, scope, "sender_excluded")
+            return
         if not self.accepting:
             self._trace("plugin.queue", root, scope, "inactive")
             return
