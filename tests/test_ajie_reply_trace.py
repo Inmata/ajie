@@ -280,6 +280,29 @@ class ReplyTraceTest(TestCase):
         self.assertEqual(state["metrics"]["notice"], "")
         self.assertEqual([task["id"] for task in state["tasks"]], [self.root])
 
+    def test_overview_denies_revoked_snapshot_even_after_writer_exits(self):
+        from wxbot_framework.diagnostics import dashboard
+
+        self.start(capture=False)
+        self.host.receiver.receive(fixture.PRIVATE, sequence=56)
+        self.assertTrue(self.host.receiver.sent.wait(5))
+        self.assertTrue(diag._session.sync())
+        self.assertTrue(self.host.m.state()["tasks"])
+        summarize = dashboard.summary_rows
+
+        def withdraw(records, rooms, names):
+            rows = summarize(records, rooms, names)
+            self.assertIn(self.scope, rooms)
+            diag.revoke(self.scope)
+            diag.uninstall(timeout=5)
+            self.assertNotIn(self.folder, dashboard.LIVE)
+            return rows
+
+        with patch.object(dashboard, "summary_rows", withdraw):
+            state = self.host.m.state()
+        self.assertTrue(state["metrics"]["notice"])
+        self.assertEqual(state["tasks"], [])
+
     def test_cross_day_pages_and_direct_open_outside_the_dashboard(self):
         self.start()
         roots = []
