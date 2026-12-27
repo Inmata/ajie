@@ -196,25 +196,27 @@ def operate(runtime, action, body):
                 if name == "mention_chat" and isinstance(settings.get("tools"), dict) and "enabled" in settings["tools"]:
                     raise ValueError("请从工具判断阈值中删除 enabled，在插件中心分别开关联网搜索和识图。")
                 changes = {**settings, **{key: body[key] for key in ("include_rooms", "exclude_rooms") if key in body}}
-                spec = manager.discover().get(name)
-                if spec is None:
-                    raise ValueError("找不到要设置的插件")
-                previous = data["plugins"].get(name, {})
-                if "room_overrides" in body:
-                    scope = _scope(set(data["groups"]), {**previous, **changes})
-                    changes["room_overrides"] = _room_overrides(spec, previous, body["room_overrides"], scope)
-                options = validate_options(spec, {**previous, **changes})
-                if name == "mention_chat":
-                    rooms = _scope(set(data["groups"]), options)
-                    added = set(options["contextual_rooms"]).difference(previous.get("contextual_rooms", []))
-                    if not added <= rooms:
-                        raise ValueError("上下文判断只能新增已启用且在「适用群聊」内的群")
-                    issue = _contextual_issue(options, rooms)
-                    if issue:
-                        raise ValueError(issue)
-                    if options["contextual_routing"] and not options["contextual_model"].strip():
-                        raise ValueError("开启上下文判断时请填写判断模型")
-                result = manager.configure(name, changes)
+                with manager._changes:
+                    specs = manager.discover()
+                    spec = specs.get(name)
+                    if spec is None:
+                        raise ValueError("找不到要设置的插件")
+                    previous = data["plugins"].get(name, {})
+                    if "room_overrides" in body:
+                        scope = _scope(set(data["groups"]), {**previous, **changes})
+                        changes["room_overrides"] = _room_overrides(spec, previous, body["room_overrides"], scope)
+                    options = validate_options(spec, {**previous, **changes})
+                    if name == "mention_chat":
+                        rooms = _scope(set(data["groups"]), options)
+                        added = set(options["contextual_rooms"]).difference(previous.get("contextual_rooms", []))
+                        if not added <= rooms:
+                            raise ValueError("上下文判断只能新增已启用且在「适用群聊」内的群")
+                        issue = _contextual_issue(options, rooms)
+                        if issue:
+                            raise ValueError(issue)
+                        if options["contextual_routing"] and not options["contextual_model"].strip():
+                            raise ValueError("开启上下文判断时请填写判断模型")
+                    result = manager.configure(name, changes, specs=specs)
             else:
                 raise ValueError("无法识别插件操作")
             message = {"enable": "已启用" if runtime.running else "已启用，启动时加载",

@@ -380,13 +380,14 @@ class PluginManager:
                         row.update(ok=False, state="failed", error=detail)
         return results
 
-    def _change(self, name, *, changes=None, enabled=None, raise_error=False):
+    def _change(self, name, *, changes=None, enabled=None, raise_error=False, specs=None):
         with self._changes:
             original = self.records.copy()
             spec = None
             try:
                 validate_name(name)
-                specs = self.discover()
+                if specs is None:
+                    specs = self.discover()
                 spec = specs.get(name)
                 with self.store._write_lock if changes is not None else nullcontext():
                     self.config = self.store.load()
@@ -410,17 +411,18 @@ class PluginManager:
     def disable(self, name, *, persist=True):
         return self._change(name, changes={"enabled": False} if persist else None, enabled=False)
 
-    def configure(self, name, changes):
+    def configure(self, name, changes, *, specs=None):
         if not isinstance(changes, dict):
             raise ValueError("插件参数应为对象")
-        return self._change(name, changes=changes)
+        return self._change(name, changes=changes, specs=specs)
 
-    def reload(self, name=None):
+    def reload(self, name=None, *, specs=None):
         if name is not None:
-            return [self._change(name)]
+            return [self._change(name, specs=specs)]
         with self._changes:
             original = self.records.copy()
-            specs = self.discover()
+            if specs is None:
+                specs = self.discover()
             try:
                 self.config = self.store.load()
             except (ValueError, OSError) as error:
@@ -540,9 +542,10 @@ class PluginManager:
                     counts[name] = record.counts()
             return (states, self.load_errors), counts
 
-    def status(self):
+    def status(self, *, specs=None):
         with self._changes:
-            specs = self.discover()
+            if specs is None:
+                specs = self.discover()
             rows = []
             errors = self.load_errors
             participants = self._participants(specs)

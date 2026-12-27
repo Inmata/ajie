@@ -97,14 +97,14 @@ def read_manifest(directory):
     }
 
 
-def spec_for(directory, root, *, source="official"):
+def spec_for(directory, resolved_root, *, source="official"):
     """把插件目录解析为 ``PluginSpec``；目录名即插件名。"""
-    directory, root = Path(directory), Path(root)
     name = validate_name(directory.name)
     path = directory / "__init__.py"
     if not path.is_file():
         raise ValueError("插件目录缺少 __init__.py")
-    if directory.resolve().parent != root.resolve() or path.resolve().parent != directory.resolve():
+    resolved = directory.resolve()
+    if resolved.parent != resolved_root or path.resolve().parent != resolved:
         raise ValueError("插件源文件必须位于插件目录内")
     if source == "local" and not (directory / "plugin.json").is_file():
         raise ValueError("本地插件缺少 plugin.json")

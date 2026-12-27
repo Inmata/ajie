@@ -231,6 +231,23 @@ class Plugin:
         finally:
             record.ready.set()
 
+    def test_next_plugin_save_sees_changed_manifest_and_keeps_last_valid_settings(self):
+        folder = self.temp / "limits"
+        folder.mkdir()
+        (folder / "__init__.py").write_text("class Plugin: pass\n", encoding="utf8")
+        option = {"type": "integer", "maximum": 3, "default": 1}
+        manifest = {"name": "limits", "options": {"size": option}}
+        (folder / "plugin.json").write_text(json.dumps(manifest), encoding="utf8")
+        self.api({"action": "install", "path": str(folder), "trusted": True})
+        self.start()
+        self.plugin("limits", "save", settings={"size": 2})
+        installed = self.m.runtime.plugins.local_directory / "limits" / "plugin.json"
+        option["maximum"] = 2
+        installed.write_text(json.dumps(manifest), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "不能大于 2"):
+            self.plugin("limits", "save", settings={"size": 3})
+        self.assertEqual(self.m.store.load()["plugins"]["limits"]["size"], 2)
+
     def test_model_change_restarts_learning_only_once(self):
         self.plugin("memory_learning", "enable")
         self.start()
