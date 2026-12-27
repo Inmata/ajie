@@ -453,6 +453,13 @@ class SearchContracts(TestCase):
         self.assertEqual(self.received("progress"), [])
         self.answer(excludes=("查到", "已联网"))
 
+    def test_short_no_web_instruction_blocks_tools_even_if_planner_requests_them(self):
+        self.public_turn("查最新公开消息", "未获得本轮授权")
+        self.say("不联网，随便聊聊")
+        self.assertEqual(self.web.queries, [])
+        self.assertEqual(self.received("progress"), [])
+        self.answer(excludes=("查到", "已联网"))
+
     def test_public_egress_does_not_leak_group_only_context_or_private_identifier(self):
         self.seed(PRIVATE_NICK + "：“" + PRIVATE_TOKEN + "，说好只留群里”。")
         self.public_turn("查 nanobanana3 公开能力 " + PRIVATE_NICK + " " + PRIVATE_TOKEN,
