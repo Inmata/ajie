@@ -48,7 +48,8 @@ def deep_lookup(query, route):
 
 def reply_seconds(query):
     lookup_hints = ("联网", "核实", "查证", "搜一下", "https://", "http://")
-    return 120 if wants_detail(query) or any(word in query for word in lookup_hints) else 90
+    # 普通艾特从接收起计。默认一次写作最多 75 秒，余下 15 秒可重写，最后 10 秒留给核对和发送。
+    return 120 if wants_detail(query) or any(word in query for word in lookup_hints) else 100
 
 
 def _tool_followup(cache, key, received_at, window):

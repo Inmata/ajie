@@ -147,6 +147,41 @@ class NoticeEvalTests(unittest.TestCase):
         self.assertEqual(status["text"], turn.answer)
         self.assertEqual(len(select(out, "receipt", verified=True)), 2)
 
+    def test_slow_writer_leaves_time_for_one_real_retry_without_counting_status_as_an_answer(self):
+        from io import BytesIO
+        from unittest.mock import patch
+
+        from ajie.fields import FIELDS
+        from wxbot_framework.integrations.llm import LLMClient
+        from wxbot_framework.integrations.reply_budget import CURRENT
+
+        turn = CASES["short-chat"][0]
+        client = LLMClient({"api_key": "fixture", "base_url": "http://127.0.0.1",
+                            "chat_timeout_seconds": FIELDS["llm.chat_timeout_seconds"]["default"]})
+        self.session.model.complete_text = client.complete_text
+        waits = []
+
+        def respond(request, timeout):
+            budget = CURRENT.get()
+            waits.append(timeout)
+            # 推进这条艾特的时钟，首轮耗尽单次上限，下一轮需要 11 秒。
+            before = budget._clock
+            needed = timeout if len(waits) == 1 else 11
+            budget._clock = lambda: before() + min(needed, timeout)
+            if needed >= timeout:
+                raise TimeoutError
+            return BytesIO(json.dumps({"choices": [{"message": {"content": turn.answer}}]}).encode())
+
+        with patch("wxbot_framework.integrations.llm.urlopen", respond):
+            out = self.session.run(turn)
+        self.assertEqual(len(waits), 2)
+        self.assertEqual(waits[0], 75)
+        self.assertGreater(waits[1], 11)
+        self.assertLessEqual(waits[1], 15)
+        self.assertEqual([event["text"] for event in select(out, "answer")], [turn.answer])
+        self.assertEqual(out["delivery"]["status_count"], 0)
+        self.assertEqual(len(select(out, "receipt", verified=True)), 1)
+
     def test_writer_timeout_and_followup_report_one_known_outcome_without_searching_again(self):
         failed, followup = self.run_case("writer-timeout")
         self.assertEqual(len(select(failed, "failure", stage="writer", status="timeout")), 2)

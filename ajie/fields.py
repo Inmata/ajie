@@ -37,7 +37,7 @@ field("模型", "llm.api_key", "接口密钥", "", kind="secret", apply="reload"
 field("模型", "llm.model", "主模型", "agy-tui/gemini-helium", apply="reload")
 field("模型", "llm.timeout_seconds", "请求超时（秒）", 20, apply="reload", low=1, high=60, decimal=True)
 field("模型", "llm.chat_timeout_seconds", "对话超时（秒）", 75, apply="reload", low=1, high=180, decimal=True,
-      help="普通对话每次等模型回复的上限。调长可等到网关重试的结果，也会延后超时提示。整轮剩余时间仍有限制。")
+      help="每次等模型的上限。普通艾特从接收起共 100 秒，最后 10 秒留给核对和发送。首次等待越长，留给重试的时间越少。")
 for key, label, default, low, high in (
         ("max_tokens", "基础回复上限（令牌）", 512, 128, 4096),
         ("chat_max_tokens", "聊天回复上限（令牌）", 1024, 128, 4096),
