@@ -471,24 +471,40 @@ class ManagementTest(unittest.TestCase):
             self.assertTrue(state["last_success"])
 
     def test_background_feature_reload_honors_empty_filtered_rooms(self):
+        from support import wait_for
+
         self.configure(history=True)
         self.start()
         def plugin(name,op,**args):
             return self.api(dict(action="plugin",name=name,op=op,**args))
         app = self.m.runtime.app
         self.save({"memory.enabled":True})
-        self.assertTrue(app.memory_worker.thread.is_alive())
-        plugin("memory_learning","save",exclude_rooms=[ROOM])
+        first = app.memory_worker
+        self.assertTrue(first.thread.is_alive())
+        wait_for(lambda: not app.plugins.records["memory_learning"].busy())
+        plugin("memory_learning", "save", exclude_rooms=[ROOM])
         self.assertIsNone(app.memory_worker)
-        plugin("memory_learning","save",exclude_rooms=[])
-        self.assertEqual(app.memory_worker.enabled_rooms,{ROOM})
-        plugin("memory_learning","disable")
-        self.assertIsNone(app.memory_worker)
-        self.assertFalse(self.m.store.load()["memory"]["enabled"])
-        plugin("scheduled_chat","enable")
-        self.assertIsNotNone(app.hourly_scheduler)
-        self.save({"hourly_chat.enabled":False})
-        self.assertIsNone(app.hourly_scheduler)
+        self.assertFalse(first.thread.is_alive())
+        plugin("memory_learning", "save", exclude_rooms=[])
+        worker = app.memory_worker
+        self.assertEqual(worker.enabled_rooms, {ROOM})
+        with app.plugins.borrow_service("memory.learning", ROOM) as service:
+            self.assertIs(service.worker, worker)
+            result = plugin("memory_learning", "disable")
+            self.assertEqual(result["plugin"]["state"], "draining")
+            self.assertFalse(app.plugins.has_feature("memory.learning", room=ROOM))
+            self.assertFalse(self.m.store.load()["memory"]["enabled"])
+            self.assertTrue(worker.thread.is_alive())
+        wait_for(lambda: app.memory_worker is None)
+        self.assertFalse(worker.thread.is_alive())
+
+        plugin("scheduled_chat", "enable")
+        scheduler = app.hourly_scheduler
+        self.assertTrue(scheduler.thread.is_alive())
+        self.save({"hourly_chat.enabled": False})
+        self.assertFalse(app.plugins.has_feature("timers.hourly", room=ROOM))
+        wait_for(lambda: app.hourly_scheduler is None)
+        self.assertFalse(scheduler.thread.is_alive())
         self.assertTrue(self.receiver.connected.is_set())
         self.assertEqual(self.target.inputs,[])
 
