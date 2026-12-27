@@ -1,6 +1,7 @@
 """按当前账号的有效诊断授权汇总，界面只接收固定词表和数字。"""
 from __future__ import annotations
 
+from collections import deque
 from contextlib import contextmanager
 from datetime import datetime
 from hmac import compare_digest
@@ -165,11 +166,16 @@ def allowed_events(directory, path, config, start, end):
                 "SELECT coverage_unknown, pruned, gaps FROM runs WHERE started_ns<=? AND updated_ns>=?",
                 (end, start)))
         marks = ",".join("?" * len(SUMMARY_EVENTS))
-        records = db.execute(f"""SELECT occurred_ns,monotonic_ns,root,kind,scope,fields,subject,parent,run,event_id FROM events
+        scopes = ",".join("?" for _ in rooms)
+        records = deque(db.execute(f"""SELECT occurred_ns,monotonic_ns,root,kind,scope,fields,subject,parent,run,event_id
+                FROM events INDEXED BY e_time
                 WHERE occurred_ns BETWEEN ? AND ? AND expires_ns>? AND kind IN ({marks})
-                AND scope NOT IN (SELECT scope FROM retired) ORDER BY occurred_ns,position""",
-                             (start, end, end, *SUMMARY_EVENTS))
-        return summary_rows(records, rooms, names), incomplete
+                AND scope IN ({scopes}) AND scope NOT IN (SELECT scope FROM retired)
+                ORDER BY occurred_ns,position""", (start, end, end, *SUMMARY_EVENTS, *rooms)))
+        # 读完授权快照就释放 SQLite 读锁。解析和配对完成后仍在授权上下文内核对撤销。
+        db.commit()
+        rows = (records.popleft() for _ in range(len(records)))
+        return summary_rows(rows, rooms, names), incomplete
 
 
 def _windows(now):

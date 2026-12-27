@@ -33,14 +33,22 @@ def _recent(db, rooms, names, data, zone, before, window, first_requests):
     now = time.time_ns()
     scopes = ",".join("?" * len(rooms))
     kinds = ",".join("?" * len(SUMMARY_EVENTS))
-    roots = db.execute(f"""SELECT root,min(position) AS first FROM events
-                     WHERE expires_ns>? AND scope IN ({scopes}) AND kind IN ({kinds})
-                     AND scope NOT IN (SELECT scope FROM retired)
-                     AND (kind!='ingress.received' OR (json_extract(fields,'$.mentioned')=1
-                          AND coalesce(json_extract(fields,'$.is_self'),0)=0))
-                     GROUP BY root HAVING min(position)<? AND min(occurred_ns)>=? AND min(occurred_ns)<?
-                     ORDER BY first DESC LIMIT ?""",
-                       (now, *rooms, *SUMMARY_EVENTS, before, *window, PAGE + 1)).fetchall()
+    visible = f"""expires_ns>? AND scope IN ({scopes}) AND kind IN ({kinds})
+                  AND scope NOT IN (SELECT scope FROM retired)
+                  AND (kind!='ingress.received' OR (json_extract(fields,'$.mentioned')=1
+                       AND coalesce(json_extract(fields,'$.is_self'),0)=0))"""
+    filters = (now, *rooms, *SUMMARY_EVENTS)
+    if window:
+        roots = db.execute(f"""SELECT root,min(position) AS first FROM events WHERE {visible}
+                         GROUP BY root HAVING first<? AND min(occurred_ns)>=? AND min(occurred_ns)<?
+                         ORDER BY first DESC LIMIT ?""", (*filters, before, *window, PAGE + 1)).fetchall()
+    else:
+        # 从游标向前找够一页。只认每条回复首个可见事件，长回复的后续分段不会占据前页。
+        roots = db.execute(f"""SELECT root,position FROM events AS e NOT INDEXED
+                         WHERE position<? AND {visible}
+                         AND NOT EXISTS (SELECT 1 FROM events INDEXED BY e_root
+                                         WHERE root=e.root AND position<e.position AND {visible})
+                         ORDER BY position DESC LIMIT ?""", (before, *filters, *filters, PAGE + 1)).fetchall()
     if not roots:
         return [], None
     selected = [root for root, _ in roots[:PAGE]]
@@ -60,7 +68,7 @@ def _catalog(db, directory, rooms, names, data, zone, body):
     room = body.get("room")
     if room:
         rooms = {scope: name for scope, name in rooms.items() if name == room}
-    window = (0, 2**63 - 1)
+    window = None
     if body.get("day"):
         try:
             selected = date.fromisoformat(body["day"])
@@ -72,7 +80,8 @@ def _catalog(db, directory, rooms, names, data, zone, body):
             raise ValueError("请选择可用的追踪日期") from None
     reveal = body.get("reveal") is True and data["logs"].get("capture_scene", False)
     if body.get("saved") is True:
-        tasks, cursor = trace_cases.saved_page(directory, rooms, before, PAGE, window, reveal, zone)
+        tasks, cursor = trace_cases.saved_page(
+            directory, rooms, before, PAGE, window or (0, 2**63 - 1), reveal, zone)
     else:
         first_requests = {} if reveal else None
         tasks, cursor = _recent(db, rooms, names, data, zone, before, window, first_requests)

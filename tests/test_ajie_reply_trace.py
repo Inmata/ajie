@@ -263,6 +263,23 @@ class ReplyTraceTest(TestCase):
         self.host.save({"members.history_enabled": True})
         self.assertFalse(self.catalog(saved=True)["tasks"])
 
+    def test_overview_allows_trace_writer_while_summarizing_the_snapshot(self):
+        from contextlib import closing
+        from wxbot_framework.diagnostics import dashboard
+
+        self.recorded(capture=False)
+        summarize = dashboard.summary_rows
+
+        def while_summarizing(records, rooms, names):
+            with closing(sqlite3.connect(self.folder / DB, timeout=0)) as writer:
+                writer.execute("BEGIN EXCLUSIVE")
+            return summarize(records, rooms, names)
+
+        with patch.object(dashboard, "summary_rows", while_summarizing):
+            state = self.host.m.state()
+        self.assertEqual(state["metrics"]["notice"], "")
+        self.assertEqual([task["id"] for task in state["tasks"]], [self.root])
+
     def test_cross_day_pages_and_direct_open_outside_the_dashboard(self):
         self.start()
         roots = []
@@ -271,6 +288,8 @@ class ReplyTraceTest(TestCase):
             roots.append(root)
             self.assertTrue(diag.emit("ingress.received", root=root, scope=self.scope, mentioned=True, is_self=False))
             self.assertTrue(diag.emit("front.exit", root=root, scope=self.scope, reason="cancelled"))
+        # 最老任务后来又记了一次停止。目录仍按首次可见事件排序。
+        self.assertTrue(diag.emit("front.exit", root=roots[0], scope=self.scope, reason="cancelled"))
         self.api({"action": "stop"})
         with sqlite3.connect(self.folder / DB) as db:
             db.execute("UPDATE events SET occurred_ns=occurred_ns-? WHERE root=?", (2 * 86400 * 10**9, roots[0]))
