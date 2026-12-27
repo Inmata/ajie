@@ -128,6 +128,8 @@ class SettingsContracts(unittest.TestCase):
         wait_for(lambda: not record.busy(), seconds=5)
         self.assertEqual(self.row("mention_chat")["model_requests"], len(self.target.inputs))
         self.assertNotEqual(record.context.jev.model, "local/quote-judge")
+        self.plugin("mention_chat", "reload")
+        self.assertEqual(self.row("mention_chat")["model_requests"], 0)
 
     def test_empty_existing_selection_has_an_actionable_status_and_can_be_turned_off(self):
         data = self.m.store.load()

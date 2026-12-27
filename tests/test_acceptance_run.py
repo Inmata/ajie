@@ -53,6 +53,11 @@ class AcceptanceRunTest(unittest.TestCase):
         self.assertTrue(pinned.verified(call))
         self.assertFalse(pinned.verified(changed))
         self.assertFalse(route_audit(dict(baseline=[call], candidate=[changed]), HELIUM_LOW)["valid"])
+        unknown = dict(call, tier_served=None)
+        for value in ("", None):
+            other = dict(call, tier_served=value)
+            self.assertFalse(route_audit(dict(baseline=[call], candidate=[other]), HELIUM_LOW)["valid"])
+            self.assertTrue(route_audit(dict(baseline=[unknown], candidate=[other]), HELIUM_LOW)["valid"])
 
     def test_one_command_runs_both_versions_and_separates_case_cohorts(self):
         with TemporaryDirectory() as directory:
