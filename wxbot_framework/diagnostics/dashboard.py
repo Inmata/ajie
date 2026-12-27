@@ -66,6 +66,9 @@ CANCELLED = {"cancelled", "operator_cancelled", "snapshot_expired", "superseded"
 SUMMARY_EVENTS = (*FIRST_EVENTS, "model.attempt", "front.stop",
                   "reply.accept", "reply.closed", "reply.cancel", "image.start", "image.error",
                   "image.worker_end", "writer.failed", "background.hourly", "background.proactive")
+# 队列拒绝补充已有回复任务，普通群消息的插件分发不单独生成任务。
+SUMMARY_FILTER = f"""(kind IN ({','.join('?' * len(SUMMARY_EVENTS))}) OR
+                     (kind='plugin.queue' AND json_extract(fields, '$.status')='queue_full'))"""
 EVENT_FACTS = CODE_FIELDS | set(TOKENS) | {"usage_reported", "attempt", "ordinal", "count", "returned", "cached"}
 
 
@@ -165,11 +168,10 @@ def allowed_events(directory, path, config, start, end):
             for uncertain, pruned, gaps in db.execute(
                 "SELECT coverage_unknown, pruned, gaps FROM runs WHERE started_ns<=? AND updated_ns>=?",
                 (end, start)))
-        marks = ",".join("?" * len(SUMMARY_EVENTS))
         scopes = ",".join("?" for _ in rooms)
         records = deque(db.execute(f"""SELECT occurred_ns,monotonic_ns,root,kind,scope,fields,subject,parent,run,event_id
                 FROM events INDEXED BY e_time
-                WHERE occurred_ns BETWEEN ? AND ? AND expires_ns>? AND kind IN ({marks})
+                WHERE occurred_ns BETWEEN ? AND ? AND expires_ns>? AND {SUMMARY_FILTER}
                 AND scope IN ({scopes}) AND scope NOT IN (SELECT scope FROM retired)
                 ORDER BY occurred_ns,position""", (start, end, end, *SUMMARY_EVENTS, *rooms)))
         # 读完授权快照就释放 SQLite 读锁。解析和配对完成后仍在授权上下文内核对撤销。
@@ -251,6 +253,12 @@ def summarize(rows, config, now, cancellable=()):
     tasks = {}
     for utc, mono, root, kind, room, f in rows:
         if kind == "ingress.received" and f.get("is_self"):
+            continue
+        if kind == "plugin.queue":
+            item = tasks.get(root)
+            if (f.get("plugin") == "mention_chat" and f.get("status") == "queue_full" and item
+                    and item.get("mentioned") and item["status"] in {"pending", "running"}):
+                item.update(status="failed", stage="艾特对话", issue="艾特对话 · 队列已满", last=utc)
             continue
         index = (utc // 1_000_000_000 - first_hour) // 3600
         bucket = trend[index] if 0 <= index < 24 else None

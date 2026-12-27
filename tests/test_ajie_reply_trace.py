@@ -573,6 +573,47 @@ class ReplyTraceTest(TestCase):
             self.assertEqual([s["sections"][0]["value"] for s in scene["items"]], ["首句", "第二句"])
             self.assertFalse(scene["partial"])
 
+    def test_full_mention_queue_reports_a_missed_request_across_all_views(self):
+        self.host.save({"system.plugin_queue_size": 1})
+        self.start(capture=False)
+        record = self.host.m.runtime.app.plugins.records["mention_chat"]
+        record.ready.clear()
+        try:
+            self.host.receiver.receive("@A姐\u2005第一条", sequence=1)
+            wait_for(lambda: record.queue.unfinished_tasks and record.queue.empty())
+            self.host.receiver.receive("@A姐\u2005第二条", sequence=2)
+            self.host.receiver.receive("@A姐\u2005第三条", sequence=3)
+            wait_for(lambda: record.dropped == 1)
+            self.assertTrue(diag._session.sync())
+            latest, waiting = self.host.m.state()["tasks"][:2]
+            self.root = latest["id"]
+            detail = self.act()
+            current = self.api({"action": "task", "id": self.root})
+            self.assertTrue(any(event["kind"] == "plugin.queue" and "队列已满" in event["message"]
+                                for event in current["events"]))
+            self.assertIn("队列已满", detail["flow"]["outcome"])
+            self.assertNotEqual(waiting["status"], "failed")
+            for task in (latest, current["task"], self.catalog()["tasks"][0], detail["task"]):
+                self.assertEqual(task["id"], self.root)
+                self.assertEqual(task["status"], "failed")
+                self.assertIn("队列已满", task["issue"])
+                self.assertIsNone(task["first_answer_ms"])
+        finally:
+            record.ready.set()
+
+    def test_unrelated_queue_failures_do_not_turn_ordinary_chat_into_missed_mentions(self):
+        self.start(capture=False)
+        root = diag.new_ref()
+        with diag.bound(root, scope=self.scope):
+            diag.emit("ingress.received", mentioned=True)
+            diag.emit("plugin.queue", plugin="stickers", status="queue_full")
+        with diag.bound(diag.new_ref(), scope=self.scope):
+            diag.emit("ingress.received", mentioned=False)
+            diag.emit("plugin.queue", plugin="mention_chat", status="queue_full")
+        self.api({"action": "stop"})
+        for tasks in (self.host.m.state()["tasks"], self.catalog()["tasks"]):
+            self.assertEqual([(t["id"], t["status"], t["issue"]) for t in tasks], [(root, "pending", None)])
+
     def test_list_overview_task_and_tracing_keep_missing_first_unknown(self):
         self.start()
         self.root = diag.new_ref()

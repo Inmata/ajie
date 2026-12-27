@@ -7,7 +7,7 @@ import time
 from zoneinfo import ZoneInfo
 
 from wxbot_framework.diagnostics.dashboard import (
-    DASHBOARD_BUDGET, STEPS, SUMMARY_EVENTS, access_notice, authorized_dashboard, page_notice, summarize, summary_rows,
+    DASHBOARD_BUDGET, STEPS, SUMMARY_EVENTS, SUMMARY_FILTER, access_notice, authorized_dashboard, page_notice, summarize, summary_rows,
 )
 from wxbot_framework.diagnostics.reader import DB, query
 from wxbot_framework.diagnostics.recorder import LIVE
@@ -54,7 +54,7 @@ def _recent(db, rooms, names, data, zone, before, window, first_requests):
     selected = [root for root, _ in roots[:PAGE]]
     marks = ",".join("?" * len(selected))
     records = db.execute(f"""SELECT occurred_ns,monotonic_ns,root,kind,scope,fields,subject,parent,run,event_id
-                           FROM events INDEXED BY e_root WHERE root IN ({marks}) AND kind IN ({kinds})
+                           FROM events INDEXED BY e_root WHERE root IN ({marks}) AND {SUMMARY_FILTER}
                            AND expires_ns>? ORDER BY position""", (*selected, *SUMMARY_EVENTS, now))
     _, tasks = summarize(summary_rows(records, rooms, names, first_requests), data, datetime.now(zone))
     order = {root: i for i, root in enumerate(selected)}
@@ -131,7 +131,8 @@ def _live(store, directory, data, room, scope, root, zone, names, reveal, fallba
             incomplete |= page["truncated"]
             break
     summary = ((r["occurred_ns"], r["monotonic_ns"], r["root"], r["kind"], r["scope"],
-                r["fields"], r["subject"], r["parent"], r["run"], r["event_id"]) for r in rows if r["kind"] in SUMMARY_EVENTS)
+                r["fields"], r["subject"], r["parent"], r["run"], r["event_id"]) for r in rows
+               if r["kind"] in SUMMARY_EVENTS or r["kind"] == "plugin.queue")
     _, tasks = summarize(summary_rows(summary, {scope: room}, names), data, datetime.now(zone))
     if not tasks:
         raise ValueError("这条记录没有可查看的回复任务")
