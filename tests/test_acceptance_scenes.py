@@ -42,9 +42,13 @@ class TestSyntheticScenes(unittest.TestCase):
             result = subprocess.run([sys.executable, "-B", "-X", "utf8", "-c", """
 from pathlib import Path
 import sys
+from unittest.mock import patch
 from tools.acceptance import replay, series
+from wxbot_framework.messaging.pacing import TextSendDelay
+
 d = Path(sys.argv[1])
-with series.fixture(d, require_previous=False) as (config, name):
+# 这组检查核对实际提示、分段和回执，打字等待另有独立计时回放。
+with series.fixture(d, require_previous=False) as (config, name), patch.object(TextSendDelay, "seconds_for", return_value=0):
     replay.main(["--source", ".", "--out", str(d / "replay"), "--manifest", str(d / "question.json"),
                  "--limit", sys.argv[3], "--batch-size", sys.argv[4], "--gateway-config", str(config)], offline_gateway=True, series=sys.argv[2]=="1")
 """, str(base), str(int(captured)), str(len(cases)), str(width)], cwd=Path(__file__).resolve().parents[1],
