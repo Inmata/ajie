@@ -375,6 +375,10 @@ class ManagementTest(unittest.TestCase):
         self.save({"members.history_enabled": True})
         self.save({"wechat.account": BOT})
         self.assertEqual(self.m.store.load()["wechat_account"], BOT)
+        self.save({}, groups=GROUPS)
+        self.save({}, groups=[dict(group, enabled=False) for group in GROUPS])
+        self.assertEqual(self.m.store.load()["groups"], {})
+        self.assertFalse(self.m.store.database.exists())
 
     def test_restore_without_source_and_migration_without_live_announcements(self):
         self.configure()

@@ -311,6 +311,8 @@ class Settings(ConfigStore):
             return retiring(directory, keep=set())
         clear_text = previous["logs"].get("capture_scene") and not updated["logs"].get("capture_scene")
         if previous["groups"].keys() - updated["groups"].keys():
+            if not self.database.is_file():
+                return retiring(directory, keep=set())
             with authorized_dashboard(directory, self.path, updated) as (_, rooms, _):
                 return retiring(directory, keep=set(rooms), clear_text=clear_text)
         return retiring(directory, clear_text=True) if clear_text else nullcontext()
