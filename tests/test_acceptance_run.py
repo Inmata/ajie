@@ -54,6 +54,8 @@ class AcceptanceRunTest(unittest.TestCase):
         self.assertFalse(pinned.verified(changed))
         self.assertFalse(route_audit(dict(baseline=[call], candidate=[changed]), HELIUM_LOW)["valid"])
         unknown = dict(call, tier_served=None)
+        different_request = dict(unknown, tier_sent="priority")
+        self.assertFalse(route_audit(dict(baseline=[unknown], candidate=[different_request]), HELIUM_LOW)["valid"])
         for value in ("", None):
             other = dict(call, tier_served=value)
             self.assertFalse(route_audit(dict(baseline=[call], candidate=[other]), HELIUM_LOW)["valid"])

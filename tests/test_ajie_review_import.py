@@ -44,6 +44,9 @@ class ReviewImport(TestCase):
         result = response(self.data, self.stream)
         self.assertEqual(result["route"]["writing_calls"], 1)
         self.assertEqual([x["text"] for x in result["events"] if x["kind"] == "answer"], ["在园区。", "东门。"])
+        self.data["calls"][0]["purpose"] = "写回复"
+        with self.assertRaisesRegex(ValueError, "回执不匹配"):
+            response(self.data, self.stream)
         self.data["calls"][0]["purpose"] = self.stream[0]["purpose"] = "核对回复"
         with self.assertRaisesRegex(ValueError, "回执不匹配"):
             response(self.data, self.stream)
