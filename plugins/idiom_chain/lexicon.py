@@ -267,9 +267,12 @@ class Lexicon:
     def _choose_sustainable(self, candidates, used, minimum):
         """以常用接法估计后续可玩性；按首尾字聚合，避免大词库逐词多层扫描。"""
         blocked = set(used)
-        replies_by_first = {char: [word for word in entries if word not in blocked]
-                            for char, entries in self.common_by_first.items()}
-        sustainable_starts = {word[0] for word in self.playable(self.words, blocked, minimum)}
+        # 只看候选末字能接到的常用词，以及这些词还能接到的下一步。
+        replies_by_first = {char: [word for word in self.common_by_first.get(char, ()) if word not in blocked]
+                            for char in {word[-1] for word in candidates}}
+        needed = {word[-1] for replies in replies_by_first.values() for word in replies}
+        pool = (word for char in needed for word in self.by_first.get(char, ()))
+        sustainable_starts = {word[0] for word in self.playable(pool, blocked, minimum)}
         # 这是选词偏好，不是后续所有路径的保证；真正出题仍逐次检查未使用的常用接法。
         ratios = {}
         for char, replies in replies_by_first.items():

@@ -32,8 +32,9 @@ class LexiconTests(unittest.TestCase):
         self.assertEqual(lexicon.choose("意气风发", ("意气风发", "发扬光大")), "")
 
     def test_seeded_games_never_repeat_or_leave_player_without_choices(self):
+        lexicon = Lexicon()
         for seed in range(100):
-            lexicon = Lexicon(rng=random.Random(seed))
+            lexicon.rng.seed(seed)
             current = lexicon.opening()
             used = {current}
             for _ in range(10):
