@@ -1,10 +1,9 @@
 ![A 姐 · Ajie，一个在 Windows 上运行的微信群机器人](docs/images/hero.png)
 
 <p align="center">
-  <a href="#快速开始"><strong>快速开始</strong></a>　·　
-  <a href="https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/docs/%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.md">使用指南</a>　·　
-  <a href="https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/docs/%E5%8A%9F%E8%83%BD%E6%B8%85%E5%8D%95.md">功能清单</a>　·　
-  <a href="https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/docs/%E6%8F%92%E4%BB%B6%E5%BC%80%E5%8F%91.md">开发插件</a>　·　
+  <a href="#快速开始"><strong>快速开始</strong></a> ·
+  <a href="https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/docs/%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.md">使用指南</a> ·
+  <a href="https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/docs/%E5%8A%9F%E8%83%BD%E6%B8%85%E5%8D%95.md">功能清单</a> ·
   <a href="https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/CHANGELOG.md">更新记录</a>
 </p>
 
@@ -61,4 +60,6 @@
 
 项目由 helper 独立重构，沿用[上游非商业使用限制](https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/native/UPSTREAM-LICENSE.txt)。使用和分发前请查看[第三方组件说明](https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/THIRD_PARTY_NOTICES.md)。
 
-[开发与验收](https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/DEVELOPMENT.md)　·　[回复评测](https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/eval/README.md)　·　[本机管理接口](https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/docs/management-contract.md)　·　[反馈问题](https://github.com/Inmata/ajie/issues)
+[反馈问题](https://github.com/Inmata/ajie/issues)时，请附上版本号和复现步骤。截图里请遮住账号、群名、聊天内容和密钥。
+
+[开发验收](https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/DEVELOPMENT.md) · [开发插件](https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/docs/%E6%8F%92%E4%BB%B6%E5%BC%80%E5%8F%91.md) · [回复评测](https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/eval/README.md) · [管理接口](https://github.com/Inmata/ajie/blob/v1.0.0-rc.3/docs/management-contract.md)
