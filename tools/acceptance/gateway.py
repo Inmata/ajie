@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 from math import isfinite
+import subprocess
 from time import monotonic_ns
 from urllib.parse import urlsplit
 from unittest.mock import patch
@@ -180,6 +181,32 @@ def monitor_gateway(stack, events, current_case, anchors, *, route=None):
         stack.enter_context(patch.object(module, "urlopen", observed(module.urlopen, kind)))
 
 
+def retry_evidence(row):
+    route_id, tries = row.get("route_id"), row.get("tries")
+    if not (route_id and route_id.isdecimal() and tries and tries.isdecimal() and int(tries) > 1):
+        return None
+    try:
+        raw = subprocess.run(["magpie", "route", route_id, "--json"], check=True, capture_output=True,
+                             timeout=15, encoding="utf-8")
+        route = json.loads(raw.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if (not isinstance(route, dict) or str(route.get("id")) != route_id or route.get("asked") != row["requested_model"]
+            or not route.get("done") or route.get("status") != 200):
+        return None
+    attempts = route.get("tries")
+    if not isinstance(attempts, list) or len(attempts) != int(tries):
+        return None
+    # 路由错误可含整段提示词和聊天原文。只取已完成尝试的状态码与计时。
+    result = []
+    for attempt in attempts:
+        if (not isinstance(attempt, dict) or not attempt.get("done")
+                or type(attempt.get("status")) is not int or type(attempt.get("ms")) is not int):
+            return None
+        result.append(dict(status=attempt["status"], ms=attempt["ms"]))
+    return result
+
+
 def reconcile_billing(events, gateway_rows):
     response_occurrences = Counter(row.get("response_id") for row in events if row["kind"] == "model")
     charges = {}
@@ -204,4 +231,5 @@ def reconcile_billing(events, gateway_rows):
                    served_model=row.get("served_model") or event.get("served_model"),
                    reasoning_effort=row.get("effort"), tier_sent=row.get("tier_sent"),
                    tier_served=row.get("tier_served"), gateway_tries=row.get("tries"),
+                   gateway_attempts=retry_evidence(row),
                    provider_account_key=row.get("provider_key_id") or row.get("provider_account"))

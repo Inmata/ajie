@@ -86,7 +86,7 @@ def model_call(event, source):
                 served_model=event.get("served_model") or event.get("response_model") or payload.get("model"),
                 reasoning_effort=event.get("reasoning_effort"), requested_tier=event.get("requested_tier"),
                 tier_sent=event.get("tier_sent"), tier_served=event.get("tier_served"),
-                gateway_tries=event.get("gateway_tries"),
+                gateway_tries=event.get("gateway_tries"), gateway_attempts=event.get("gateway_attempts"),
                 purpose=event.get("purpose"), evidence=evidence, usage_source=declared,
                 response_id=event.get("response_id"), start_ns=event.get("start_ns"),
                 end_ns=event.get("at_ns"), status=event.get("status"), error=event.get("error"),
@@ -140,18 +140,22 @@ def cache_groups(calls):
 
 
 def gateway_attempts(calls):
-    # 网关可能在一次应用请求里尝试多次。账单只提供次数，不能把整次调用耗时算给重试。
-    known = []
-    for call in calls:
+    # 应用请求可能包含多次网关尝试，尝试之间的等待不分摊到任一次。
+    known, details = [], []
+    for index, call in enumerate(calls, 1):
         value = call["gateway_tries"]
         if value == "":
             known.append(1)
         elif str(value).isdecimal() and int(value) > 0:
             known.append(int(value))
+            if int(value) > 1:
+                attempts = call.get("gateway_attempts") or []
+                summary = " → ".join(f"{item['status']}（{item['ms']} 毫秒）" for item in attempts)
+                details.append(f"请求 {index} · " + (summary or "缺少逐次原因和耗时"))
     extra = sum(count - 1 for count in known)
     return dict(gateway_extra_attempts=extra if known else None,
                 gateway_unknown_calls=len(calls) - len(known),
-                gateway_retry_detail="缺少逐次原因和耗时" if extra else "")
+                gateway_retry_detail=" / ".join(details))
 
 
 def account_calls(calls):

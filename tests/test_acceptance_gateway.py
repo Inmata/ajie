@@ -3,6 +3,7 @@ import unittest
 from urllib.request import Request
 
 from tools.acceptance.gateway import HELIUM_LOW, offline_judge, reconcile_billing
+from tools.acceptance.report import build_report
 
 
 class GatewayBillingTest(unittest.TestCase):
@@ -27,6 +28,40 @@ class GatewayBillingTest(unittest.TestCase):
         labels = ("topic", "person", "bot", "material", "none")
         inputs = {"questions": {"history": {"type": "choice", "criteria": dict.fromkeys(labels)}}}
         self.assertEqual(offline_judge(None, inputs)["history"]["probabilities"]["none"], 1)
+
+    def test_gateway_retry_keeps_only_timings_and_status_for_a_matched_route(self):
+        from subprocess import CompletedProcess, TimeoutExpired
+        from unittest.mock import patch
+
+        event = dict(kind="model", case_id="a", start_ns=1, at_ns=70001_000_000,
+                     status="ok", model=HELIUM_LOW.model, response_id="out")
+        row = dict(requested_model=HELIUM_LOW.model, response_id="out", status="200", route_id="55", tries="2")
+        trace = dict(id=55, asked=HELIUM_LOW.model, done=True, ms=70000, status=200,
+                     tries=[dict(done=True, status=504, ms=63500, error="敏感原文", account="敏感账号"),
+                            dict(done=True, status=200, ms=5500)])
+        with patch("tools.acceptance.gateway.subprocess.run") as command:
+            command.return_value = CompletedProcess([], 0, stdout=json.dumps(trace))
+            call, = reconcile_billing([event], [row])
+            self.assertEqual(command.call_args.args[0], ["magpie", "route", "55", "--json"])
+            self.assertNotIn("敏感", json.dumps(call, ensure_ascii=False))
+            self.assertEqual(call["gateway_attempts"], [dict(status=504, ms=63500), dict(status=200, ms=5500)])
+            events = [dict(case_id="a", kind="ingress", at_ns=0), call,
+                      dict(case_id="a", kind="end", at_ns=70100_000_000, status="ok")]
+            measured = build_report({"a": events}, {"a": events})["pairs"][0]["candidate"]
+            self.assertEqual(measured["calls"][0]["gateway_attempts"], call["gateway_attempts"])
+            self.assertEqual(measured["gateway_extra_attempts"], 1)
+            self.assertEqual(measured["accounting"]["retries"]["calls"], 0)
+            self.assertIn("504（63500 毫秒） → 200（5500 毫秒）", measured["gateway_retry_detail"])
+            command.reset_mock()
+            list(reconcile_billing([event], [dict(row, tries="")]))
+            list(reconcile_billing([event], [row, row]))
+            command.assert_not_called()
+            for invalid in (dict(id=56), dict(asked="other"), dict(tries=trace["tries"][:1]),
+                            dict(tries=[trace["tries"][0], dict(ms="敏感原文", status=200)])):
+                command.return_value = CompletedProcess([], 0, stdout=json.dumps(dict(trace, **invalid)))
+                self.assertIsNone(next(reconcile_billing([event], [row])).get("gateway_attempts"))
+            command.side_effect = TimeoutExpired("magpie", 10)
+            self.assertEqual(next(reconcile_billing([event], [row]))["gateway_tries"], "2")
 
     def test_matches_only_an_unambiguous_response_id_and_request_route(self):
         def model(case, response):
