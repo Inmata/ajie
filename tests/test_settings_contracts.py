@@ -129,6 +129,8 @@ class SettingsContracts(unittest.TestCase):
         self.assertEqual(self.row("mention_chat")["model_requests"], len(self.target.inputs))
         self.assertNotEqual(record.context.jev.model, "local/quote-judge")
         self.plugin("mention_chat", "reload")
+        fresh = self.m.runtime.app.plugins.records["mention_chat"].context.jev
+        self.assertIsNot(fresh, record.context.jev)
         self.assertEqual(self.row("mention_chat")["model_requests"], 0)
 
     def test_empty_existing_selection_has_an_actionable_status_and_can_be_turned_off(self):
