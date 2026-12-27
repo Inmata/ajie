@@ -123,11 +123,21 @@ class Logbook:
             return
         now = datetime.now().astimezone()
         record = {"time": now.isoformat(timespec="seconds"), "items": items}
+        self._append("settings", record)
+
+    def _append(self, kind, record):
         with self.lock:
-            if now.date() != self.date:
-                self._rotate()
-            with (self.directory / f"settings-{self.date}.jsonl").open("a", encoding="utf8") as handle:
-                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            if kind == "console":
+                self.recent.append(record)
+            try:
+                if datetime.now().date() != self.date:
+                    self._rotate()
+                with (self.directory / f"{kind}-{self.date}.jsonl").open("a", encoding="utf8") as handle:
+                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            except OSError:
+                # 写日志失败不能回滚撤权，也不能让已保存的操作显示失败。
+                label = "修改记录" if kind == "settings" else "运行日志"
+                self.recent.append({"time": record["time"], "level": "ERROR", "message": label + "写入失败"})
 
     def settings_history(self):
         rows = []
@@ -150,12 +160,7 @@ class Logbook:
             return
         record = {"time": datetime.now().astimezone().isoformat(timespec="seconds"),
                   "message": message, "level": level}
-        with self.lock:
-            if datetime.now().date() != self.date:
-                self._rotate()
-            self.recent.append(record)
-            with (self.directory / f"console-{self.date}.jsonl").open("a", encoding="utf8") as handle:
-                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        self._append("console", record)
 
     def tail(self):
         with self.lock:

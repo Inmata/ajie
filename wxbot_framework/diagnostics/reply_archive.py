@@ -43,7 +43,7 @@ def unseal(body):
 
 
 @contextmanager
-def archive(directory):
+def archive(directory, *, exclusive=False):
     directory.mkdir(parents=True, exist_ok=True)
     with closing(scene_writer(directory)) as db:
         db.execute("PRAGMA secure_delete=ON")
@@ -51,6 +51,9 @@ def archive(directory):
         db.execute(f"PRAGMA max_page_count={MAX_PAGES}")
         db.executescript(SCHEMA)
         with db:
+            if exclusive:
+                # 先等读者退出，再允许保存新权限，避免提交清理时才发现读锁。
+                db.execute("BEGIN EXCLUSIVE")
             now = time.time_ns()
             db.execute("DELETE FROM fragments WHERE expires<=?", (now,))
             db.execute("DELETE FROM saved WHERE expires<=?", (now,))
@@ -62,7 +65,7 @@ def retiring(directory, *, retired=(), keep=None, clear_text=False):
     if not (directory / FILE).is_file():
         yield
         return
-    with archive(directory) as db:
+    with archive(directory, exclusive=True) as db:
         if clear_text:
             db.execute("DELETE FROM fragments")
             db.execute("UPDATE saved SET scene=NULL WHERE scene IS NOT NULL")

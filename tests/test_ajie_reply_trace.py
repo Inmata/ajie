@@ -338,14 +338,45 @@ class ReplyTraceTest(TestCase):
         self.assertIn("writer.context", ids)
         self.assertFalse(any(n["status"] == "pending" and n["detail"] == "记录齐全" for n in nodes))
 
-    def test_busy_scene_does_not_publish_unfinished_permission_change(self):
+    def test_readonly_logs_cannot_undo_revocation_or_resurrect_frozen_text(self):
+        from stat import S_IREAD
+
         self.recorded()
+        self.act("mark", op="freeze")
+        log = self.host.m.log
+        files = [log.directory / f"{name}-{log.date}.jsonl" for name in ("settings", "console")]
+        modes = {path: path.stat().st_mode for path in files}
+        try:
+            for path in files:
+                path.chmod(S_IREAD)
+            saved = self.host.save({"logs.capture_scene": False})
+        finally:
+            for path, mode in modes.items():
+                path.chmod(mode)
+        data = self.host.m.store.load()
+        self.assertEqual(saved["revision"], data["revision"])
+        self.assertFalse(data["logs"]["capture_scene"])
+        errors = [entry["message"] for entry in log.tail() if entry["level"] == "ERROR"]
+        self.assertIn("修改记录写入失败", errors)
+        self.assertIn("运行日志写入失败", errors)
         with sqlite3.connect(self.fragments) as db:
-            db.execute("BEGIN IMMEDIATE")
-            with self.assertRaisesRegex(ValueError, "正忙"):
-                self.host.save({"logs.capture_scene": False})
+            self.assertEqual(db.execute("SELECT count(*) FROM fragments").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(scene) FROM saved").fetchone()[0], 0)
         db.close()
-        self.assertTrue(self.host.m.store.load()["logs"]["capture_scene"])
+        self.host.save({"logs.capture_scene": True})
+        self.assertEqual(self.act(reveal=True)["scene"]["state"], "missing")
+
+    def test_busy_scene_does_not_publish_unfinished_permission_change(self):
+        from contextlib import closing
+
+        self.recorded()
+        for begin in ("BEGIN IMMEDIATE", "BEGIN"):
+            with self.subTest(begin=begin), closing(sqlite3.connect(self.fragments)) as db:
+                db.execute(begin)
+                db.execute("SELECT count(*) FROM fragments").fetchone()
+                with self.assertRaisesRegex(ValueError, "正忙"):
+                    self.host.save({"logs.capture_scene": False})
+                self.assertTrue(self.host.m.store.load()["logs"]["capture_scene"])
         self.host.save({"logs.capture_scene": False})
         self.host.save({"logs.capture_scene": True})
         self.assertEqual(self.act(reveal=True)["scene"]["state"], "missing")
