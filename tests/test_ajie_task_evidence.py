@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 import test_ajie_management as fixture
 from test_image_generation import PNG
-from test_framework import wait_for
+from support import wait_for
 from wxbot_framework.messaging.text_receipts import PendingText
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.conversation import mention_tools

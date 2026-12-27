@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from support.empty_database import empty_database
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 
 from support.commands import command
 from plugins.chat_summary import Plugin as SummaryPlugin
@@ -45,7 +45,7 @@ class DailySummaryTests(unittest.TestCase):
     def setUp(self):
         scratch = ROOT / ".runtime/tests"
         scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = RecyclableTemporaryDirectory(dir=scratch)
+        self.temporary = TemporaryDirectory(dir=scratch)
         self.root = Path(self.temporary.name)
         self.now = datetime(2026, 10, 10, 15, 59, 59, tzinfo=timezone.utc)  # 北京 23:59:59
         options = {"database_file": "data.sqlite3", "history_enabled": True, "daily_clear": False, "owner_wxid": CAT,

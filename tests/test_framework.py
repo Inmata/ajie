@@ -8,12 +8,12 @@ from pathlib import Path
 import shutil
 import sys
 import threading
-import time
 import unittest
 import uuid
 from unittest.mock import Mock, patch
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
+from support import wait_for
 
 from wxbot_framework.integrations.wechat import CAPABILITIES
 from wxbot_framework.config import ConfigStore
@@ -24,15 +24,6 @@ from wxbot_framework.sdk import Message, PluginContext, ServiceFacade
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRATCH = ROOT / ".runtime/tests"
-
-
-def wait_for(condition, seconds=3):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if condition():
-            return
-        time.sleep(0.01)
-    raise AssertionError("等待异步结果超时")
 
 
 class MemoryBackend:
@@ -72,7 +63,7 @@ class FrameworkTests(unittest.TestCase):
         self.previous_logging = logging.root.manager.disable
         logging.disable(logging.CRITICAL)
         SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.temporary = RecyclableTemporaryDirectory(dir=SCRATCH)
+        self.temporary = TemporaryDirectory(dir=SCRATCH)
         self.root = Path(self.temporary.name).resolve()
         self.assertTrue(self.root.is_relative_to(SCRATCH.resolve()))
         shutil.copytree(ROOT / "examples/plugins", self.root / "plugins")

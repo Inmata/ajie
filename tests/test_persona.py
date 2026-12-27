@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 
 from wxbot_framework.conversation.members import MemberError, MemberStore
 from wxbot_framework.conversation.personality import (COMMON_PROMPT, SELF_PROMPT, SUPPLEMENT_PREFIX, PersonalityExpired,
@@ -28,7 +28,7 @@ DRAFT = {"hobbies": ["打游戏", "撸猫"], "catchphrases": ["绝了", "成员�
 class PersonaTestCase(unittest.TestCase):
     def setUp(self):
         SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.temporary = RecyclableTemporaryDirectory(dir=SCRATCH)
+        self.temporary = TemporaryDirectory(dir=SCRATCH)
         self.root = Path(self.temporary.name).resolve()
         self.now = datetime(2026, 5, 1, 12, tzinfo=timezone.utc)
         self.options = {"database_file": "data.sqlite3", "history_enabled": True, "owner_wxid": SMALL,

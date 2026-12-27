@@ -6,7 +6,7 @@ import subprocess
 import sys
 import unittest
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class SequentialAcceptanceTest(unittest.TestCase):
     def run_series(self, fail_turn=False, echo_first=False):
-        temporary = RecyclableTemporaryDirectory(prefix="helper-acceptance-series-")
+        temporary = TemporaryDirectory(prefix="helper-acceptance-series-")
         self.addCleanup(temporary.cleanup)
         output = Path(temporary.name) / "series"
         if not fail_turn:

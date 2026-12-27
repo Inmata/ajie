@@ -11,7 +11,7 @@ from unittest.mock import patch
 if __name__ == "__main__":
     sys.path.insert(0, str(Path.cwd()))
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from wxbot_framework.conversation.dialogue import Dialogue, SYSTEM
 from wxbot_framework.conversation.members import MemberStore
 from wxbot_framework.conversation.personality import PersonalityLLM, PersonalityState, SELF_PROMPT
@@ -61,7 +61,7 @@ class PromptPrefixTests(unittest.TestCase):
     def setUp(self):
         scratch = Path(".runtime/tests")
         scratch.mkdir(parents=True, exist_ok=True)
-        temporary = RecyclableTemporaryDirectory(dir=scratch)
+        temporary = TemporaryDirectory(dir=scratch)
         self.addCleanup(temporary.cleanup)
         config = Path(temporary.name) / "members.json"
         config.write_text(json.dumps({

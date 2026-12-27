@@ -8,7 +8,7 @@ import time
 import unittest
 from pathlib import Path
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 
 from wxbot_framework.app.bootstrap import release
 from wxbot_framework.app.runtime import BotApplication
@@ -52,7 +52,7 @@ class LifecycleTests(unittest.TestCase):
     def setUp(self):
         logging.disable(logging.CRITICAL)
         SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.temporary = RecyclableTemporaryDirectory(dir=SCRATCH)
+        self.temporary = TemporaryDirectory(dir=SCRATCH)
         self.root = Path(self.temporary.name).resolve()
         blocker = self.root / "plugins/blocker"
         blocker.mkdir(parents=True)

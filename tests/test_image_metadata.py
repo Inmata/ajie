@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 
-from tests.support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from wxbot_framework.image_metadata import (ImageMetadataError, ImageStore, parse_image_metadata)
 
 
@@ -65,7 +65,7 @@ class ParseImageMetadataTests(unittest.TestCase):
 
 class ImageStoreTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = RecyclableTemporaryDirectory(prefix="wxbot-image-store-")
+        self.temporary = TemporaryDirectory(prefix="wxbot-image-store-")
         self.root = Path(self.temporary.name) / "images"
         self.store = ImageStore(self.root, "wxid_image_store")
 

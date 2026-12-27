@@ -4,12 +4,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
-import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from tests.support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
+from tests.support import wait_for
 from wxbot_framework.image_metadata import ImageStore
 from wxbot_framework.image_receiver import ImageDownloadSkipped, ImageReceiver
 from wxbot_framework.integrations.wechat import (CAPABILITIES, IMAGE_CAPABILITIES, TEXT_CAPABILITIES,
@@ -25,16 +25,6 @@ GROUP = "12345678901234567890@chatroom"
 AESKEY = "0123456789abcdef0123456789abcdef"
 XML = (f'<msg><img aeskey="{AESKEY}" cdnmidimgurl="https://cdn/mid" '
        'filekey="mid-key" length="1024" md5="fedcba9876543210fedcba9876543210" /></msg>')
-
-
-def wait_until(predicate, timeout=3):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.01)
-    return False
-
 
 
 def native_imports():
@@ -99,7 +89,7 @@ class CapabilityTests(unittest.TestCase):
         self.assertEqual("群图片" in text_scope(), "image.receive" in TEXT_CAPABILITIES)
 
     def test_native_receipts_stay_in_their_connection_until_a_successful_stop(self):
-        with RecyclableTemporaryDirectory(prefix="ajie-receipts-") as directory:
+        with TemporaryDirectory(prefix="ajie-receipts-") as directory:
             parent = Path(directory) / ".runtime" / "native_requests"
             settings = {"report_directory": parent}
             first = NativeTextBackend(ROOT, settings)
@@ -125,7 +115,7 @@ class CapabilityTests(unittest.TestCase):
             self.assertTrue(other.is_file())
 
     def test_backend_passes_image_config_and_reports_counter(self):
-        with RecyclableTemporaryDirectory(prefix="wxbot-image-backend-") as directory:
+        with TemporaryDirectory(prefix="wxbot-image-backend-") as directory:
             backend = NativeTextBackend(ROOT, {"image_directory": directory,
                                                "image_allowlist": [GROUP]})
             self.assertEqual(backend.raw.media_directory, Path(directory))
@@ -194,7 +184,7 @@ class NativeImageMappingTests(unittest.TestCase):
         self.assertEqual(captured[0]["raw_content"], XML)
 
     def test_delivered_image_event_has_no_xml_url_or_keys(self):
-        with RecyclableTemporaryDirectory(prefix="wxbot-native-image-") as directory:
+        with TemporaryDirectory(prefix="wxbot-native-image-") as directory:
             store = ImageStore(Path(directory) / "images", SELF)
             events = []
 
@@ -207,7 +197,7 @@ class NativeImageMappingTests(unittest.TestCase):
             body = FRIEND + ":\n" + XML
             self.assertIsNone(self.service._map_message(
                 self.image_message(sender=GROUP, receiver=SELF, body=body)))
-            self.assertTrue(wait_until(lambda: events))
+            wait_for(lambda: events)
             event = events[0]
             self.assertEqual(event["image_status"], "ready")
             self.assertTrue(Path(event["image_path"]).is_file())
@@ -342,7 +332,7 @@ class NativeWireTests(unittest.TestCase):
 
     def test_download_parameter_validation(self):
         from run_selftest import _validate_download_image
-        with RecyclableTemporaryDirectory(prefix="wxbot-download-param-") as directory:
+        with TemporaryDirectory(prefix="wxbot-download-param-") as directory:
             destination = str(Path(directory) / "target.bin")
             valid = {"destination": destination, "filekey": "a" * 32,
                      "aeskey": "0123456789abcdef0123456789abcdef", "image_type": 2}
@@ -390,7 +380,7 @@ class DownloadRunEntryTests(unittest.TestCase):
     def test_updated_build_guards_and_download_entry(self):
         native_imports()
         import run_selftest
-        with RecyclableTemporaryDirectory(prefix="wxbot-run-entry-") as directory:
+        with TemporaryDirectory(prefix="wxbot-run-entry-") as directory:
             root = Path(directory)
             (root / "native").mkdir()
             fixture = b"core"

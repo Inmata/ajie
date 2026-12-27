@@ -96,11 +96,11 @@ class LearningBatchProperties(unittest.TestCase):
             fixture.doCleanups()
 
     def test_reading_unwired_knowledge_does_not_create_the_member_database(self):
-        from support.recyclable_tempdir import RecyclableTemporaryDirectory
+        from tempfile import TemporaryDirectory
         from wxbot_framework.conversation.members import MemberStore
         from wxbot_framework.sdk import CapabilityError, PluginContext, ServiceFacade
 
-        with RecyclableTemporaryDirectory() as folder:
+        with TemporaryDirectory() as folder:
             root = Path(folder)
             config = root / "members.json"
             config.write_text(json.dumps({"database_file": "data.sqlite3", "history_enabled": True, "groups": {}}),

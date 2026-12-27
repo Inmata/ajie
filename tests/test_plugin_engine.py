@@ -12,8 +12,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
-from test_framework import wait_for
+from support import wait_for
 
 from wxbot_framework.app.control import RuntimeControl
 from wxbot_framework.app.maintenance import MaintenanceService
@@ -51,7 +50,7 @@ class EngineTests(unittest.TestCase):
         self.addCleanup(logging.disable, logging.root.manager.disable)
         logging.disable(logging.CRITICAL)
         SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.root = Path(self.enterContext(RecyclableTemporaryDirectory(dir=SCRATCH))).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=SCRATCH))).resolve()
         self.official = self.root / "plugins"
         self.official.mkdir()
         self.store = BlockableStore(self.root / "bot_config.json")

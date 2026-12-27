@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 from xml.sax.saxutils import escape
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from plugins.mention_chat import Plugin
 from plugins.voice_reply.voice import VoiceReply
 from support.media import bind_media
@@ -1066,7 +1066,7 @@ class ColdReplyTests(unittest.TestCase):
                                 return_value=(ActionDecision("text"), "普通回复", "")))
         scratch = Path(__file__).resolve().parent.parent / ".runtime/tests"
         scratch.mkdir(parents=True, exist_ok=True)
-        temp = RecyclableTemporaryDirectory(dir=scratch)
+        temp = TemporaryDirectory(dir=scratch)
         self.addCleanup(temp.cleanup)
         self.config = Path(temp.name) / "members.json"
         self.config.write_text(json.dumps({

@@ -5,6 +5,7 @@ SQLite, dispatch watermarks and mention/image plugin as Helper. No production pr
 chat history, live WeChat process, or paid endpoint.
 """
 import base64
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -235,3 +236,13 @@ class VoiceRuntime(unittest.TestCase):
     def replay(self, msg):
         self.ingress.submit(msg)
         self.drain()
+
+
+@contextmanager
+def voice_runtime():
+    fixture = VoiceRuntime()
+    try:
+        fixture.setUp()
+        yield fixture
+    finally:
+        fixture.doCleanups()

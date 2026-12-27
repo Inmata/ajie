@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from xml.sax.saxutils import escape
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 
 from support.commands import command
 from wxbot_framework.conversation.dialogue import Dialogue, resolve_reply_quote
@@ -29,7 +29,7 @@ ROBOT, SMALL, JING = "wxid_robot", "wxid_small", "wxid_jing"
 class MemberTests(unittest.TestCase):
     def setUp(self):
         SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.temporary = RecyclableTemporaryDirectory(dir=SCRATCH)
+        self.temporary = TemporaryDirectory(dir=SCRATCH)
         self.root = Path(self.temporary.name).resolve()
         self.assertTrue(self.root.is_relative_to(SCRATCH.resolve()))
         self.options = {"database_file": "data.sqlite3", "history_enabled": True, "owner_wxid": SMALL,

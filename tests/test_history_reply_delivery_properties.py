@@ -36,11 +36,11 @@ class ReplyDeliveryProperties(unittest.TestCase):
 
     def test_connection_version_check_rejects_unlisted_or_changed_fingerprints(self):
         from native import run_selftest
-        from support.recyclable_tempdir import RecyclableTemporaryDirectory
+        from tempfile import TemporaryDirectory
 
         scratch = Path(__file__).resolve().parent.parent / ".runtime/tests"
         scratch.mkdir(parents=True, exist_ok=True)
-        with RecyclableTemporaryDirectory(dir=scratch) as location:
+        with TemporaryDirectory(dir=scratch) as location:
             root = Path(location)
             (root / "native").mkdir()
             entries = ((b"synthetic build A", "4.2.0.12"), (b"a" * (4 * 1024 * 1024) + b"tail", "4.2.0.13"))

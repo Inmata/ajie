@@ -43,12 +43,12 @@ class ResearchTimingProperties(unittest.TestCase):
         self.assertCountEqual(actual, expected)
 
     def test_person_material_preserves_earlier_commands_from_the_named_room_and_sender(self):
-        from support.recyclable_tempdir import RecyclableTemporaryDirectory
+        from tempfile import TemporaryDirectory
         from wxbot_framework.conversation.members import MemberStore
         from wxbot_framework.messaging.message import Message
 
         room, other_room = "12345678@chatroom", "87654321@chatroom"
-        directory = RecyclableTemporaryDirectory()
+        directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         config = Path(directory.name) / "members.json"
         config.write_text(json.dumps({"database_file": "history.sqlite3", "history_enabled": True,

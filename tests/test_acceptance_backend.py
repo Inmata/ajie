@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import unittest
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from tools.acceptance.backend import convert, main
 from tools.acceptance.report import analyze_case
 
@@ -102,7 +102,7 @@ class BackendAcceptanceTests(unittest.TestCase):
         self.assertEqual({event["kind"] for event in duplicate}, {"ingress"})
 
     def test_cli_only_outputs_selected_fields_and_keeps_missing_tokens_unknown(self):
-        temporary = RecyclableTemporaryDirectory(prefix="helper-acceptance-backend-")
+        temporary = TemporaryDirectory(prefix="helper-acceptance-backend-")
         self.addCleanup(temporary.cleanup)
         directory = Path(temporary.name)
         manifest, log, out = (directory / name for name in ("private.json", "bot.log", "trace.jsonl"))

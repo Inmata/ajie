@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 import unittest
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from tools.acceptance.corpus import build_manifest, main
 
 
@@ -15,7 +15,7 @@ DAY = date(2026, 12, 4)
 
 class AcceptanceCorpusTests(unittest.TestCase):
     def setUp(self):
-        temporary = RecyclableTemporaryDirectory(prefix="helper-acceptance-corpus-")
+        temporary = TemporaryDirectory(prefix="helper-acceptance-corpus-")
         self.addCleanup(temporary.cleanup)
         directory = Path(temporary.name)
         runtime = directory / ".runtime"

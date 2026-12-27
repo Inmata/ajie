@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from pathlib import Path
 import threading
-import time
 import unittest
 
-from tests.support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
+from tests.support import wait_for
 from wxbot_framework.image_metadata import ImageStore
 from wxbot_framework.image_receiver import ImageDownloadSkipped, ImageReceiver
 
@@ -23,19 +23,9 @@ EVENT = {"wx_type": 3, "chat_id": "1@chatroom", "room_wxid": "1@chatroom", "send
 SECRETS = (AESKEY, "mid-key", "https://cdn/mid", "https://cdn/big", "<msg", "<img")
 
 
-
-def wait_until(predicate, timeout=3):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.01)
-    return False
-
-
 class ImageReceiverTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = RecyclableTemporaryDirectory(prefix="wxbot-image-receiver-")
+        self.temporary = TemporaryDirectory(prefix="wxbot-image-receiver-")
         self.root = Path(self.temporary.name) / "images"
         self.store = ImageStore(self.root, "wxid_receiver")
         self.events = []
@@ -77,7 +67,7 @@ class ImageReceiverTests(unittest.TestCase):
     def test_valid_image_is_downloaded_committed_and_delivered(self):
         receiver = self.make(self.write_png)
         self.assertTrue(receiver.submit(dict(EVENT)))
-        self.assertTrue(wait_until(lambda: self.events))
+        wait_for(lambda: self.events)
         event = self.events[0]
         self.assertEqual(event["image_status"], "ready")
         self.assertEqual(event["image_metadata"]["md5"], "0123456789abcdef0123456789abcdef")
@@ -104,7 +94,7 @@ class ImageReceiverTests(unittest.TestCase):
 
                 receiver = self.make(download)
                 self.assertTrue(receiver.submit(dict(EVENT, raw_content=XML_WITH_ORIGINAL)))
-                self.assertTrue(wait_until(lambda: self.events))
+                wait_for(lambda: self.events)
                 event = self.events.pop(0)
                 self.assertEqual((event["image_status"], event["image_quality"]), ("ready", expected))
                 self.assertEqual(Path(event["image_path"]).read_bytes(), PNG)
@@ -120,7 +110,7 @@ class ImageReceiverTests(unittest.TestCase):
 
         receiver = self.make(fail)
         self.assertTrue(receiver.submit(dict(EVENT)))
-        self.assertTrue(wait_until(lambda: self.events))
+        wait_for(lambda: self.events)
         self.assertEqual(self.events[0]["image_status"], "failed")
         self.assertEqual(self.events[0]["image_path"], "")
         self.assertTrue(self.events[0]["image_error"])
@@ -134,7 +124,7 @@ class ImageReceiverTests(unittest.TestCase):
 
         receiver = self.make(skip)
         self.assertTrue(receiver.submit(dict(EVENT)))
-        self.assertTrue(wait_until(lambda: self.events))
+        wait_for(lambda: self.events)
         event = self.events[0]
         self.assertEqual(event["image_status"], "skipped")
         self.assertEqual(event["image_path"], "")
@@ -150,7 +140,7 @@ class ImageReceiverTests(unittest.TestCase):
         invalid = dict(EVENT, raw_content="<msg />")
         self.assertFalse(receiver.submit(invalid))
         self.assertEqual(called, [])
-        self.assertTrue(wait_until(lambda: self.events))
+        wait_for(lambda: self.events)
         self.assertEqual(self.events[0]["image_status"], "failed")
         self.assertEqual(self.events[0]["image_error"], "图片元数据无效")
         self.assert_public(self.events[0])
@@ -170,8 +160,7 @@ class ImageReceiverTests(unittest.TestCase):
             self.assertTrue(started.wait(2))
             self.assertTrue(receiver.submit(dict(EVENT, native_message_id="100")))
             self.assertFalse(receiver.submit(dict(EVENT, native_message_id="101")))
-            self.assertTrue(wait_until(lambda: any(event["image_status"] == "failed"
-                                                   for event in self.events)))
+            wait_for(lambda: any(event["image_status"] == "failed" for event in self.events))
             self.assertIn("101", self.event_ids())
             for event in self.events:
                 if event["image_status"] == "failed":
@@ -186,7 +175,7 @@ class ImageReceiverTests(unittest.TestCase):
         self.assertEqual(self.events, [])
         active = True
         self.assertTrue(receiver.submit(dict(EVENT)))
-        self.assertTrue(wait_until(lambda: self.events))
+        wait_for(lambda: self.events)
 
     def test_delivery_error_does_not_stop_worker(self):
         calls = []
@@ -198,9 +187,9 @@ class ImageReceiverTests(unittest.TestCase):
 
         receiver = self.make(self.write_png, deliver=fragile)
         self.assertTrue(receiver.submit(dict(EVENT, native_message_id="1")))
-        self.assertTrue(wait_until(lambda: calls))
+        wait_for(lambda: calls)
         self.assertTrue(receiver.submit(dict(EVENT, native_message_id="2")))
-        self.assertTrue(wait_until(lambda: len(calls) == 2))
+        wait_for(lambda: len(calls) == 2)
 
     def test_close_is_bounded_while_downloader_is_blocked(self):
         started, release = threading.Event(), threading.Event()

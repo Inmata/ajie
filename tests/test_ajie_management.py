@@ -116,7 +116,7 @@ class ManagementTest(unittest.TestCase):
         self.assertTrue(self.receiver.connected.wait(3))
 
     def start_traced(self):
-        from test_framework import wait_for
+        from support import wait_for
         self.start()
         wait_for(lambda: diagnostics.scope_ref(BOT, ROOM), seconds=5)
 

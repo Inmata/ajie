@@ -5,7 +5,7 @@ import subprocess
 import sys
 from unittest import TestCase
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class PluginSdkTests(TestCase):
     def setUp(self):
-        self.temp = Path(self.enterContext(RecyclableTemporaryDirectory()))
+        self.temp = Path(self.enterContext(TemporaryDirectory()))
 
     def cli(self, *args, status=0):
         result = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "tools.plugin_sdk", *args],

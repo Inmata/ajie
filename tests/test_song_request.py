@@ -10,7 +10,7 @@ from plugins.mention_chat.reply_actions import ReplyActions
 from plugins.song_request.songs import Songbook, follow_song, song_voice_clip
 from plugins.voice_reply.voice import VoiceReply
 from support.media import bind_media
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from wxbot_framework.conversation.members import MemberStore
 from wxbot_framework.conversation.mention_tools import _within
 from wxbot_framework.integrations.reply_budget import remaining
@@ -45,7 +45,7 @@ class Recorder:
 
 class SongTests(unittest.TestCase):
     def setUp(self):
-        self.temp = RecyclableTemporaryDirectory()
+        self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         cfg = self.root / "members.json"

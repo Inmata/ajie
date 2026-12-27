@@ -4,7 +4,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import unittest
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from tools.acceptance.gateway import HELIUM_LOW, FixedRoute
 from tools.acceptance.run import main, route_audit, schedule
 
@@ -55,7 +55,7 @@ class AcceptanceRunTest(unittest.TestCase):
         self.assertFalse(route_audit(dict(baseline=[call], candidate=[changed]), HELIUM_LOW)["valid"])
 
     def test_one_command_runs_both_versions_and_separates_case_cohorts(self):
-        with RecyclableTemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory:
             workspace = Path(directory)
             manifest = workspace / "cases.json"
             out = workspace / "run"

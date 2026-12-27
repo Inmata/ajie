@@ -5,7 +5,7 @@ from unittest import TestCase
 
 import test_plugin_engine as engine
 from test_plugin_engine import ROOM, OTHER
-from test_framework import wait_for
+from support import wait_for
 from wxbot_framework.sdk import Message, PluginContext
 
 

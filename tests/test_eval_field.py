@@ -7,7 +7,7 @@ import unittest
 
 from eval.field import body, freeze, load, replay_groups, summarize
 from tools.acceptance.run import schedule
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 
 
 class FieldTests(unittest.TestCase):
@@ -79,7 +79,7 @@ class FieldTests(unittest.TestCase):
         self.add(4, 350, "换个问法", reply_to=3)
         self.add(5, 520, "下一个话题")
         groups = freeze(self.index, [], load(self.db, self.index))["holdout"]
-        base = Path(self.enterContext(RecyclableTemporaryDirectory()))
+        base = Path(self.enterContext(TemporaryDirectory()))
         (base / "holdout.jsonl").write_text("".join(json.dumps(g) + "\n" for g in groups), encoding="utf8")
         (base / "review-sample.json").write_text(json.dumps([[q["case_id"] for q in groups[0]]]), encoding="utf8")
         self.db.rollback()
@@ -168,7 +168,7 @@ class GroupReplayTests(unittest.TestCase):
         from tools.acceptance.gateway import HELIUM_LOW
         from tools.acceptance.run import retake_cases
 
-        base = Path(self.enterContext(RecyclableTemporaryDirectory()))
+        base = Path(self.enterContext(TemporaryDirectory()))
         audit = dict(valid=False, sides={"baseline": {"unverified_cases": ["A-2"]},
                                        "candidate": {"unverified_cases": []}})
         prompts = [dict(case_id=k, cohort="synthetic", body=k) for k in ("A-1", "A-2", "B-1")]
@@ -287,7 +287,7 @@ class GroupReplayTests(unittest.TestCase):
         first = rows[0][0]
         second = next(q for g in rows for q in g if not q["body"])
         first["body"], second["body"] = second["body"], first["body"]
-        base = Path(self.enterContext(RecyclableTemporaryDirectory()))
+        base = Path(self.enterContext(TemporaryDirectory()))
         (base / "adaptation.json").write_text(json.dumps(links), encoding="utf8")
         (base / "development.jsonl").write_text("".join(json.dumps(g) + "\n" for g in rows), encoding="utf8")
         with self.assertRaisesRegex(ValueError, "特征与原轮不符"):
@@ -354,7 +354,7 @@ class GroupReplayTests(unittest.TestCase):
     def test_roles_cannot_be_swapped_without_invalidating_replay(self):
         from eval.from_replay import convert
         from eval.group_chat import requests
-        root = Path(self.enterContext(RecyclableTemporaryDirectory()))
+        root = Path(self.enterContext(TemporaryDirectory()))
         (root / "report").mkdir()
         (root / "synthetic-1-baseline").mkdir()
         (root / "synthetic-1-baseline/events.jsonl").write_text("")

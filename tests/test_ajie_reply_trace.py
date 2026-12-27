@@ -12,7 +12,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import test_ajie_management as fixture
-from test_framework import wait_for
+from support import wait_for
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.diagnostics import reply_archive
 from wxbot_framework.diagnostics.recorder import DB

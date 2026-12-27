@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from test_framework import wait_for
+from support import wait_for
 from ajie.management import Management
 from ajie.server import serve
 from wxbot_framework.plugin_engine.manager import PluginManager

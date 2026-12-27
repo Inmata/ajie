@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.diagnostics.reader import query
 from wxbot_framework.messaging.delivery import ServiceFacade
@@ -35,7 +35,7 @@ class DeliveryContract(TestCase):
     def setUp(self):
         scratch = Path(__file__).resolve().parents[1] / ".runtime" / "tests"
         scratch.mkdir(parents=True, exist_ok=True)
-        temp = RecyclableTemporaryDirectory(dir=scratch)
+        temp = TemporaryDirectory(dir=scratch)
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)
         self.service = ServiceFacade(text_delay={"enabled": False})

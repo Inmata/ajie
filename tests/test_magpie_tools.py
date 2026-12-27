@@ -9,7 +9,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 from support.loopback import local_server
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 
 from wxbot_framework.integrations.magpie_tools import (MagpieResult, MagpieTools, MagpieToolsAuthError,
                                                        MagpieToolsFormatError, MagpieToolsToolError,
@@ -55,7 +55,7 @@ def handshake_and_call(text, session=None):
 class RequestShapeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls._directory = RecyclableTemporaryDirectory()
+        cls._directory = TemporaryDirectory()
         cls.image = Path(cls._directory.name) / "sample.png"
         cls.image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
 
@@ -145,7 +145,7 @@ class RequestShapeTests(unittest.TestCase):
 class FailureTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls._directory = RecyclableTemporaryDirectory()
+        cls._directory = TemporaryDirectory()
         cls.image = Path(cls._directory.name) / "sample.png"
         cls.image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
 
@@ -345,7 +345,7 @@ class InitializationLockTests(unittest.TestCase):
 class ImageValidationTests(unittest.TestCase):
     def setUp(self):
         self.tools = MagpieTools()
-        self.directory = RecyclableTemporaryDirectory()
+        self.directory = TemporaryDirectory()
         self.root = Path(self.directory.name)
         self.image = self.root / "photo.png"
         self.image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
@@ -419,20 +419,20 @@ class ConfigurationTests(unittest.TestCase):
                 MagpieTools(change)
 
     def test_from_file_reads_the_optional_section_with_bom(self):
-        with RecyclableTemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory:
             path = Path(directory) / "llm.json"
             path.write_text(json.dumps({"magpie_tools": {"timeout_seconds": 12,
                                                          "max_result_chars": 800}}), encoding="utf-8-sig")
             tools = MagpieTools.from_file(path)
         self.assertEqual((tools.timeout, tools.max_result_chars), (12, 800))
-        with RecyclableTemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory:
             path = Path(directory) / "llm.json"
             path.write_text("{}", encoding="utf-8")
             tools = MagpieTools.from_file(path)
         self.assertEqual((tools.base_url, tools.max_result_chars), (BASE, 4000))
 
     def test_section_must_be_an_object(self):
-        with RecyclableTemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory:
             path = Path(directory) / "llm.json"
             path.write_text(json.dumps({"magpie_tools": []}), encoding="utf-8")
             with self.assertRaises(ValueError):

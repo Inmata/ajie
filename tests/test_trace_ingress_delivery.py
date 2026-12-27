@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from wxbot_framework.app.ingress import MessageIngress
 from wxbot_framework.messaging.message import IdentifiedSubmission, Message
 from wxbot_framework.messaging.delivery import ServiceFacade
@@ -23,7 +23,7 @@ class LocalIngressTests(TestCase):
     def setUp(self):
         scratch = Path(__file__).resolve().parents[1] / ".runtime" / "tests"
         scratch.mkdir(parents=True, exist_ok=True)
-        temp = RecyclableTemporaryDirectory(dir=scratch)
+        temp = TemporaryDirectory(dir=scratch)
         self.addCleanup(temp.cleanup)
         self.data = Path(temp.name)
         self.members = SimpleNamespace(

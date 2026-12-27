@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from urllib.request import Request
 
 from support.loopback import local_server
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from wxbot_framework.integrations.llm import LLMClient, LLMError
 
 
@@ -142,7 +142,7 @@ class SearchReadProperties(unittest.TestCase):
 
         scratch = Path(__file__).resolve().parent.parent / ".runtime/tests"
         scratch.mkdir(parents=True, exist_ok=True)
-        temporary = RecyclableTemporaryDirectory(dir=scratch)
+        temporary = TemporaryDirectory(dir=scratch)
         cls.addClassCleanup(temporary.cleanup)
         cert, key = (Path(temporary.name) / file for file in ("loopback-cert.pem", "loopback-key.pem"))
         subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",

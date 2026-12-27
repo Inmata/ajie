@@ -9,7 +9,7 @@ import sys
 import unittest
 import wave
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from tools.acceptance.replay import CASE, Events, VoiceStages, arrival_offsets, bound, expectation, text_fixture_verdict
 from wxbot_framework.integrations.reply_measure import DELIVERY_PURPOSE
 
@@ -116,7 +116,7 @@ class AcceptanceReplayTest(unittest.TestCase):
                          ("case-0", 1_000_000, 2_000_000))
 
     def run_replay(self, cases, *args):
-        temporary = RecyclableTemporaryDirectory(prefix="helper-replay-test-")
+        temporary = TemporaryDirectory(prefix="helper-replay-test-")
         self.addCleanup(temporary.cleanup)
         home = Path(temporary.name)
         source = home / "samples.json"
@@ -173,7 +173,7 @@ class AcceptanceReplayTest(unittest.TestCase):
         blocked = self.run_replay([case], "--recorded-response")
         self.assertEqual([event["status"] for event in blocked if event["kind"] == "end"], ["blocked"])
         self.assertFalse(any(event["kind"] == "received" for event in blocked))
-        with RecyclableTemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory:
             catalog = Path(directory)
             (catalog / "曲库.json").write_text(json.dumps({"songs": [
                 {"artist": "保密歌手", "title": "保密曲目", "audio": "test.wav", "vocalAudio": "test.wav"},

@@ -3,7 +3,7 @@ import copy
 from pathlib import Path
 import unittest
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from tools.trace_acceptance.probe import measure, workload
 from tools.trace_acceptance.report import compare, distribution
 
@@ -12,7 +12,7 @@ class TraceAcceptance(unittest.TestCase):
     def test_real_dispatch_and_receipt_boundary(self):
         scratch = Path(__file__).resolve().parents[1] / ".runtime" / "tests"
         scratch.mkdir(parents=True, exist_ok=True)
-        with RecyclableTemporaryDirectory(dir=scratch) as folder:
+        with TemporaryDirectory(dir=scratch) as folder:
             observed = measure(Path(folder), workload(1), "off", "test")
         rows = observed["rows"]
         self.assertEqual(len(rows), 4)
@@ -61,7 +61,7 @@ class TraceAcceptance(unittest.TestCase):
         scratch = Path(__file__).resolve().parents[1] / ".runtime" / "tests"
         scratch.mkdir(parents=True, exist_ok=True)
         def replay(mode):
-            with RecyclableTemporaryDirectory(dir=scratch) as folder:
+            with TemporaryDirectory(dir=scratch) as folder:
                 return measure(Path(folder), workload(2), mode, "abc0123")
         control = replay("off")
         active = replay("active")
@@ -106,7 +106,7 @@ class TraceAcceptance(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         scratch = root / ".runtime" / "tests"
         scratch.mkdir(parents=True, exist_ok=True)
-        with RecyclableTemporaryDirectory(dir=scratch) as folder:
+        with TemporaryDirectory(dir=scratch) as folder:
             check = subprocess.run([sys.executable, "-B", "-X", "utf8", "-c",
                 "import sys,json; from pathlib import Path;"
                 "from tools.trace_acceptance.mention import measure_mentions;"

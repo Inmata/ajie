@@ -9,7 +9,7 @@ import json
 import unittest
 from pathlib import Path
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 
 from wxbot_framework.app import checks
 from wxbot_framework.config import ConfigStore
@@ -130,7 +130,7 @@ class DependencyTests(unittest.TestCase):
 class ManifestTests(unittest.TestCase):
     def setUp(self):
         SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.temporary = RecyclableTemporaryDirectory(dir=SCRATCH)
+        self.temporary = TemporaryDirectory(dir=SCRATCH)
         self.root = Path(self.temporary.name).resolve()
 
     def tearDown(self):
@@ -174,7 +174,7 @@ class ManifestTests(unittest.TestCase):
 class LazyDatabaseTests(unittest.TestCase):
     def setUp(self):
         SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.temporary = RecyclableTemporaryDirectory(dir=SCRATCH)
+        self.temporary = TemporaryDirectory(dir=SCRATCH)
         self.root = Path(self.temporary.name).resolve()
 
     def tearDown(self):

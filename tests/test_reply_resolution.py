@@ -16,8 +16,8 @@ from plugins.mention_chat.direct_address import restricted_answer
 from plugins.mention_chat.reply_delivery import ReplyDelivery
 from plugins.mention_chat.reply_turn import ReplyTurn
 from support.empty_database import empty_database
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
-from test_framework import wait_for
+from tempfile import TemporaryDirectory
+from support import wait_for
 from wxbot_framework.conversation.members import MemberStore
 from wxbot_framework.conversation.reply_wait import ReplyWait
 from wxbot_framework.conversation.slow_replies import SlowReplies
@@ -35,7 +35,7 @@ class DeliveryFixture(TestCase):
     history_enabled = True
 
     def setUp(self):
-        root = Path(self.enterContext(RecyclableTemporaryDirectory()))
+        root = Path(self.enterContext(TemporaryDirectory()))
         room = "112@chatroom"
         (root / "members.db").write_bytes(empty_database())
         config = root / "members.json"

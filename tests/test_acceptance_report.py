@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import unittest
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from tools.acceptance.report import build_report, main, normalize_usage, quantiles
 
 
@@ -115,7 +115,7 @@ class AcceptanceReportTest(unittest.TestCase):
         from tools.acceptance.report import read_events
 
         attempts = [dict(status=504, ms=51, error="私有原话", account="私有账号"), dict(status=200, ms=12)]
-        with RecyclableTemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory:
             source = Path(directory) / "events.jsonl"
             records = [event("wait", "ingress", 0),
                        event("wait", "model", 70, status="ok", start_ns=1000000,
@@ -332,7 +332,7 @@ class AcceptanceReportTest(unittest.TestCase):
         self.assertIsNone(buckets["fixture"]["known_cost_usd"])
 
     def test_cli_keeps_simulation_and_history_separate_without_output_content(self):
-        with RecyclableTemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory:
             root = Path(directory)
             cases = []
             for key, simulated in (("T01", False), ("T02", True)):

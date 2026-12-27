@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 from plugins.mention_chat import Plugin
 from wxbot_framework.conversation.tool_router import ActionDecision
-from tests.support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from tests.test_mention_chat import ROOM, FakeCtx, FakeMembers, mention
 from wxbot_framework.conversation.dialogue import SYSTEM, Dialogue
 from wxbot_framework.conversation.members import ConversationSnapshot
@@ -257,7 +257,7 @@ class NativeIndexTests(unittest.TestCase):
         self.assertFalse(any(ready.path in line for line in logs.output))
 
     def receiver(self, image_response):
-        temporary = RecyclableTemporaryDirectory(prefix="wxbot-sticker-receive-")
+        temporary = TemporaryDirectory(prefix="wxbot-sticker-receive-")
         self.addCleanup(temporary.cleanup)
         receiver = ImageReceiver(ImageStore(Path(temporary.name) / "images", ROBOT), image_response,
                                  self.service._deliver_image, lambda: True, note_pending=RECENT_IMAGES.note)
@@ -293,7 +293,7 @@ class NativeIndexTests(unittest.TestCase):
 
 class MentionToolsTests(unittest.TestCase):
     def test_missing_md5_reuses_only_same_room_file_content_and_question(self):
-        with RecyclableTemporaryDirectory(prefix="wxbot-cache-") as directory:
+        with TemporaryDirectory(prefix="wxbot-cache-") as directory:
             trusted = Path(directory) / "allowed"
             trusted.mkdir()
             gateway = MagpieTools({"image_roots": [str(trusted)]})

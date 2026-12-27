@@ -6,7 +6,6 @@ strict voice gate to check generation provenance for each user-visible explanati
 import hashlib
 import os
 import unittest
-from contextlib import contextmanager
 from dataclasses import dataclass
 from unittest.mock import patch
 
@@ -126,15 +125,6 @@ class VoiceOracleTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "nt", "native Windows packet and receipt adapter")
 class ReplyVoiceContracts(unittest.TestCase):
-    @contextmanager
-    def runtime(self):
-        f = fixture.VoiceRuntime()
-        try:
-            f.setUp()
-            yield f
-        finally:
-            f.doCleanups()
-
     def prompt_format(self, f):
         f.plugin.contextual_routing = False
         return (patch.object(f.models, "noul", return_value=[0.6, 0.9, 0.01, 0.01, 0.01]),
@@ -153,7 +143,7 @@ class ReplyVoiceContracts(unittest.TestCase):
         return f'<msg><img md5="{md5}"/></msg>', str(path)
 
     def _replay(self, case, answer, *, writer_offline=False):
-        with self.runtime() as f:
+        with fixture.voice_runtime() as f:
             writer = Writer(f.models, answer, fail=writer_offline)
             decisions = Decisions(f.models)
             f.ctx._llm, f.ctx._jev = writer, decisions
@@ -210,7 +200,7 @@ class ReplyVoiceContracts(unittest.TestCase):
 
     def test_long_or_picture_request_is_not_replaced_by_an_unbound_reply(self):
         for source, attached in ((LONG_SOURCE, False), (IMAGE_SOURCE, True)):
-            with self.runtime() as f, self.subTest(attached=attached):
+            with fixture.voice_runtime() as f, self.subTest(attached=attached):
                 f.models.needs_input.add(source)
                 ref = None
                 if attached:
@@ -239,7 +229,7 @@ class ReplyVoiceContracts(unittest.TestCase):
                 self.assertEqual((f.draws, f.images), ([], []))
 
     def test_unrelated_format_reply_does_not_trigger_image(self):
-        with self.runtime() as f:
+        with fixture.voice_runtime() as f:
             noul, choice = self.prompt_format(f)
             with noul, choice, patch.object(f.models, "complete_text", return_value=FORMAT_PROMPT):
                 f.send("@机器人\u2005生成这个黄鸭故事", mentions=(fixture.BOT,))

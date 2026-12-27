@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import test_chat_summary as daily
 from test_background_plugins import background_runtime
-from test_framework import wait_for
+from support import wait_for
 from plugins.knowledge import Plugin as KnowledgePlugin
 from plugins.chat_summary import parse
 from wxbot_framework.conversation.controls import prepare_reset

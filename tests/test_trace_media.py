@@ -8,12 +8,13 @@ from unittest.mock import patch
 
 import test_image_choice_contract as choice
 import test_image_receiver as receiver
+from support import wait_for
 import test_image_waiting as waiting
 import test_voice_reply as voices
 import test_song_request as songs
 from plugins._shared import image_choice
 from plugins.image_generation import image_reply
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from wxbot_framework import diagnostics as diag
 from wxbot_framework.app.ingress import MessageIngress
 from wxbot_framework.diagnostics.reader import query
@@ -25,7 +26,7 @@ from wxbot_framework.sdk import Message
 
 class TraceMediaTests(unittest.TestCase):
     def setUp(self):
-        directory = RecyclableTemporaryDirectory()
+        directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.logs = Path(directory.name)
         self.record = diag.install(self.logs)
@@ -148,7 +149,7 @@ class TraceMediaTests(unittest.TestCase):
 
         worker = case.make(download)
         self.assertTrue(worker.submit(dict(receiver.EVENT, raw_content=receiver.XML_WITH_ORIGINAL)))
-        self.assertTrue(receiver.wait_until(lambda: case.events))
+        wait_for(lambda: case.events)
         case.assert_public(case.events[0])
         self.assertEqual(case.events[0]["image_quality"], "standard")
         calls = self.events("image.download")
@@ -323,7 +324,7 @@ class TraceMediaTests(unittest.TestCase):
         with patch.object(diag, "bound", wraps=diag.bound) as bound:
             worker = case.make(case.write_png)
             self.assertTrue(worker.submit(dict(receiver.EVENT)))
-            self.assertTrue(receiver.wait_until(lambda: case.events))
+            wait_for(lambda: case.events)
             f.ask()
             f.harness.route = "image_delegate"
             f.submit(f.msg(waiting.CONTINUATION, quoted=True))

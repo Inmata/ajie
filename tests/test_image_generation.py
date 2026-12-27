@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from PIL import Image
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from plugins.mention_chat import Plugin
 from plugins.image_generation.image_reply import ImageReply
 from plugins.mention_chat.reply_actions import ReplyActions
@@ -182,7 +182,7 @@ class ImageGenerationTests(unittest.TestCase):
     def setUp(self):
         self.resources = ExitStack()
         self.addCleanup(self.resources.close)
-        self.root = Path(self.resources.enter_context(RecyclableTemporaryDirectory())).resolve()
+        self.root = Path(self.resources.enter_context(TemporaryDirectory())).resolve()
         self.server = self.resources.enter_context(local_server(Handler))
         self.server.calls, self.server.image, self.server.fail = [], PNG, False
         self.server.errors = {}

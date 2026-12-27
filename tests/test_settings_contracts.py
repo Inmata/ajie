@@ -108,7 +108,7 @@ class SettingsContracts(unittest.TestCase):
         self.assertEqual(self.target.inputs, [])
 
     def test_contextual_quote_is_counted_by_the_plugin_owning_the_judge(self):
-        from test_framework import wait_for
+        from support import wait_for
 
         self.target.picks = {}
         self.plugin("mention_chat", "save", settings={"contextual_routing": True,

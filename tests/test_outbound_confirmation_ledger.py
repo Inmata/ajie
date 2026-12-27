@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock
 from types import SimpleNamespace
 from time import monotonic
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 
 from wxbot_framework.app.ingress import MessageIngress
 from wxbot_framework.conversation.members import MemberStore
@@ -28,7 +28,7 @@ class Scenarios(unittest.TestCase):
     def setUp(self):
         scratch = Path(__file__).resolve().parents[1] / ".runtime" / "tests"
         scratch.mkdir(parents=True,exist_ok=True)
-        temp = RecyclableTemporaryDirectory(dir=scratch)
+        temp = TemporaryDirectory(dir=scratch)
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
         self.cfg = self.base / "members.json"

@@ -2,7 +2,7 @@
 import json
 import shutil
 import time
-from test_framework import wait_for
+from support import wait_for
 from threading import Event
 from types import SimpleNamespace
 from unittest import TestCase

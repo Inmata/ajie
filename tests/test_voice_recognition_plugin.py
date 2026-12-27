@@ -6,10 +6,10 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from test_framework import wait_for
+from support import wait_for
 from ajie.runtime import Runtime
 from ajie.settings import Settings
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from wxbot_framework.app.bootstrap import startup_services
 from wxbot_framework.app.runtime import BotApplication
 from wxbot_framework.integrations.wechat import NativeTextBackend
@@ -23,7 +23,7 @@ PLUGIN = "voice_recognition"
 
 class VoiceRecognitionTests(TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(RecyclableTemporaryDirectory())).resolve()
+        self.home = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.directory = self.resources(self.home / "media" / "voice-asr")
         self.loaded, self.decoded, self.received = [], [], []
         self.started, self.release = threading.Event(), threading.Event()

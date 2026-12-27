@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import test_image_generation as img
 import test_mention_chat as chat
-from test_framework import wait_for
+from support import wait_for
 from reply_voice_fixture import BOT, OTHER, OWNER, ROOM2, VoiceRuntime, quote
 from plugins.mention_chat import Plugin
 from wxbot_framework.conversation.recovery_intent import plan_delivery

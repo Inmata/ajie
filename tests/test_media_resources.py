@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 from test_voice_reply import WORKER
 
 from plugins.image_generation.portraits import RoomPortraits
@@ -30,7 +30,7 @@ ROOM = "123@chatroom"
 class MediaTests(unittest.TestCase):
     def setUp(self):
         SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.root = Path(self.enterContext(RecyclableTemporaryDirectory(dir=SCRATCH))).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory(dir=SCRATCH))).resolve()
         self.paths = media_paths({"media": {"songs": "", "voice": ""}}, self.root)
 
     def role(self, directory):

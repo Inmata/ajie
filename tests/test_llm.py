@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 
 from wxbot_framework.integrations.llm import LLMClient, LLMContentBlocked, LLMError, LLMConnectionError, LLMTimeoutError
 from plugins.idiom_chain.judge import IdiomJudge
@@ -117,7 +117,7 @@ class LLMTests(unittest.TestCase):
         self.assertNotIn("response_format", payload)
 
     def test_config_from_utf8_bom_file(self):
-        with RecyclableTemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory:
             path = Path(directory) / "llm.json"
             path.write_text(json.dumps(self.options), encoding="utf-8-sig")
             self.assertEqual(LLMClient.from_file(path).model, "deepseek-flash")

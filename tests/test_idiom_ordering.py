@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
+from tempfile import TemporaryDirectory
 
 from plugins.idiom_chain.judge import Verdict
 from wxbot_framework.integrations.wechat import CAPABILITIES
@@ -58,7 +58,7 @@ class OrderingTests(unittest.TestCase):
     def setUp(self):
         scratch = ROOT / ".runtime/tests"
         scratch.mkdir(parents=True, exist_ok=True)
-        self.temp = RecyclableTemporaryDirectory(dir=scratch)
+        self.temp = TemporaryDirectory(dir=scratch)
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         path = self.root / "members.json"

@@ -1,5 +1,4 @@
 """Prove user-facing explanations use the reply writer without changing actions."""
-from contextlib import contextmanager
 import json
 import os
 import unittest
@@ -28,21 +27,12 @@ class Writer:
 
 @unittest.skipUnless(os.name == "nt", "native Windows packet/receipt adapter")
 class ImageAndChatVoice(unittest.TestCase):
-    @contextmanager
-    def runtime(self):
-        f = fixture.VoiceRuntime()
-        try:
-            f.setUp()
-            yield f
-        finally:
-            f.doCleanups()
-
     @staticmethod
     def spoken(f, start=0):
         return [strip_at_labels(body) for room, body, _ in f.texts[start:] if room == fixture.ROOM]
 
     def test_contextual_question_keeps_both_song_candidates_instead_of_reusing_fixed_words(self):
-        with self.runtime() as f:
+        with fixture.voice_runtime() as f:
             f.send("我在《第一天》和《小幸运》之间犹豫")
             voice = "你选《第一天》还是《小幸运》？我等你定。"
             writer = Writer(f.models, voice)
@@ -64,7 +54,7 @@ class ImageAndChatVoice(unittest.TestCase):
             self.assertEqual((f.draws, f.images), ([], []))
 
     def test_read_command_usage_unsupported_and_finite_pause_use_writer(self):
-        with self.runtime() as f:
+        with fixture.voice_runtime() as f:
             replies = iter(("发 /语音 加原文就行，不用艾特。普通成员内容不当时暂停一小时，管理员不受限。",
                             "这次连的微信发不了语音。",
                             "普通成员的 /语音 再等约两分钟，管理员可以用。"))
@@ -86,7 +76,7 @@ class ImageAndChatVoice(unittest.TestCase):
             self.assertEqual(facts[2]["约几分钟后恢复"], 2)
 
     def test_read_fallback_sends_unsent_source_words_without_invoking_writer(self):
-        with self.runtime() as f:
+        with fixture.voice_runtime() as f:
             writer = Writer(f.models, "此句绝不能覆盖原文")
             f.ctx._llm = writer
             f.ctx.capabilities |= {"voice.send"}
@@ -105,7 +95,7 @@ class ImageAndChatVoice(unittest.TestCase):
     def test_field_confirmation_keeps_supplied_title_as_quoted_data(self):
         from plugins.mention_chat.conversation_frame import Plan
 
-        with self.runtime() as f:
+        with fixture.voice_runtime() as f:
             f.send("请群友决定封面标题")
             writer = Writer(f.models, "这个标题我记下了，先不开始做图。")
             f.ctx._llm = writer
@@ -119,7 +109,7 @@ class ImageAndChatVoice(unittest.TestCase):
 
     def test_model_failure_or_expiration_never_sends_stale_command_guidance(self):
         for case in ("writer failure", "expired while writing"):
-            with self.subTest(case=case), self.runtime() as f:
+            with self.subTest(case=case), fixture.voice_runtime() as f:
                 parent = "如何操作规范示例？"
                 f.echo_bot(parent)
                 before = len(f.texts)

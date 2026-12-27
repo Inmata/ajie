@@ -14,7 +14,7 @@ import test_ajie_live_changes as live
 import test_image_generation as images
 import test_proactive_chat as proactive
 from test_ajie_management import BOT, FRIEND, OFF, OWNER, ROOM
-from test_framework import wait_for
+from support import wait_for
 from wxbot_framework.messaging.message import Message
 
 

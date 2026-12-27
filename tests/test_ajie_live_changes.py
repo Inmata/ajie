@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import test_ajie_management as fixture
-from test_framework import wait_for
+from support import wait_for
 from wxbot_framework.integrations.jev import JevClient
 from wxbot_framework.integrations.llm import LLMClient
 from wxbot_framework.memory.worker import MemoryWorker

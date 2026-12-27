@@ -8,8 +8,9 @@ from unittest.mock import patch
 
 from ajie.runtime import Runtime
 from ajie.settings import Settings
-from support.recyclable_tempdir import RecyclableTemporaryDirectory
-from test_framework import MemoryBackend, wait_for
+from tempfile import TemporaryDirectory
+from test_framework import MemoryBackend
+from support import wait_for
 from wxbot_framework.authorization import LOCAL_EDITOR
 from wxbot_framework.integrations.llm import LLMClient
 from wxbot_framework.memory.hourly import HourlyScheduler
@@ -21,7 +22,7 @@ ROOM, OTHER = "113@chatroom", "227@chatroom"
 
 
 def background_runtime(case, *rooms, owner=None, model=None, persona_hours=0):
-    store = Settings(case.enterContext(RecyclableTemporaryDirectory()))
+    store = Settings(case.enterContext(TemporaryDirectory()))
     data = store.load()
     data.update(wechat_account="wxid_offline", owner_wxid=owner, groups={room: [] for room in rooms},
                 chat_allowlist=list(rooms), history_enabled=True, daily_clear=False)
