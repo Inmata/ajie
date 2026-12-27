@@ -29,6 +29,52 @@ class GatewayBillingTest(unittest.TestCase):
         inputs = {"questions": {"history": {"type": "choice", "criteria": dict.fromkeys(labels)}}}
         self.assertEqual(offline_judge(None, inputs)["history"]["probabilities"]["none"], 1)
 
+    def test_http_success_with_an_unusable_draft_is_an_application_failure(self):
+        from contextlib import ExitStack
+        from http.server import BaseHTTPRequestHandler
+        from io import StringIO
+
+        from support.loopback import local_server
+        from tools.acceptance.gateway import monitor_gateway
+        from tools.acceptance.replay import CASE, Events, bound
+        from tools.acceptance.report import account_calls, model_call
+        from wxbot_framework.integrations.llm import LLMClient, LLMFormatError
+
+        drafts = iter([("length", "只写完一半"), ("stop", " "), ("stop", "完整答复")])
+
+        class Gateway(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                reason, content = next(drafts)
+                result = dict(model="gemini-helium", choices=[dict(finish_reason=reason, message=dict(content=content))])
+                data = json.dumps(result).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        stream = StringIO()
+        events = Events([dict(case_id="a", cohort="synthetic")], stream, offline_gateway=True)
+        with local_server(Gateway) as server, ExitStack() as stack, bound(CASE, "a"):
+            client = LLMClient(dict(base_url=f"http://127.0.0.1:{server.server_port}/v1",
+                                    model=HELIUM_LOW.model, api_key="test"))
+            monitor_gateway(stack, events, CASE, {}, route=HELIUM_LOW)
+            for _ in range(2):
+                with self.assertRaises(LLMFormatError):
+                    client.complete_text("回答问题", "还有几个？")
+            self.assertEqual(client.complete_text("回答问题", "还有几个？"), "完整答复")
+        calls = [model_call(json.loads(line), "offline") for line in stream.getvalue().splitlines()]
+        self.assertEqual([c["status"] for c in calls], ["failed", "failed", "ok"])
+        self.assertEqual([c["http_status"] for c in calls], [200, 200, 200])
+        self.assertEqual([c["error"] for c in calls], ["LLMFormatError", "LLMFormatError", None])
+        self.assertNotIn("只写完一半", stream.getvalue())
+        counts = account_calls(calls)
+        self.assertEqual((counts["foreground"]["calls"], counts["failures"]["calls"], counts["retries"]["calls"]),
+                         (3, 2, 2))
+
     def test_gateway_retry_keeps_only_timings_and_status_for_a_matched_route(self):
         from subprocess import CompletedProcess, TimeoutExpired
         from unittest.mock import patch

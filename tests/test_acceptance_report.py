@@ -111,6 +111,26 @@ class AcceptanceReportTest(unittest.TestCase):
         self.assertIsNone(row["first_answer_ms"])
         self.assertIsNone(row["final_answer_ms"])
 
+    def test_independent_jsonl_report_only_keeps_complete_numeric_attempts(self):
+        from tools.acceptance.report import read_events
+
+        attempts = [dict(status=504, ms=51, error="私有原话", account="私有账号"), dict(status=200, ms=12)]
+        with RecyclableTemporaryDirectory() as directory:
+            source = Path(directory) / "events.jsonl"
+            records = [event("wait", "ingress", 0),
+                       event("wait", "model", 70, status="ok", start_ns=1000000,
+                             gateway_tries="2", gateway_attempts=attempts),
+                       event("wait", "model", 78, status="ok", start_ns=71000000, gateway_tries="2",
+                             gateway_attempts=[attempts[0], dict(status="私有状态", ms=5)]),
+                       event("wait", "end", 80, status="ok")]
+            source.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf8")
+            events = read_events(source)
+            result = build_report(events, events)
+        self.assertNotIn("私有", json.dumps(result, ensure_ascii=False))
+        first, second = result["pairs"][0]["candidate"]["calls"]
+        self.assertEqual(first["gateway_attempts"], [dict(status=504, ms=51), dict(status=200, ms=12)])
+        self.assertIsNone(second["gateway_attempts"])
+
     def test_gateway_retries_do_not_inflate_application_attempts_or_invent_a_cause(self):
         timeline = [event("wait", "ingress", 0),
                     event("wait", "model", 69000, start_ns=1000000, status="ok", gateway_tries="3"),

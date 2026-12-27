@@ -44,7 +44,7 @@ python -B -X utf8 -m unittest discover -s tests -p 'test_acceptance_*.py'
 
 ### 等待和重试
 
-配对表里的 `gateway_extra_attempts` 记有证据的网关额外尝试次数，`gateway_unknown_calls` 记缺失次数的请求。应用自己的重试仍在 `accounting.retries`。一次应用请求可能对应多次网关尝试。账单响应编号唯一匹配且标有多次尝试时，回放结束后自动查询本机 `magpie route`。`calls[].gateway_attempts` 和 `gateway_retry_detail` 按顺序列出每次尝试的状态码与毫秒数，排除可能带出原文的错误详情、路径与账号。若历史已过期、记录不全或编号与模型不符，只保留账单次数。尝试之间的等待仍计入整次请求。首轮仍保留这些慢请求，使用同一输入对两边整段补测，单列固定路由比较。
+配对表里的 `gateway_extra_attempts` 记有证据的网关额外尝试次数，`gateway_unknown_calls` 记缺失次数的请求。应用自己的重试仍在 `accounting.retries`。`calls[].http_status` 记录 HTTP 响应码，`status` 记录模型客户端校验后的结果。即使返回 200，空正文、截断等失败仍按实际错误记录。一次应用请求可能对应多次网关尝试。账单响应编号唯一匹配且标有多次尝试时，回放结束后自动查询本机 `magpie route`。`calls[].gateway_attempts` 和 `gateway_retry_detail` 按顺序列出每次尝试的状态码与毫秒数，排除可能带出原文的错误详情、路径与账号。若历史已过期、记录不全或编号与模型不符，只保留账单次数。尝试之间的等待仍计入整次请求。首轮仍保留这些慢请求，使用同一输入对两边整段补测，单列固定路由比较。
 
 ## 同一人连续三问
 

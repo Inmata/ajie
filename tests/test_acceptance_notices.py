@@ -45,7 +45,9 @@ class NoticeChecks(unittest.TestCase):
         draft = 1 if self.repeat and number == 2 else number
         body = dict(id=key, model="gemini-helium", choices=[dict(finish_reason="stop",
                     message={"role": "assistant", "content": f"合成候选{draft}。"})])
-        yield BytesIO(json.dumps(body).encode())
+        response = BytesIO(json.dumps(body).encode())
+        response.status = 200
+        yield response
 
     def test_all_cases_use_actual_composer_and_one_local_judge_at_most(self):
         report = notices.run()

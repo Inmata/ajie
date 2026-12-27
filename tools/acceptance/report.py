@@ -21,8 +21,23 @@ def read_events(path):
             if (not isinstance(event, dict) or not isinstance(event.get("case_id"), str)
                     or not event["case_id"].strip()):
                 raise ValueError(f"{path}:{line_number}: 缺少有效 case_id")
+            if "gateway_attempts" in event:
+                event["gateway_attempts"] = attempt_timings(event["gateway_attempts"], event.get("gateway_tries"))
             cases[event["case_id"]].append(event)
     return cases
+
+
+def attempt_timings(attempts, count):
+    # 网关错误可含整段提示词和聊天原文，外部记录只取状态码与计时。
+    if not isinstance(attempts, list) or len(attempts) < 2 or str(len(attempts)) != str(count):
+        return None
+    result = []
+    for attempt in attempts:
+        if (not isinstance(attempt, dict) or type(attempt.get("status")) is not int
+                or type(attempt.get("ms")) is not int):
+            return None
+        result.append(dict(status=attempt["status"], ms=attempt["ms"]))
+    return result
 
 
 def count_value(*values):
@@ -90,6 +105,7 @@ def model_call(event, source):
                 purpose=event.get("purpose"), evidence=evidence, usage_source=declared,
                 response_id=event.get("response_id"), start_ns=event.get("start_ns"),
                 end_ns=event.get("at_ns"), status=event.get("status"), error=event.get("error"),
+                http_status=event.get("http_status"),
                 attempt=event.get("attempt"), attempt_kind=event.get("attempt_kind"), phase=event.get("phase"),
                 helper_session_reused=event.get("helper_session_reused"),
                 accounting_scope=event.get("accounting_scope"),

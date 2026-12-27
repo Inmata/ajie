@@ -2,6 +2,7 @@
 
 from collections import Counter
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -11,7 +12,7 @@ from time import monotonic_ns
 from urllib.parse import urlsplit
 from unittest.mock import patch
 
-from tools.acceptance.report import normalize_usage
+from tools.acceptance.report import attempt_timings, normalize_usage
 
 
 @dataclass(frozen=True)
@@ -118,6 +119,26 @@ def monitor_gateway(stack, events, current_case, anchors, *, route=None):
     from wxbot_framework.integrations.deadline_http import build_deadline_opener
     from wxbot_framework.integrations.reply_budget import CURRENT
 
+    pending = ContextVar("acceptance_http")
+
+    def checked(original):
+        @contextmanager
+        def measure(*args, **kwargs):
+            # HTTP 成功之后客户端还要核实正文、长度与过滤状态。
+            data = {}
+            token = pending.set(data)
+            try:
+                with original(*args, **kwargs) as measurement:
+                    yield measurement
+            except BaseException as exc:
+                data.update(status="failed", error=type(exc).__name__)
+                raise
+            finally:
+                pending.reset(token)
+                if "key" in data:
+                    events.emit(data.pop("key"), "model", **data)
+        return measure
+
     def observed(original, kind):
         @contextmanager
         def open_request(request, *args, **kwargs):
@@ -132,11 +153,12 @@ def monitor_gateway(stack, events, current_case, anchors, *, route=None):
             model = payload["model"]
             start = monotonic_ns()
             data = bytearray()
-            error = None
+            http_status = None
             result = {}
             route_mismatch = False
             try:
                 with original(request, *args, **kwargs) as response:
+                    http_status = response.status
                     yield ObservedResponse(response, data)
                 try:
                     decoded = json.loads(data)
@@ -148,8 +170,8 @@ def monitor_gateway(stack, events, current_case, anchors, *, route=None):
                     route_mismatch = True
                     events.block(key, "固定模型请求的响应模型不匹配")
                     raise OSError("固定模型请求的响应模型不匹配")
-            except BaseException as exc:
-                error = type(exc).__name__
+            except OSError as exc:
+                http_status = getattr(exc, "code", http_status)
                 raise
             finally:
                 counts = normalize_usage(result)
@@ -164,19 +186,20 @@ def monitor_gateway(stack, events, current_case, anchors, *, route=None):
                                                           if key.lower() in session_headers})
                 session = next((value for name, value in request.header_items()
                                 if name.lower() in ("x-magpie-session", "x-magpie-conversation")), None)
-                events.emit(key, "model", start_ns=start, provider=events.gateway_name, model=model,
+                pending.get().update(key=key, start_ns=start, provider=events.gateway_name, model=model,
                             _request_session=session,
                             served_model=result.get("model"), response_id=result.get("id"),
                             purpose=(budget.stage if budget is not None else None) or kind,
                             usage=usage, usage_source=events.gateway_usage, fixture=events.capture_http and events.gateway_usage == "fixture",
                             pinned_route=pinned, route_mismatch=route_mismatch, request_sha256=sha256(request.data).hexdigest(),
                             requested_tier=route.tier if pinned else None,
-                            status="failed" if error else "ok", error=error, **evidence)
+                            status="ok", error=None, http_status=http_status, **evidence)
         return open_request
 
     if route is not None:
         stack.enter_context(patch.object(jev.JevClient, "_post", offline_judge))
     for module, kind in ((llm, "回复模型"), (jev, "意图判断")):
+        stack.enter_context(patch.object(module, "model_call", checked(module.model_call)))
         stack.enter_context(patch.object(module, "_opener", build_deadline_opener(proxies={})))
         stack.enter_context(patch.object(module, "urlopen", observed(module.urlopen, kind)))
 
@@ -195,16 +218,10 @@ def retry_evidence(row):
             or not route.get("done") or route.get("status") != 200):
         return None
     attempts = route.get("tries")
-    if not isinstance(attempts, list) or len(attempts) != int(tries):
-        return None
-    # 路由错误可含整段提示词和聊天原文。只取已完成尝试的状态码与计时。
-    result = []
-    for attempt in attempts:
-        if (not isinstance(attempt, dict) or not attempt.get("done")
-                or type(attempt.get("status")) is not int or type(attempt.get("ms")) is not int):
-            return None
-        result.append(dict(status=attempt["status"], ms=attempt["ms"]))
-    return result
+    timings = attempt_timings(attempts, tries)
+    if timings and all(attempt.get("done") for attempt in attempts):
+        return timings
+    return None
 
 
 def reconcile_billing(events, gateway_rows):
