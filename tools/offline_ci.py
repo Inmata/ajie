@@ -63,22 +63,6 @@ def run_module(name):
                 timing=result.timing)
 
 
-def work_groups(modules):
-    # 诊断读锁在整台机器只有一份。相关验收串行执行，其他测试仍可并行。
-    locked = tuple(name for name in modules if name.startswith(("test_trace_", "test_ajie_management",
-                                                               "test_ajie_live", "test_ajie_capabilities",
-                                                               "test_ajie_reply_trace",
-                                                               "test_ajie_persona", "test_ajie_task_evidence",
-                                                               "test_settings_contracts", "test_room_plugin_options")))
-    groups = [locked] if locked else []
-    groups.extend((name,) for name in modules if name not in locked)
-    return sorted(groups, key=lambda group: sum(modules[name] for name in group), reverse=True)
-
-
-def run_group(names):
-    return [run_module(name) for name in names]
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--start-directory", type=Path, default=ROOT / "tests")
@@ -104,12 +88,12 @@ def main(argv=None):
     if args.quick:
         required = [name for name in required if name.startswith(QUICK)]
     modules = Counter(name.split(".", 1)[0] for name in found)
-    groups = work_groups(modules)
+    order = sorted(modules, key=modules.get, reverse=True)
     if args.jobs == 1:
-        results = [row for group in groups for row in run_group(group)]
+        results = [run_module(name) for name in order]
     else:
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-            results = [row for group in pool.map(run_group, groups) for row in group]
+            results = list(pool.map(run_module, order))
     passed, ran = Counter(), Counter()
     elapsed = round(time.perf_counter() - started, 3)
     skipped = sum(len(row["skipped"]) for row in results)
