@@ -116,7 +116,11 @@ class Store:
                 ON CONFLICT(run) DO UPDATE SET updated_ns=excluded.updated_ns,
                     allocated=excluded.allocated, committed=excluded.committed,
                     closed=excluded.closed, coverage_unknown=excluded.coverage_unknown,
-                    gaps=excluded.gaps""",
+                    gaps=excluded.gaps
+                -- 看板按运行时段判断记录是否完整，保留有缺口的运行时钟。
+                WHERE excluded.closed OR excluded.coverage_unknown OR runs.pruned OR runs.gaps != '[]'
+                   OR (runs.allocated, runs.committed, runs.gaps) !=
+                      (excluded.allocated, excluded.committed, excluded.gaps)""",
                        (owner.run, owner.build, self.started, now, allocated, through, int(final),
                         int(owner.coverage_unknown), json.dumps(gap_rows, separators=(",", ":"))))
         owner._initialized = True

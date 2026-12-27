@@ -19,6 +19,36 @@ class CoalescingTests(unittest.TestCase):
         self.directory = Path(directory.name)
         self.addCleanup(diag.uninstall)
 
+    def test_healthy_idle_has_no_writes_but_retention_and_coverage_still_advance(self):
+        with patch("wxbot_framework.diagnostics.recorder.Recorder._write"):
+            rec = diag.install(self.directory)
+            self.assertIsNotNone(diag.emit("ingress.received"))
+            with closing(Store(rec)) as store:
+                db = store.db
+                store.commit(rec._take(), set(), False)
+                pending = rec._take()
+                changes = db.total_changes
+                store.commit(pending, set(), False)
+                self.assertEqual(db.total_changes, changes)
+                with db:
+                    db.execute("UPDATE events SET expires_ns=0")
+                store.commit(pending, set(), False)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM events").fetchone(), (0,))
+                self.assertEqual(db.execute("SELECT pruned, committed FROM runs").fetchone(), (1, 1))
+                # 看板按时间窗标记缺失，裁剪后的空闲轮次也需要刷新时间。
+                changes = db.total_changes
+                store.commit(pending, set(), False)
+                self.assertGreater(db.total_changes, changes)
+                store.commit(pending, set(), True)
+                self.assertEqual(db.execute("SELECT closed FROM runs").fetchone(), (1,))
+
+    def test_clean_shutdown_without_new_events_still_closes_run(self):
+        rec = diag.install(self.directory)
+        self.assertTrue(rec.sync())
+        diag.uninstall()
+        with closing(sqlite3.connect(self.directory / DB)) as db:
+            self.assertEqual(db.execute("SELECT closed, committed FROM runs").fetchall(), [(1, 0)])
+
     def test_oldest_event_bounds_wait_and_urgent_transitions_bypass_it(self):
         with patch("wxbot_framework.diagnostics.recorder.Recorder._write"):
             rec = diag.install(self.directory)
