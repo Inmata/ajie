@@ -107,7 +107,10 @@ class AcceptanceReportTest(unittest.TestCase):
         self.assertEqual(row["state"], "failed")
         self.assertEqual(row["first_progress_ms"], 2)
         self.assertEqual(row["confirmed_answers"], 0)
+        self.assertEqual(row["first_backend_status_ms"], 5)
         self.assertIsNone(row["first_backend_answer_ms"])
+        self.assertIsNone(row["first_backend_coverage"])
+        self.assertIsNone(row["last_submission_coverage"])
         self.assertIsNone(row["first_answer_ms"])
         self.assertIsNone(row["final_answer_ms"])
 
@@ -218,6 +221,8 @@ class AcceptanceReportTest(unittest.TestCase):
         self.assertEqual(before["first_answer_ms"], 20)
         self.assertEqual(before["final_answer_ms"], 20)
         self.assertEqual(before["last_submission_ms"], 6)
+        self.assertEqual(before["first_backend_coverage"],
+                         {"covered_ms": 5, "unlocated_ms": 1, "stage_ms": {"queue": 5}})
         self.assertEqual(before["late_receipts"], 1)
         self.assertEqual(before["unverified_receipts"], 1)
         coverage = before["first_answer_coverage"]
@@ -296,18 +301,30 @@ class AcceptanceReportTest(unittest.TestCase):
     def test_history_separates_backend_success_from_status_and_receiver(self):
         history = [
             event("H01", "ingress", 1, source="history"),
+            event("H01", "submitted", 1, purpose="progress", status="failed"),
+            event("H01", "submitted", 1, purpose="status", verified=False),
             event("H01", "submitted", 2, purpose="status", status="submitted"),
             event("H01", "received", 3, purpose="status", medium="text"),
             event("H01", "submitted", 4, purpose="answer", status="failed"),
             event("H01", "submitted", 5, purpose="answer", status="submitted"),
-            event("H01", "end", 6, status="submitted", expectation="text"),
+            event("H01", "submitted", 7, purpose="answer", status="submitted"),
+            event("H01", "stage", 8, stage="writer", start_ns=3_000_000),
+            event("H01", "end", 9, status="submitted", expectation="text"),
         ]
         row = build_report({"H01": history}, {})["pairs"][0]["baseline"]
         self.assertEqual(row["state"], "backend_only")
         self.assertEqual(row["gaps"], ["missing_receiver_confirmation"])
         self.assertEqual(row["first_backend_answer_ms"], 4)
         self.assertEqual(row["first_submission_ns"], 5_000_000)
-        self.assertEqual(row["last_submission_ns"], 5_000_000)
+        self.assertEqual(row["last_submission_ns"], 7_000_000)
+        self.assertIsNone(row["first_backend_progress_ms"])
+        self.assertEqual(row["first_backend_status_ms"], 1)
+        self.assertEqual(row["first_backend_coverage"]["covered_ms"], 2)
+        self.assertEqual(row["last_submission_coverage"]["covered_ms"], 4)
+        for name in ("first_backend", "last_submission"):
+            split = row[name + "_coverage"]
+            total = row["first_backend_answer_ms" if name == "first_backend" else "last_submission_ms"]
+            self.assertEqual(split["covered_ms"] + split["unlocated_ms"], total)
         self.assertIsNone(row["first_answer_ms"])
         self.assertIsNone(row["final_answer_ms"])
 

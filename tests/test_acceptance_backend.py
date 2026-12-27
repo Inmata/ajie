@@ -25,6 +25,24 @@ def trace(kind, at, *, source=SOURCE, offset=10**15, **fields):
 
 
 class BackendAcceptanceTests(unittest.TestCase):
+    def test_intake_and_dispatch_use_only_one_matching_start_in_the_same_run(self):
+        prefix = trace("ingress", 6_000_000, start_ns=1_000_000)
+        begin = trace("begin", 9_000_000, stage="插件开始执行")
+        rest = [trace("backend_receipt", 15_000_000, boundary_ns=14_000_000, status="submitted",
+                      purpose="answer", medium="text"),
+                trace("turn_closed", 16_000_000, submitted=True),
+                trace("ingress", 18_000_000, source=SOURCE + 1, start_ns=17_000_000)]
+        events = [e for e in convert([prefix, begin, *rest], MANIFEST) if e["case_id"] == "H01"]
+        row = analyze_case(events, {})
+        self.assertEqual(row["first_backend_answer_ms"], 13)
+        self.assertEqual(row["first_backend_coverage"],
+                         {"covered_ms": 8, "unlocated_ms": 5,
+                          "stage_ms": {"后台接收至受理": 5, "受理至插件开始执行": 3}})
+        restart = "2026-12-05 08:01:01,001 INFO [Bot] 框架已启动；\n"
+        for middle in ([begin, begin], [restart, begin], [trace("begin", 4_000_000, stage="插件开始执行")]):
+            with self.subTest(middle=middle):
+                self.assertFalse(any(e["kind"] == "stage" for e in convert([prefix, *middle, *rest], MANIFEST)))
+
     def test_direct_writer_failure_remains_visible_with_no_fake_backend_answer(self):
         events = list(convert([
             trace("ingress", 101_000_000, start_ns=100_000_000),
@@ -72,6 +90,8 @@ class BackendAcceptanceTests(unittest.TestCase):
         self.assertEqual(len([event for event in events if event["cohort"] == "history"]), len(sample))
         report = analyze_case(sample, {})
         self.assertEqual(report["state"], "backend_only")
+        self.assertEqual(report["first_backend_progress_ms"], 50)
+        self.assertIsNone(report["first_progress_ms"])
         self.assertEqual(report["first_backend_answer_ms"], 140)
         self.assertIsNone(report["first_answer_ns"])
         self.assertIsNone(report["final_answer_ns"])

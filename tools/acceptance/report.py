@@ -243,11 +243,14 @@ def expectation_met(expected, answers):
     return False
 
 
+def confirmed_submission(event):
+    return (event["kind"] == "submitted" and event.get("verified") is not False
+            and event.get("status") in (None, "ok", "success", "submitted", "confirmed"))
+
+
 def delivery_evidence(events):
     """按本轮隔离收件端的分件编号对账。旧日志没有编号时，保留原有观测，段号未知。"""
-    submitted = [e for e in events if e["kind"] == "submitted" and e.get("purpose") == "answer"
-                 and e.get("verified") is not False
-                 and e.get("status") in (None, "ok", "success", "submitted", "confirmed")]
+    submitted = [e for e in events if e.get("purpose") == "answer" and confirmed_submission(e)]
     received = [e for e in events if e["kind"] == "received" and e.get("verified") is not False]
     if not any(e.get("purpose") == "answer" and e.get("delivery_id") is not None for e in submitted + received):
         return submitted, received, None, []
@@ -377,6 +380,10 @@ def analyze_case(events, plan):
                         or source == "history" and expected != "silence"):
         gaps.append("missing_receiver_confirmation")
     final = latest if state == "passed" else None
+    notices = {}
+    for event in in_window:
+        if event.get("purpose") in ("progress", "status") and confirmed_submission(event):
+            notices.setdefault(event["purpose"], event["at_ns"])
     first_submission = submitted[0]["at_ns"] if submitted else None
     last_submission = submitted[-1]["at_ns"] if submitted else None
     text_check = {key: closing[key] for key in ("text_matches_fixture", "historical_text_parts",
@@ -393,6 +400,8 @@ def analyze_case(events, plan):
                 ingress_ns=start, end_ns=end,
                 first_answer_ns=first, final_answer_ns=final,
                 first_submission_ns=first_submission, last_submission_ns=last_submission,
+                first_backend_progress_ms=elapsed_ms(start, notices.get("progress")),
+                first_backend_status_ms=elapsed_ms(start, notices.get("status")),
                 first_progress_ms=elapsed_ms(start, progress[0]["at_ns"] if progress else None),
                 first_progress_signal_ms=elapsed_ms(start, progress_signal[0]["at_ns"] if progress_signal else None),
                 first_answer_ms=elapsed_ms(start, first), final_answer_ms=elapsed_ms(start, final),
@@ -405,6 +414,8 @@ def analyze_case(events, plan):
                 unknown_receipts=len(unknown), unverified_receipts=len(unverified),
                 late_receipts=late, first_answer_coverage=coverage(valid, start, first),
                 final_answer_coverage=coverage(valid, start, final),
+                first_backend_coverage=coverage(valid, start, first_submission),
+                last_submission_coverage=coverage(valid, start, last_submission),
                 calls=calls, model_cache=cache_groups(calls), accounting=account_calls(calls), **gateway_attempts(calls),
                 preparation_coverage=coverage(valid, start, min(
                     (call["start_ns"] for call in calls if call["purpose"] in WRITE_PURPOSES
@@ -480,7 +491,7 @@ def write_report(report, output):
     fields = ("source", "cohort", "state", "ingress_ns", "first_answer_ns", "final_answer_ns", "end_ns",
               "first_submission_ns", "last_submission_ns", "first_progress_ms",
               "first_answer_ms", "final_answer_ms", "first_observed_answer_ms", "last_answer_ms",
-              "first_backend_answer_ms", "last_submission_ms",
+              "first_backend_progress_ms", "first_backend_status_ms", "first_backend_answer_ms", "last_submission_ms",
               "unknown_receipts", "gateway_extra_attempts", "gateway_unknown_calls", "gateway_retry_detail",
               "gaps", "reasons")
     with (output / "paired.tsv").open("w", encoding="utf-8", newline="") as stream:

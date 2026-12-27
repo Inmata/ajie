@@ -2,6 +2,10 @@
 
 从包含本工具的工作树运行命令。准备两版代码的工作树、冻结用例文件和本机模型网关配置。原消息和快照留在本机 `.runtime`，统计报告只写案例编号和测量值。
 
+`paired.tsv` 中 `first_backend_progress_ms`、`first_backend_status_ms`、`first_backend_answer_ms` 和 `last_submission_ms` 分别计到后台首次进度、首次状态、首段正文与末段正文提交确认。缺失留空。进度、失败通知和整批回放结束时间不计作首答。收件端另看 `first_answer_ms` 与 `final_answer_ms`，离线收件端仅用于隔离比较。
+
+`report.json` 中 `first_backend_coverage`、`last_submission_coverage` 分别在首段、末段提交处截断。重叠区间合并后，`covered_ms` 加 `unlocated_ms` 等于同一条的完整经过时间。分项 `stage_ms` 可能嵌套或并行，不能直接相加。旧后台日志同次运行中有唯一的受理和执行开始记录时，另外列出后台接收至受理、受理至插件开始执行。两段包含处理和等待，缺少明细的部分不归因到某个操作。
+
 ## 冻结用例
 
 把 `$robot` 设为机器人工作树的绝对路径。`--date` 选择受理日志日期。追加 `--history-id` 和原消息编号可指定固定故障，每条追加一次。已有的冻结文件可直接重复使用。

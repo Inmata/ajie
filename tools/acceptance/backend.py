@@ -136,6 +136,14 @@ def convert(log, manifest):
             visible = [event for epoch, _, event in rows if event and (
                 signal is None or (epoch == signal[0] and event["at_ns"] >= signal[1]["at_ns"])
             )]
+        if signal is not None and len(segments) == 1:
+            # 旧日志把接收时刻放在 start_ns，写出 ingress 时已经完成艾特受理。
+            accepted = next(row["mono_ns"] for _, row, event in rows if event and event["kind"] == "ingress")
+            begins = [row["mono_ns"] for _, row, _ in rows
+                      if row.get("kind") == "begin" and row.get("stage") == "插件开始执行"]
+            if len(begins) == 1 and accepted <= begins[0]:
+                visible.append(dict(kind="stage", stage="后台接收至受理", start_ns=signal[1]["at_ns"], at_ns=accepted))
+                visible.append(dict(kind="stage", stage="受理至插件开始执行", start_ns=accepted, at_ns=begins[0]))
         closes = [(epoch, row) for epoch, row, _ in rows if row.get("kind") == "turn_closed"]
         if signal is not None and len(closes) == 1:
             segment, close = closes[0]
