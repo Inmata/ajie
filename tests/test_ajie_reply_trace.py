@@ -40,7 +40,9 @@ class ReplyTraceTest(TestCase):
         self.host.receiver.receive(fixture.PRIVATE, sequence=56)
         self.assertTrue(self.host.receiver.sent.wait(5))
         self.api({"action": "stop"})
-        task = self.host.m.state()["tasks"][0]
+        state = self.host.m.state()
+        self.assertTrue(state["tasks"], state["metrics"])
+        task = state["tasks"][0]
         self.assertEqual(self.catalog()["tasks"][0]["id"], task["id"])
         self.root = task["id"]
 
@@ -93,9 +95,10 @@ class ReplyTraceTest(TestCase):
             self.act(room=fixture.OFF, reveal=True)
         with self.assertRaises(ValueError):
             self.act(id="x", reveal=True)
-        with read_slot() as acquired:
+        with read_slot(self.folder) as acquired:
             self.assertTrue(acquired)
-            with self.assertRaises(ValueError):
+            self.assertIn("正忙", self.host.m.state()["metrics"]["notice"])
+            with self.assertRaisesRegex(ValueError, "正忙"):
                 self.act(reveal=True)
 
     def test_encrypted_case_survives_event_rollover_replays_locally_and_forgets(self):
@@ -165,6 +168,26 @@ class ReplyTraceTest(TestCase):
         self.assertEqual(self.act()["flow"], original)
         self.act("observe", observation=None)
         self.assertIsNone(self.act()["record"]["observation"])
+
+    def test_expired_permission_query_reports_timeout_without_marking_the_reply(self):
+        self.recorded()
+        with patch("wxbot_framework.diagnostics.dashboard.DASHBOARD_BUDGET", 0):
+            state = self.host.m.state()
+            self.assertEqual(state["tasks"], [])
+            self.assertIn("超时", state["metrics"]["notice"])
+            with self.assertRaisesRegex(ValueError, "超时"):
+                self.act("mark", op="issue")
+        self.assertIsNone(self.act()["record"]["label"])
+
+    def test_another_instance_reading_does_not_hide_or_block_marking_a_reply(self):
+        self.recorded()
+        other = self.host.temp / "second" / ".runtime" / "local-trace"
+        other.mkdir(parents=True)
+        with read_slot(other) as acquired:
+            self.assertTrue(acquired)
+            self.assertEqual([task["id"] for task in self.host.m.state()["tasks"]], [self.root])
+            self.act("mark", op="issue")
+        self.assertEqual(self.act()["record"]["label"], "issue")
 
     def test_disabling_capture_clears_saved_scope_and_cannot_revive_it(self):
         self.recorded()

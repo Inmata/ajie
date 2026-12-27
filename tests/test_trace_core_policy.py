@@ -115,7 +115,7 @@ class PolicyTests(unittest.TestCase):
 
     def test_malformed_number_is_rejected_before_the_reader_lease(self):
         self.record()
-        with reader.read_slot() as acquired:
+        with reader.read_slot(self.directory) as acquired:
             self.assertTrue(acquired)
             for invalid in ("0", "123\n4", str(2**64)):
                 self.assertEqual("invalid", self.search(native_number=invalid)["status"])
@@ -237,7 +237,7 @@ class PolicyTests(unittest.TestCase):
         self.record()
         old = self.scope
         self.reset_epoch()
-        with reader.read_slot() as acquired:
+        with reader.read_slot(self.directory) as acquired:
             self.assertTrue(acquired)
             diag.revoke(old)
             diag.request_scope_refresh()
@@ -311,7 +311,7 @@ class PolicyTests(unittest.TestCase):
 
         self.record()
         before = self.scope
-        with reader.read_slot() as acquired:
+        with reader.read_slot(self.directory) as acquired:
             self.assertTrue(acquired)
             diag.request_scope_refresh()
             self.assertTrue(self.rec.sync())

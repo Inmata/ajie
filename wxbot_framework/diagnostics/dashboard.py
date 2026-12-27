@@ -68,13 +68,22 @@ SUMMARY_EVENTS = (*FIRST_EVENTS, "model.attempt", "front.stop",
 EVENT_FACTS = CODE_FIELDS | set(TOKENS) | {"usage_reported", "attempt", "ordinal", "count", "returned", "cached"}
 
 
+def access_notice(error, fallback):
+    code = getattr(error, "sqlite_errorcode", None)
+    if isinstance(error, BlockingIOError) or code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        return "任务记录正忙，暂时无法读取，请稍后刷新"
+    if isinstance(error, TimeoutError) or code == sqlite3.SQLITE_INTERRUPT:
+        return "查询任务记录超时，请稍后刷新"
+    return fallback
+
+
 @contextmanager
 def authorized_dashboard(directory, path, config):
     """共用一次只读授权和查询期限，不将未启用的群交给界面。"""
     database = directory / DB
-    with read_slot() as acquired:
+    with read_slot(directory) as acquired:
         if not acquired:
-            raise TimeoutError
+            raise BlockingIOError
         key = read_key(directory)
         expected = policy_tag(directory, key, path)
         names = model_names(key, config)
@@ -311,8 +320,8 @@ def overview(store, config, cancellable):
         try:
             rows, incomplete = allowed_events(store.path.parent / ".runtime/local-trace", store.path, config,
                                   min(first * 1_000_000_000, midnight), time.time_ns())
-        except (sqlite3.Error, OSError, ValueError, TimeoutError):
-            problem = "任务记录暂时无法读取"
+        except (sqlite3.Error, OSError, ValueError) as error:
+            problem = access_notice(error, "任务记录暂时无法读取")
     else:
         problem = "当前没有启用持久任务记录"
     metrics, tasks = summarize(rows, config, now, cancellable)

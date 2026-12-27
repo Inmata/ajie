@@ -7,7 +7,7 @@ import time
 from zoneinfo import ZoneInfo
 
 from wxbot_framework.diagnostics.dashboard import (
-    DASHBOARD_BUDGET, STEPS, SUMMARY_EVENTS, authorized_dashboard, summarize, summary_rows,
+    DASHBOARD_BUDGET, STEPS, SUMMARY_EVENTS, access_notice, authorized_dashboard, summarize, summary_rows,
 )
 from wxbot_framework.diagnostics.reader import DB, query
 from wxbot_framework.diagnostics.recorder import LIVE
@@ -194,5 +194,5 @@ def operate(runtime, action, body):
     try:
         with runtime.lock:
             return _operate(runtime.store, action, body)
-    except (sqlite3.Error, OSError, TimeoutError):
-        raise ValueError("回复记录暂时无法读写，请检查本机日志空间或稍后刷新") from None
+    except (sqlite3.Error, OSError) as error:
+        raise ValueError(access_notice(error, "回复记录暂时无法读写，请检查本机日志空间或稍后刷新")) from None

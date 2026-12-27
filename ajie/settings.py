@@ -297,7 +297,7 @@ class Settings(ConfigStore):
             try:
                 with self._retire_scenes(previous, updated):
                     return self.save(updated)
-            except (TimeoutError, sqlite3.Error):
+            except (BlockingIOError, TimeoutError, sqlite3.Error):
                 raise ValueError("本机追踪记录正忙，暂时无法清理，请稍后再保存") from None
 
     def _retire_scenes(self, previous, updated):

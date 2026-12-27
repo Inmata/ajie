@@ -100,7 +100,7 @@ class Recorder:
             if self.policy_tag != UNMANAGED:
                 self._refresh = object()
                 try:
-                    with read_slot() as acquired:
+                    with read_slot(self.directory) as acquired:
                         if acquired:
                             self.grants = self._load_grants()
                             self._applied = self._refresh
@@ -136,7 +136,7 @@ class Recorder:
         grants = None
         try:
             with ExitStack() as lease:
-                if lease.enter_context(read_slot()):
+                if lease.enter_context(read_slot(self.directory)):
                     grants = self._load_grants()
                     permitted = frozenset(scope for _, scope in grants.values())
                     if self._confirmed - permitted:

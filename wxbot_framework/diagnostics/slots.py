@@ -1,8 +1,6 @@
 """Global non-waiting diagnostic reader lease."""
 from contextlib import contextmanager
 import os
-from pathlib import Path
-import tempfile
 
 if os.name == "nt":
     import ctypes
@@ -19,12 +17,14 @@ else:
 
 
 @contextmanager
-def read_slot():
-    """Process-independent try-acquire; no per-request lock file in the source tree."""
+def read_slot(directory):
+    """同一追踪目录的跨进程读操作互斥，不阻塞其他实例。"""
     if os.name == "nt":
         # The existence of this handle, not mutex ownership, is the lease.
+        identity = os.stat(directory)
+        name = f"Global\\Ajie.Trace.Read.{identity.st_dev:x}.{identity.st_ino:x}"
         ctypes.set_last_error(0)
-        handle = _create(None, False, "Global\\Helper.LocalTrace.Read.v1")
+        handle = _create(None, False, name)
         acquired = bool(handle) and ctypes.get_last_error() != 183
         try:
             yield acquired
@@ -33,8 +33,7 @@ def read_slot():
                 _close(handle)
         return
 
-    path = Path(tempfile.gettempdir()) / "helper-localtrace-v1.read"
-    fd = os.open(path, os.O_CREAT | os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

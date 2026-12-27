@@ -220,7 +220,7 @@ class TaskPrivacy(TestCase):
         with patch.object(reader, "authorization", slow_check):
             detail = host.api({"action": "task", "id": task["id"]})
             self.assertTrue(detail["events"])
-        with read_slot() as acquired:
+        with read_slot(host.m.directory / ".runtime" / "local-trace") as acquired:
             self.assertTrue(acquired)
             with self.assertRaisesRegex(ValueError, "暂时无法读取"):
                 host.api({"action": "task", "id": task["id"]})

@@ -28,7 +28,7 @@ def scope_ref(directory, account, room, generation=None, *, policy_file=None):
     policy_tag(Path(directory).resolve(), key, policy_file)
     if policy_file is None:
         return token(key, "scope", account, room, generation if generation is not None else 0)
-    with read_slot() as acquired:
+    with read_slot(directory) as acquired:
         if not acquired:
             return None
         deadline = time.monotonic() + DEADLINE_SECONDS
@@ -232,12 +232,15 @@ def query(directory, *, view="find", root=None, scope=None, subject=None, parent
         if not number or subject is not None:
             return _blank("invalid", now)
     try:
-        with read_slot() as acquired:
+        directory = Path(directory).resolve()
+        missing_policy = require_policy and view != "health" and policy_file is None
+        if not directory.is_dir():
+            return _blank("forbidden" if missing_policy else "missing", now)
+        with read_slot(directory) as acquired:
             if not acquired:
                 return _blank("busy", now)
-            if require_policy and view != "health" and policy_file is None:
+            if missing_policy:
                 return _blank("forbidden", now)
-            directory = Path(directory).resolve()
             path = directory / DB
             live = LIVE.get(directory)
             if live is not None and live.problem == "forbidden":

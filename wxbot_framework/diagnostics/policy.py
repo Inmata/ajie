@@ -90,7 +90,7 @@ def management_owner(key, policy_file):
 
 
 def authorization(key, policy_file, deadline):
-    """Return opaque grants only. Caller must hold the shared host read slot."""
+    """Return opaque grants only. Caller must hold this instance's read slot."""
     config, options, members_path = _settings(policy_file)
     account = config.get("wechat_account")
     allow = config.get("chat_allowlist", [])

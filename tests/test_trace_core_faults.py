@@ -98,7 +98,7 @@ class Faults(unittest.TestCase):
     def test_active_read_slot_shared_with_other_processes(self):
         rec = diag.install(self.directory)
         self.assertTrue(rec.sync())
-        with reader.read_slot() as acquired:
+        with reader.read_slot(self.directory) as acquired:
             self.assertTrue(acquired)
             self.assertEqual("busy", reader.query(self.directory)["status"])
             child = subprocess.run([sys.executable, "-B", "-m", "tools.trace_query",
