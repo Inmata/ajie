@@ -6,6 +6,16 @@ from ..timeutil import BEIJING, iso_utc
 from .context_tools import ContextToolError
 
 
+def received_window(values, since, until):
+    # 两代记录均为 UTC 微秒，时区后缀分别为 +00:00 和 Z。
+    clause = ""
+    for boundary, op in ((since, ">="), (until, "<")):
+        if boundary is not None:
+            clause += " AND replace(received_at,'+00:00','Z')" + op + "?"
+            values.append(iso_utc(boundary))
+    return clause
+
+
 def calendar_bound(value, *, end=False):
     if value is None:
         return None
@@ -45,12 +55,7 @@ class HistoryQuery:
             values.append(sender)
         if firsthand:
             sql += " AND context_kind<>'forwarded' AND text NOT LIKE '[合并转发]%'"
-        if since is not None:
-            sql += " AND replace(received_at,'+00:00','Z')>=?"
-            values.append(iso_utc(since))
-        if until is not None:
-            sql += " AND replace(received_at,'+00:00','Z')<?"
-            values.append(iso_utc(until))
+        sql += received_window(values, since, until)
         conditions = {"chat": "is_conversation_text(text)=1", "commands": "is_conversation_text(text)=2",
                       "all": "is_conversation_text(text)>0"}
         if message_kind not in conditions:
@@ -63,10 +68,7 @@ class HistoryQuery:
         if within_sender is not None:
             self.cte += " AND sender_id=?"
             values.append(within_sender)
-        for boundary, op in ((narrow_since, ">="), (narrow_until, "<")):
-            if boundary is not None:
-                self.cte += " AND replace(received_at,'+00:00','Z')" + op + "?"
-                values.append(iso_utc(boundary))
+        self.cte += received_window(values, narrow_since, narrow_until)
         if keywords:
             if (not isinstance(keywords, (list, tuple)) or len(keywords) > 8 or
                     any(not isinstance(w, str) or not 1 <= len(w.strip()) <= 80 for w in keywords)):

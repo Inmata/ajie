@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from .. import diagnostics as diag
 from ..commands import effective_text
 from ..timeutil import iso_utc, parse_utc
+from .history_query import received_window
 from .members import (BEIJING, ChatSnapshot, ConversationSnapshot, GroupChatSnapshot, MemberError,
                       SnapshotExpired)
 
@@ -113,7 +114,7 @@ class ConversationHistory:
             rows = db.execute("""SELECT * FROM messages WHERE account=? AND room=? AND sender_id=?
                 AND replace(received_at,'+00:00','Z')>=? AND replace(received_at,'+00:00','Z')<?
                 AND bot_generated=0 ORDER BY id""",
-                              (members.account, room, member.wxid, iso_utc(start), iso_utc(end))).fetchall()
+                              (members.account, room, member.wxid, start, end)).fetchall()
             return ChatSnapshot(member, day, state[0], tuple(dict(row) for row in rows))
 
     def today_group_snapshot(self, room):
@@ -296,10 +297,8 @@ class ConversationHistory:
         """引用指定编号时必须命中；未提供编号时才可匹配唯一原文，带回实际被答的问题。"""
         if not native_id and not text:
             return ()
-        options = dict(before_id=snapshot.anchor_id, context=True, limit=2, include_bot=True)
-        matched = self.recent_rows(snapshot.room, reference=(native_id, ""), **options) if native_id else []
-        if not native_id and text:
-            matched = self.recent_rows(snapshot.room, reference=("", text), **options)
+        matched = self.recent_rows(snapshot.room, reference=(native_id, "" if native_id else text),
+                                   before_id=snapshot.anchor_id, context=True, limit=2, include_bot=True)
         if len(matched) != 1:
             return ()
         selected = matched[0]
@@ -361,8 +360,13 @@ class ConversationHistory:
                 values.append(members.account)
             if reference is not None:
                 native_id, text = reference
-                sql += " AND ((?<>'' AND context_message_id=?) OR (?<>'' AND text=?))"
-                values.extend((native_id, native_id, text, text))
+                # 单独按微信消息编号查，避免正文的 OR 条件让 SQLite 扫过整个群。
+                if text:
+                    sql += " AND (context_message_id=? OR text=?)"
+                    values.extend((native_id or None, text))
+                else:
+                    sql += " AND context_message_id=?"
+                    values.append(native_id or None)
             if sender_id is not None:
                 sql += " AND sender_id=?"
                 values.append(sender_id)
@@ -372,12 +376,7 @@ class ConversationHistory:
             if after_id is not None:
                 sql += " AND id>?"
                 values.append(after_id)
-            if since is not None:
-                sql += " AND replace(received_at,'+00:00','Z')>=?"
-                values.append(iso_utc(since))
-            if until is not None:
-                sql += " AND replace(received_at,'+00:00','Z')<?"
-                values.append(iso_utc(until))
+            sql += received_window(values, since, until)
             if keywords:
                 sql += " AND (" + " OR ".join("instr(lower(text),?)>0" for _ in keywords) + ")"
                 values.extend(keywords)
@@ -491,7 +490,6 @@ class ConversationHistory:
         if since is not None:
             if not isinstance(since, datetime) or since.tzinfo is None or since.utcoffset() is None:
                 raise MemberError("since 应为带时区的 datetime")
-            since = iso_utc(since)
         with self._lock:
             self.rollover()
             member = members.resolve(name, room)
@@ -499,8 +497,6 @@ class ConversationHistory:
                 raise MemberError(f"{member.name} 尚未绑定微信 ID")
             sql = "SELECT * FROM messages WHERE account=? AND room=? AND sender_id=? AND session_id<>'bot-reply'"
             values = [members.account, member.room, member.wxid]
-            if since is not None:
-                sql += " AND replace(received_at,'+00:00','Z')>=?"
-                values.append(iso_utc(since))
+            sql += received_window(values, since, None)
             rows = members.connection().execute(sql + " ORDER BY id DESC LIMIT ?", [*values, limit]).fetchall()
             return [dict(row) for row in reversed(rows)]

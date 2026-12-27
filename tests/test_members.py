@@ -180,11 +180,21 @@ class MemberTests(unittest.TestCase):
     def test_limit_and_time_filter_return_chronological_records(self):
         self.store.bind("成员乙", ROOM, JING)
         self.store.record(self.message("第一句", sequence=1))
-        since = datetime.now(timezone.utc)
         self.store.record(self.message("第二句", sequence=2))
+        start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        since = start + timedelta(microseconds=1)
+        with self.store.transaction() as db:
+            db.execute("UPDATE messages SET received_at=? WHERE sequence=1", (start.isoformat(timespec="microseconds"),))
+            db.execute("UPDATE messages SET received_at=? WHERE sequence=2", (since.isoformat().replace("+00:00", "Z"),))
         self.assertEqual([r["text"] for r in self.store.history("成员乙", limit=1)], ["第二句"])
         self.assertEqual([r["text"] for r in self.store.history("成员乙", since=since)], ["第二句"])
         self.assertEqual([r["text"] for r in self.store.history("成员乙")], ["第一句", "第二句"])
+        self.assertEqual([r["text"] for r in self.store.recent_rows(ROOM, since=start, until=since)], ["第一句"])
+        from wxbot_framework.conversation.history_query import HistoryQuery
+        question = self.message("他说了什么？", sequence=3)
+        self.store.record(question)
+        query = HistoryQuery(self.store, self.store.conversation_snapshot(question), since=start, narrow_until=since)
+        self.assertEqual(query.distribution(), {"2026-12-01": 1})
         for limit in (True, 0, 1001):
             with self.assertRaises(MemberError):
                 self.store.history("成员乙", limit=limit)
@@ -324,6 +334,28 @@ class MemberTests(unittest.TestCase):
             self.assertTrue(self.store.record(echo("历史消息", 2)))
         finally:
             db.set_progress_handler(None, 0)
+
+    def test_native_reference_reads_only_the_authorized_message_in_a_long_history(self):
+        self.store.rollover()
+        with self.store.transaction() as db:
+            db.executemany("""INSERT INTO messages
+                (account,room,sender_id,text,received_at,session_id,sequence,is_self,context_message_id)
+                VALUES(?,?,?,?,'2020-01-01T00:00:00Z','archive',0,0,?)""",
+                ((ROBOT, ROOM, SMALL, f"消息{i}", str(10000 + i)) for i in range(4096)))
+        question = self.message("他说的是哪条？")
+        self.store.record(question)
+        snapshot = self.store.conversation_snapshot(question)
+        db.set_progress_handler(lambda: 1, 6000)
+        try:
+            rows = self.store.reference_chain(snapshot, "10001", "消息4095")
+            self.assertEqual([row["text"] for row in rows], ["消息1"])
+            self.assertEqual(self.store.reference_chain(snapshot, "99999", "消息1"), ())
+        finally:
+            db.set_progress_handler(None, 0)
+        rows = self.store.reference_chain(snapshot, "", "消息1")
+        self.assertEqual([row["context_message_id"] for row in rows], ["10001"])
+        self.store.reset_context(ROOM)
+        self.assertEqual(self.store.reference_chain(snapshot, "10001", "消息1"), ())
 
     def test_mention_snapshot_reads_recent_room_messages_in_order_without_scanning_history(self):
         self.store.rollover()
