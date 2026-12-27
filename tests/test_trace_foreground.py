@@ -52,6 +52,44 @@ class ForegroundTrace(unittest.TestCase):
         self.assertEqual((refused["reason"], refused["attempt_no"]), ("speaker_label", 1))
         self.assertEqual(len(self.fields(rows, "writer.draft")), 1)
 
+    def test_clearing_history_during_initial_draft_prevents_resending_it_for_rewrite(self):
+        h = self.replay()
+        writes = []
+
+        def write(system, user, **kwargs):
+            writes.append(user)
+            if len(writes) == 1:
+                h.f.members.clear(web.ROOM)
+                return "刚才我是回 [P1] 的。"
+            return "我说顺嘴了。"
+
+        h.model.complete_text = write
+        h.say("你咋又提这事了", data={"is_at_self": True})
+        self.assertEqual(len(writes), 1)
+        self.assertIn("你咋又提这事了", writes[0])
+        self.assertFalse(h.sent)
+
+    def test_revoking_quoted_message_during_draft_blocks_another_model_request(self):
+        h = self.replay()
+        writes = []
+        quoted = h.say("蓝风筝是我挑的", at=False, sender=web.A)
+        number = quoted.data["native_message_id"]
+
+        def write(system, user, **kwargs):
+            writes.append(user)
+            if len(writes) == 1:
+                h.f.members.turns.invalidate_dialogues(web.ROOM, revoked_number=number)
+                return "刚才我是回 [P1] 的。"
+            return "我说顺嘴了。"
+
+        h.model.complete_text = write
+        h.say("你咋又提这事了", data={"is_at_self": True, "quote": {
+            "ref_type": "1", "svrid": number, "chatusr": web.A, "fromusr": web.ROOM,
+            "content": "蓝风筝是我挑的"}})
+        self.assertIn("蓝风筝", writes[0])
+        self.assertEqual(len(writes), 1)
+        self.assertFalse(h.sent)
+
     def test_explicit_silence_is_not_a_lost_answer(self):
         h = self.replay()
         h.say("先不用回了", data={"is_at_self": True})

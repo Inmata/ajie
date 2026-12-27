@@ -89,6 +89,21 @@ class DialogueToneTests(unittest.TestCase):
             result = Dialogue(client).reply(snapshot, tool_results=[{"tool": "vision", "ok": ok, "text": text}])
             self.assertEqual(result, "图上看不清。")
 
+    def test_priority_can_be_paraphrased_but_cannot_name_the_speaker(self):
+        self.store.record(self.message("工单优先级 [P1]，今天先修", "wxid_first", 1))
+        question = self.message("刚才工单什么优先级？", fixtures.SMALL, 2)
+        self.store.record(question)
+        snapshot = self.store.conversation_snapshot(question)
+        client = Mock()
+        client.complete_text.side_effect = ["优先级是 [P1]。", "我没看到。"]
+        with self.subTest("提取优先级"):
+            self.assertEqual(Dialogue(client).reply(snapshot), "优先级是 [P1]。")
+        for draft in ("是 [P1] 刚提的。", "工单优先级 [P1]，是 [P1] 刚提的。", "我回 P1，今天先修。"):
+            with self.subTest(draft=draft):
+                client.complete_text.side_effect = [draft, "刚才说今天先修的那位。"]
+                answer = Dialogue(client).reply(snapshot, question="这张 P1 工单是谁提的？")
+                self.assertEqual(answer, "刚才说今天先修的那位。")
+
     def test_two_drafts_with_internal_speaker_labels_are_never_delivered(self):
         from wxbot_framework.integrations.llm import LLMError
 

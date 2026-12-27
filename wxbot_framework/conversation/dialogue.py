@@ -120,26 +120,35 @@ def _profile_text(profile):
 _SPEAKER_TAG = re.compile(r"(?<![A-Za-z0-9_])P[0-9]+(?![A-Za-z0-9_])")
 
 
+def _tag_uses(text):
+    # 编号可以是工单里的值。只比较紧邻的原词，容许转述时补上“是”和括号。
+    for match in _SPEAKER_TAG.finditer(text):
+        left = text[:match.start()].rstrip(" \t\n[【(（:：").removesuffix("是").rstrip()
+        right = text[match.end():].lstrip(" \t\n]】)）:：").removeprefix("是").lstrip()
+        yield match.group(), left[-2:] if left[-1:].isalnum() else "", right[:2] if right[:1].isalnum() else ""
+
+
 def _mentions_internal_tag(reply, snapshot, payload, rows):
-    tags = set(_SPEAKER_TAG.findall(reply))
-    if not tags:
-        return False
     visible = {snapshot.speaker_tag, *(row.get("speaker") for row in rows),
                *(row["speaker"] for row in snapshot.group_messages),
                *(tag for tag, _, _ in payload["participants"])}
+    uses = [use for use in _tag_uses(reply) if use[0] in visible]
+    if not uses:
+        return False
     # 只认模型确实看到的原文，不把工具错误、截掉的尾部或发言人栏当成取材。
     material = [payload["current"], payload.get("quote", {}).get("text", "")]
     material.extend(row.get("text", "") for row in payload.get("相关成员原话", ()))
     for item in payload.get("tools", ()):
         if item.get("ok") and item.get("tool") in TOOL_SECTIONS:
             material.append(str(item.get("text") or "")[:TOOL_SECTIONS[item["tool"]][1]])
-    # 近期无关发言中的同名工单号不能放行拿编号称呼群友的草稿。
-    for row in (*rows, *snapshot.group_messages, *snapshot.messages):
-        text = row["text"].strip()
-        if text and (text in reply or reply in text):
-            material.append(text)
-    literals = set(_SPEAKER_TAG.findall("\n".join(material)))
-    return bool((tags & visible) - literals)
+    material.extend(row["text"] for row in (*rows, *snapshot.group_messages, *snapshot.messages))
+    originals = [item for text in material for item in _tag_uses(text)]
+    for tag, left, right in uses:
+        bare = reply.strip(" []【】。！？.!?") == tag
+        if not any(tag == source and (bare or left and left == before or right and right == after)
+                   for source, before, after in originals):
+            return True
+    return False
 
 
 def _speaker_label(tag, name):
@@ -287,7 +296,7 @@ class Dialogue:
 
     def reply(self, snapshot, *, knowledge=(), style=None, speaker_profile=None, people=(), room_game=None,
               detail=False, system=None, quote=None, avoid=None, question=None, tool_results=(), turn_context="",
-              revision=None, person_messages=(), self_facts=None, corrections=(), person_sources=()):
+              revision=None, person_messages=(), self_facts=None, corrections=(), person_sources=(), write_guard=None):
         """``quote`` 为本次提问引用的消息 ``{"name", "text"}``；``avoid`` 为刚说过、这次要换个角度的那句。
 
         ``question`` 是清理过手打 @ 标签的提问；缺省用快照里的原文。原文仍作为上下文锚点。
@@ -365,6 +374,10 @@ class Dialogue:
         if avoid:
             prompt += "\n" + AVOID_REPEAT.format(text=str(avoid)[:40])
         for attempt in range(2):
+            if write_guard is not None:
+                # 每次发起请求前复核，网络等待期间不持有成员库的锁。
+                with write_guard():
+                    pass
             reply = self._reply_text(self._complete_reply(prompt, payload, options, knowledge))
             if _FABRICATION_CLAIM.search(reply):
                 issue = "fabrication_claim"

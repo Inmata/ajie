@@ -181,12 +181,15 @@ class ServiceFacade:
 
         seconds = self.text_delay.seconds_for(text)
         budget = CURRENT.get()
-        if not budget or budget.sent or not budget.composition_ns or DELIVERY_PURPOSE.get() != "answer":
+        if not budget or DELIVERY_PURPOSE.get() != "answer":
             return seconds
-        # 同一段撰写时间只抵首个气泡，上次发送以前的部分不占用本次间隔。
-        start, end = budget.composition_ns
-        overlap = max(0, end - max(self._last_delivery_ns, start))
-        return max(0.0, seconds - overlap / 1e9)
+        if not budget.sent and budget.composition_ns:
+            # 同一段撰写时间只抵首个气泡，上次发送以前的部分不占用本次间隔。
+            start, end = budget.composition_ns
+            overlap = max(0, end - max(self._last_delivery_ns, start))
+            seconds = max(0.0, seconds - overlap / 1e9)
+        # 剩余时间不够模拟打字时，优先交付已经写好的正文。
+        return 0.0 if budget.clock() + seconds >= budget.deadline else seconds
 
     def send_text(self, to_wxid, content, *, expected_session=None, _mentions=(), delivery_guard=None, receipt=None):
         evidence = _delivery_evidence(receipt, "text")

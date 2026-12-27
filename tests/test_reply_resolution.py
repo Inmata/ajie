@@ -174,18 +174,56 @@ class CurrentMessageTests(DeliveryFixture):
 
     def test_withdrawal_during_writing_stops_answer_and_timeout_notice(self):
         writes = []
-        for number, timeout in (("3121", False), ("3122", True)):
+        for number, timeout in (("3121", False), ("3122", True), ("3123", False)):
             def write(*args, **kwargs):
                 writes.append(number)
                 self.members.turns.invalidate_dialogues(self.message.chat_id, revoked_number=number)
                 if timeout:
                     self.timeout()
-                return "周六上午。"
+                return "你这是瞎编的。" if number == "3123" else "周六上午。"
 
             self.ctx._llm.complete_text = write
             self.deliver(replace(self.message, data={**self.message.data, "native_message_id": number}))
             self.assertEqual(self.calls, [])
-        self.assertEqual(writes, ["3121", "3122"])
+        self.assertEqual(writes, ["3121", "3122", "3123"])
+
+    def test_typing_does_not_consume_the_retried_answers_deadline(self):
+        from test_text_pacing import RecordingCancel
+        from wxbot_framework.messaging.pacing import TextSendDelay
+        self.service.text_delay = TextSendDelay.from_config({"min_seconds": 1, "max_seconds": 1})
+        self.service._cancel = timer = RecordingCancel()
+        requests = []
+
+        def write(*args, **kwargs):
+            budget = CURRENT.get()
+            requests.append(budget)
+            if len(requests) == 1:
+                budget._clock = lambda: budget.arrived + 75
+                self.timeout()
+            budget._clock = lambda: budget.arrived + 80 + sum(timer.waits)
+            return "长" * 300
+
+        self.ctx._llm.complete_text = write
+        self.deliver(self.message)
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(self.calls, [("answer", "长" * 300)])
+        self.assertLess(requests[-1].clock(), requests[-1].deadline)
+
+    def test_expiry_in_send_queue_drops_unsent_answer_but_does_not_deny_sent_pieces(self):
+        for count in (0, 1):
+            self.calls.clear()
+            def expire(text):
+                if len(self.calls) == count and DELIVERY_PURPOSE.get() == "answer":
+                    budget = CURRENT.get()
+                    budget.deadline = budget.clock() - 1
+                return 0
+            self.service.text_delay = SimpleNamespace(seconds_for=expire, maximum_for=lambda text: 0)
+            self.ctx._jev = SimpleNamespace(noul=lambda *args, **kw: [.99, .01])
+            self.ctx._llm.complete_text = lambda system, user, **kw: (
+                "刚才等太久了，没发出去。" if "实际状态" in user else "甲" * 500)
+            self.deliver(replace(self.message, sequence=count + 1, data={**self.message.data,
+                                  "native_message_id": str(3550 + count)}))
+            self.assertEqual([role for role, _ in self.calls], ["answer"] if count else ["status"])
 
     def test_delayed_confirmation_keeps_the_piece_in_memory_only(self):
         pending = PendingText(self.message.chat_id, "周六上午。", (self.message.sender_id,), self.message.received_at)

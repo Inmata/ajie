@@ -644,6 +644,12 @@ class Plugin:
                 yield
 
         budget = ReplyBudget(message.received_at, reply_seconds(question))
+
+        @contextmanager
+        def answer_guard():
+            with guard(), budget.delivery():
+                yield
+
         quote, missing = resolve_reply_quote(message.data.get("quote"), lambda _: None)
         name = self.members.at_display_name(message.sender_id, message.chat_id) or "群友"
         snapshot = ConversationSnapshot(message.chat_id, "", 0, name, (), question)
@@ -651,24 +657,26 @@ class Plugin:
         try:
             revision = budget.revision
             for attempt in range(2):
-                with guard():
-                    pass
                 try:
                     with budget.work("写回复", budget.answer_until):
                         model = ctx.llm_for(message, personality=persona, for_reply=True, speaker=message.sender_id)
-                        answer = Dialogue(model).reply(snapshot, quote=quote, detail=wants_detail(question),
+                        answer = Dialogue(model).reply(snapshot, quote=quote, detail=wants_detail(question), write_guard=guard,
                             turn_context="本群未开启历史记录。本轮仅能读当前消息和随附的引用文字，没有查过历史或使用工具。" + missing)
                     break
                 except (LLMConnectionError, LLMFormatError):
                     if (attempt or self._latest_direct.get(turn_key(message)) is not message
                             or not budget.begin_rewrite(revision)):
                         raise
+            budget.stage = "准备发送文字"
             speak(answer, tier=QA, byte_budget=1023 - len(("@" + name + "\u2005\n").encode()),
-                  send_at=lambda part: ctx.reply_at(message, part, display_name=name, delivery_guard=guard))
+                  send_at=lambda part: ctx.reply_at(message, part, display_name=name, delivery_guard=answer_guard))
         except SnapshotExpired:
             return
         except (LLMError, ReplyExpired) as error:
-            ctx.logger.info("本轮独立对话未取得正文：%s", type(error).__name__)
+            if budget.sent:
+                ctx.logger.info("本轮独立对话已提交部分正文，剩余分段未提交")
+                return
+            ctx.logger.info("本轮独立对话未提交正文：%s", type(error).__name__)
             blocked = isinstance(error, LLMContentBlocked)
             if blocked:
                 reason = BLOCKED_NOTICE

@@ -46,6 +46,14 @@ class ReplyDelivery:
                 continue
 
     @contextmanager
+    def write_guard(self):
+        turn = self.turn
+        with turn.plugin._delivery_guard(turn.message, turn.ctx.response_guard, turn.snapshot, turn.personality):
+            if turn.budget is not None and not turn.budget.authorization_current(strict=False):
+                raise SnapshotExpired("提问或引用已撤回")
+            yield
+
+    @contextmanager
     def guard(self):
         turn = self.turn
         plugin, message, ctx = turn.plugin, turn.message, turn.ctx

@@ -281,7 +281,7 @@ class ReplyWriter:
                     speaker_profile=self.context.speaker_profile, people=self.context.people, person_messages=self.context.person_messages,
                     room_game=plugin.game_context(turn.game) if turn.game else None, quote=sources.quote,
                     question=sources.answer_question, revision=revision, self_facts=sources.self_facts,
-                    corrections=self.correction_material, **prompt_options)
+                    corrections=self.correction_material, write_guard=delivery.write_guard, **prompt_options)
             except Exception as error:
                 if delivery.draft_ref:
                     diag.emit("writer.failed", parent=delivery.draft_ref,
